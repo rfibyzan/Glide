@@ -42,7 +42,23 @@ public static class SettingsManager
             AppSettings? settings = JsonSerializer.Deserialize(json, SettingsJsonContext.Default.AppSettings);
             return settings is null ? new AppSettings() : Normalize(settings);
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        catch (JsonException ex)
+        {
+            // The next save writes defaults over the file. Keep the broken one, so
+            // a hand edit with a typo is not lost along with everything else.
+            Console.Error.WriteLine($"Glide: settings are not valid JSON, using defaults: {ex.Message}");
+            try
+            {
+                File.Copy(path, path + ".bad", overwrite: true);
+            }
+            catch (Exception copy) when (copy is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"Glide: could not keep a copy of the broken settings: {copy.Message}");
+            }
+
+            return new AppSettings();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Console.Error.WriteLine($"Glide: error loading settings, using defaults: {ex.Message}");
             return new AppSettings();

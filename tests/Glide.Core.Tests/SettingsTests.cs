@@ -17,6 +17,19 @@ public sealed class SettingsTests : IDisposable
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
     [Fact]
+    public void BrokenJsonLoadsDefaultsAndKeepsACopy()
+    {
+        const string broken = """{ "theme": "dark", """;
+        File.WriteAllText(_file, broken);
+
+        AppSettings loaded = SettingsManager.Load(_file);
+        SettingsManager.Save(loaded, _file);
+
+        Assert.Equal("system", loaded.Theme);
+        Assert.Equal(broken, File.ReadAllText(_file + ".bad"));
+    }
+
+    [Fact]
     public void Defaults_MatchTheDocumentedShape()
     {
         var settings = new AppSettings();
