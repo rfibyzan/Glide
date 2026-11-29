@@ -19,15 +19,35 @@ internal static unsafe class ServiceHost
     private const uint ServiceControlStop = 0x00000001;
     private const uint ServiceControlShutdown = 0x00000005;
 
+    /// <summary>
+    /// ERROR_SERVICE_SPECIFIC_ERROR: a non-zero exit the SCM counts as a
+    /// failure, so the recovery actions (restart) run, as they do on a crash.
+    /// </summary>
+    private const uint ErrorServiceSpecificError = 1066;
+
     private static readonly ManualResetEventSlim StopRequested = new(false);
     private static nint _statusHandle;
     private static string _serviceName = "GlideIndex";
     private static Action<CancellationToken> _work = _ => { };
 
+    // Set when the worker ended on its own (crashed, or found nothing to
+    // index) rather than because the SCM asked the service to stop.
+    private static volatile bool _workerFailed;
+
     public static int Run(string serviceName, Action<CancellationToken> work)
     {
         _serviceName = serviceName;
         _work = work;
+
+        // Without these a crash on any other thread ends the process with
+        // nothing in service.log, which is how a stop at 16:15 went unexplained.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            Log.Write($"unhandled exception, the process is ending: {e.ExceptionObject}");
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            Log.Write($"unobserved task exception: {e.Exception}");
+            e.SetObserved();
+        };
 
         fixed (char* name = serviceName)
         {
@@ -71,6 +91,7 @@ internal static unsafe class ServiceHost
 
             using var source = new CancellationTokenSource();
             StopRequested.Reset();
+            _workerFailed = false;
 
             var thread = new Thread(() =>
             {
@@ -81,7 +102,15 @@ internal static unsafe class ServiceHost
                 catch (Exception ex)
                 {
                     Log.Write($"worker crashed: {ex}");
-                    ReportStatus(ServiceStopped, ServiceAcceptStop);
+                }
+
+                // The worker only returns on its own when something went wrong;
+                // end the service with an error so the SCM restarts it, instead
+                // of leaving a "running" service that indexes nothing.
+                if (!source.IsCancellationRequested)
+                {
+                    _workerFailed = true;
+                    StopRequested.Set();
                 }
             })
             {
@@ -97,14 +126,20 @@ internal static unsafe class ServiceHost
             ReportStatus(ServiceStopPending, ServiceAcceptStop);
             source.Cancel();
             thread.Join(TimeSpan.FromSeconds(30));
-            ReportStatus(ServiceStopped, ServiceAcceptStop);
+
+            if (_workerFailed)
+            {
+                Log.Write("the indexer stopped on its own; reporting a failure so the service is restarted");
+            }
+
+            ReportStatus(ServiceStopped, ServiceAcceptStop, _workerFailed ? ErrorServiceSpecificError : 0);
         }
         catch (Exception ex)
         {
             // An exception crossing the unmanaged boundary terminates the process
             // without a useful message.
             Log.Write($"service main failed: {ex}");
-            ReportStatus(ServiceStopped, 0);
+            ReportStatus(ServiceStopped, 0, ErrorServiceSpecificError);
         }
     }
 
@@ -124,7 +159,7 @@ internal static unsafe class ServiceHost
         }
     }
 
-    private static void ReportStatus(uint state, uint acceptedControls)
+    private static void ReportStatus(uint state, uint acceptedControls, uint exitCode = 0)
     {
         if (_statusHandle == nint.Zero)
         {
@@ -135,7 +170,8 @@ internal static unsafe class ServiceHost
         status.ServiceType = ServiceWin32OwnProcess;
         status.CurrentState = state;
         status.ControlsAccepted = acceptedControls;
-        status.Win32ExitCode = 0;
+        status.Win32ExitCode = exitCode;
+        status.ServiceSpecificExitCode = exitCode == ErrorServiceSpecificError ? 1u : 0u;
         status.CheckPoint = 0;
         status.WaitHint = 10_000;
 

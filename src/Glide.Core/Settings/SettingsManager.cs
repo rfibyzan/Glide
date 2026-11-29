@@ -95,7 +95,7 @@ public static class SettingsManager
 
         if (settings.MaxResults <= 0)
         {
-            settings.MaxResults = 8;
+            settings.MaxResults = 9;
         }
 
         settings.FileSearch ??= new FileSearchPriorities();
@@ -171,7 +171,7 @@ public static class SettingsManager
         settings.OpenFolderWith.Arguments = string.IsNullOrWhiteSpace(settings.OpenFolderWith.Arguments)
             ? "\"%1\""
             : settings.OpenFolderWith.Arguments;
-        settings.MaxResults = Math.Clamp(settings.MaxResults, 1, 8);
+        settings.MaxResults = Math.Clamp(settings.MaxResults, 1, 9);
 
         settings.WebSearches = (settings.WebSearches ?? WebSearchSettings.Defaults())
             .Where(w => w is not null &&

@@ -22,7 +22,7 @@ public sealed class SettingsTests : IDisposable
         var settings = new AppSettings();
 
         Assert.Equal("system", settings.Theme);
-        Assert.Equal(8, settings.MaxResults);
+        Assert.Equal(9, settings.MaxResults);
         Assert.Equal(["Ctrl", "Shift", "Alt"], settings.Hotkey.Modifiers);
         Assert.Equal("/", settings.Hotkey.Key);
     }
@@ -73,6 +73,6 @@ public sealed class SettingsTests : IDisposable
         AppSettings loaded = SettingsManager.Load(_file);
 
         Assert.Equal("system", loaded.Theme);
-        Assert.Equal(8, loaded.MaxResults);
+        Assert.Equal(9, loaded.MaxResults);
     }
 }

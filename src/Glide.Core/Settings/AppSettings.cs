@@ -13,7 +13,7 @@ public sealed class AppSettings
     /// <summary>Hide the launcher when another window is activated (Listary: HideWhenLosingFocus).</summary>
     public bool HideWhenLosingFocus { get; set; } = true;
 
-    public int MaxResults { get; set; } = 8;
+    public int MaxResults { get; set; } = 9;
     public FileSearchPriorities FileSearch { get; set; } = new();
     public IntegrationSettings Integration { get; set; } = new();
     public SearchFilterSettings[] SearchFilters { get; set; } = SearchFilterSettings.Defaults();

@@ -535,8 +535,8 @@ internal sealed unsafe class SettingsWindow
         layout.Section("Results");
         layout.Choice(
             "Rows shown at once",
-            ["4", "5", "6", "7", "8"],
-            () => Math.Clamp(_draft.MaxResults, 4, 8) - 4,
+            ["4", "5", "6", "7", "8", "9"],
+            () => Math.Clamp(_draft.MaxResults, 4, 9) - 4,
             i => _draft.MaxResults = i + 4);
     }
 

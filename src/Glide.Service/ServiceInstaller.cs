@@ -49,6 +49,8 @@ internal static class ServiceInstaller
             return created;
         }
 
+        ConfigureRecovery();
+
         (int started, string startOutput) = Run("start", ServiceName);
         if (started != 0)
         {
@@ -80,6 +82,30 @@ internal static class ServiceInstaller
         Console.WriteLine($"Removed {DisplayName} ({ServiceName}).");
         Console.WriteLine("Index files were left in place; delete them by hand if you want them gone.");
         return 0;
+    }
+
+    /// <summary>
+    /// Without recovery actions a service that dies stays stopped until the
+    /// next boot, and the index silently goes stale. Restart after 5 s, 30 s,
+    /// then 2 min; the failure count resets after a day. The failure flag
+    /// makes a stop with an error exit code count too, not only a crash.
+    /// A failure here is reported but does not undo the install.
+    /// </summary>
+    private static void ConfigureRecovery()
+    {
+        (int failure, string failureOutput) = Run(
+            "failure", ServiceName, "reset=", "86400", "actions=", "restart/5000/restart/30000/restart/120000");
+        if (failure != 0)
+        {
+            Console.Error.WriteLine($"Could not set the restart-on-failure actions: {failureOutput}");
+            return;
+        }
+
+        (int flag, string flagOutput) = Run("failureflag", ServiceName, "1");
+        if (flag != 0)
+        {
+            Console.Error.WriteLine($"Could not set the failure flag: {flagOutput}");
+        }
     }
 
     private static void WaitUntilStopped()

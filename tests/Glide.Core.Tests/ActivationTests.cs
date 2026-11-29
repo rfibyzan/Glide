@@ -60,7 +60,7 @@ public sealed class OptionsSettingsTests
 
         AppSettings valid = SettingsManager.Validate(settings);
 
-        Assert.Equal(8, valid.MaxResults);
+        Assert.Equal(9, valid.MaxResults);
         Assert.Equal("Notepad", Assert.Single(valid.CustomCommands).Title);
     }
 

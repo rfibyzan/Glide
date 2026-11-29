@@ -34,6 +34,16 @@ internal sealed class IndexWorker
     public void Run(CancellationToken token)
     {
         Directory.CreateDirectory(IndexDirectory);
+
+        // A clean stop always writes "stopped" last. Anything else means the
+        // previous run was killed or crashed without a trace; say so, so the
+        // gap in the log is not mistaken for a quiet day.
+        string? previous = Log.LastLine();
+        if (previous is not null && !previous.EndsWith(" stopped", StringComparison.Ordinal))
+        {
+            Log.Write($"the previous run ended without stopping cleanly; its last line was: {previous}");
+        }
+
         Log.Write($"starting; index directory {IndexDirectory}");
 
         var volumes = new List<VolumeState>();
