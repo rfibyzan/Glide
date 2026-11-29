@@ -290,12 +290,12 @@ internal sealed class SearchWindow
         {
             RememberHotkey(fallbackMods, FallbackKey);
             SetNotice(
-                $"{wanted} is taken by another application. Glide listens on Ctrl+Alt+Space; " +
-                "edit %APPDATA%\\Glide\\settings.json to change it.");
+                $"{wanted} is taken by another application. Glide listens on Ctrl+Alt+Space for now; " +
+                "pick another shortcut in Options, Hotkey.");
             return;
         }
 
-        SetNotice($"{wanted} is taken by another application. Change the shortcut in %APPDATA%\\Glide\\settings.json.");
+        SetNotice($"{wanted} is taken by another application. Pick another shortcut in Options, Hotkey.");
     }
 
     // The combination actually registered, which can be the fallback rather
@@ -3305,17 +3305,39 @@ internal sealed class SearchWindow
 
         if (_notice is not null)
         {
-            NativeMethods.SelectObject(dc, _fontPath);
-            SetColor(dc, _palette.Accent);
-            DrawText(dc, _notice, pad, top, width - pad, top + rowHeight);
+            if (IsCompact)
+            {
+                NativeMethods.SelectObject(dc, _fontPath);
+                SetColor(dc, _palette.Accent);
+                DrawText(dc, _notice, pad, top, width - pad, top + rowHeight);
+            }
+            else
+            {
+                // "X is taken by another application. What to do": the first
+                // sentence is the problem, the rest the way out.
+                int split = _notice.IndexOf(". ", StringComparison.Ordinal);
+                string title = split < 0 ? _notice : _notice[..split];
+                string detail = split < 0 ? string.Empty : _notice[(split + 2)..];
+                PaintMessage(dc, width, top, title, detail);
+            }
+
             top += rowHeight;
         }
 
         if (_store is null && GetEffectiveIndexPaths().Length == 0)
         {
-            NativeMethods.SelectObject(dc, _fontPath);
-            SetColor(dc, _palette.Dim);
-            DrawText(dc, _indexing ? $"Indexing {_scanRoot}" : "Indexing", pad, top, width - pad, top + rowHeight);
+            string title = _indexing ? $"Indexing {_scanRoot}" : "Indexing";
+            if (IsCompact)
+            {
+                NativeMethods.SelectObject(dc, _fontPath);
+                SetColor(dc, _palette.Dim);
+                DrawText(dc, title, pad, top, width - pad, top + rowHeight);
+            }
+            else
+            {
+                PaintMessage(dc, width, top, title, "Results show up here when the scan finishes.");
+            }
+
             return;
         }
 
@@ -3331,9 +3353,16 @@ internal sealed class SearchWindow
         {
             if (_query.Length > 0 && !_searching)
             {
-                NativeMethods.SelectObject(dc, _fontPath);
-                SetColor(dc, _palette.Dim);
-                DrawText(dc, "No matches", pad + Scale(44), top, width - pad, top + rowHeight);
+                if (IsCompact)
+                {
+                    NativeMethods.SelectObject(dc, _fontPath);
+                    SetColor(dc, _palette.Dim);
+                    DrawText(dc, "No matches", pad + Scale(44), top, width - pad, top + rowHeight);
+                }
+                else
+                {
+                    PaintMessage(dc, width, top, "No matches", @"Check the spelling, or type a folder path such as D:\Projects\ to look inside it.");
+                }
             }
 
             return;
@@ -3407,6 +3436,22 @@ internal sealed class SearchWindow
 
             UiNative.FillRounded(dc, right - Scale(3), thumbTop, right, thumbTop + thumbHeight, Scale(2), _brushThumb);
         }
+    }
+
+    /// <summary>A state in one row: what happened on the first line, what to do on the second.</summary>
+    private void PaintMessage(IntPtr dc, int width, int top, string title, string detail)
+    {
+        int left = SidePadding + Scale(6);
+        int right = width - SidePadding;
+        int mid = top + (RowHeight / 2);
+
+        NativeMethods.SelectObject(dc, _fontName);
+        SetColor(dc, _palette.Ink);
+        DrawText(dc, title, left, top + Scale(5), right, mid + Scale(2));
+
+        NativeMethods.SelectObject(dc, _fontPath);
+        SetColor(dc, _palette.Dim);
+        DrawText(dc, detail, left, mid, right, top + RowHeight - Scale(6));
     }
 
     private void PaintRowBackground(IntPtr dc, int width, int top, bool selected)
