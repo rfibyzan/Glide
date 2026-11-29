@@ -63,6 +63,38 @@ public sealed class IndexTests : IDisposable
         Assert.Equal(expected.Select(r => r.Entry.IsDirectory), actual.Select(r => r.Entry.IsDirectory));
     }
 
+    // 55440 is divisible by every worker count from 1 to 8, so with fixed-length
+    // records each parallel chunk boundary lands exactly on a record start. The
+    // records there are the ones the boundary handling can drop or misread.
+    [Theory]
+    [InlineData("folder")]
+    [InlineData("fólder")]
+    public void ParallelScanKeepsRecordsOnChunkBoundaries(string folder)
+    {
+        const int count = 55440;
+        var expected = new HashSet<string>();
+        var entries = new FileEntry[count];
+
+        for (int i = 0; i < count; i++)
+        {
+            bool onBoundary = Enumerable.Range(2, 7).Any(workers => i % (count / workers) == 0);
+            string path = $@"C:\data\{folder}\{(onBoundary ? "hitt" : "miss")}-{i:D6}-file-name.txt";
+            entries[i] = FileAt(path);
+
+            if (onBoundary)
+            {
+                expected.Add(path);
+            }
+        }
+
+        IndexWriter.Write(_path, entries);
+        Assert.True(new FileInfo(_path).Length > 2 * 1024 * 1024);
+
+        IReadOnlyList<SearchResult> results = IndexSearchSource.Search(_path, "hitt", 500);
+
+        Assert.Equal(expected.OrderBy(p => p), results.Select(r => r.Entry.Path).OrderBy(p => p));
+    }
+
     [Fact]
     public void RoundTripsCountAndDirectories()
     {
