@@ -7,6 +7,9 @@ public sealed class AppSettings
     public HotkeySettings Hotkey { get; set; } = new();
     public string Theme { get; set; } = "system";
 
+    /// <summary>The accent preset's name, one of <see cref="AccentPresets.All"/>.</summary>
+    public string Accent { get; set; } = AccentPresets.Default;
+
     /// <summary>Show Glide in the notification area: click to search, right-click for a menu.</summary>
     public bool ShowTrayIcon { get; set; } = true;
 

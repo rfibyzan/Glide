@@ -17,6 +17,24 @@ public sealed class SettingsTests : IDisposable
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
     [Fact]
+    public void AccentDefaultsToTealAndNormalizes()
+    {
+        Assert.Equal("teal", new AppSettings().Accent);
+
+        File.WriteAllText(_file, """{ "accent": "Blue" }""");
+        Assert.Equal("blue", SettingsManager.Load(_file).Accent);
+
+        File.WriteAllText(_file, """{ "accent": null }""");
+        Assert.Equal("teal", SettingsManager.Load(_file).Accent);
+
+        File.WriteAllText(_file, """{ "accent": "magenta" }""");
+        Assert.Equal("teal", SettingsManager.Load(_file).Accent);
+
+        SettingsManager.Save(new AppSettings { Accent = "violet" }, _file);
+        Assert.Equal("violet", SettingsManager.Load(_file).Accent);
+    }
+
+    [Fact]
     public void BrokenJsonLoadsDefaultsAndKeepsACopy()
     {
         const string broken = """{ "theme": "dark", """;
