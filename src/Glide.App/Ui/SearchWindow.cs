@@ -824,13 +824,20 @@ internal sealed class SearchWindow
             return [];
         }
 
-        if (_indexPaths.Length == 0)
+        // Without an index every keystroke and paint asks for one; look on disk
+        // at most every few seconds, which still finds one the service just wrote.
+        long now = Environment.TickCount64;
+        if (_indexPaths.Length == 0 && now - _indexLookupTicks >= IndexLookupIntervalMs)
         {
+            _indexLookupTicks = now;
             _indexPaths = IndexLocator.Find();
         }
 
         return _indexPaths;
     }
+
+    private const long IndexLookupIntervalMs = 3000;
+    private long _indexLookupTicks = long.MinValue / 2;
 
     private void StartIndexing(string? scanRoot)
     {
@@ -2122,7 +2129,11 @@ internal sealed class SearchWindow
                 NativeMethods.GlobalUnlock(hGlobal);
             }
 
-            NativeMethods.SetClipboardData(NativeMethods.CfUnicodeText, hGlobal);
+            // The clipboard owns the block only when this succeeds.
+            if (NativeMethods.SetClipboardData(NativeMethods.CfUnicodeText, hGlobal) == IntPtr.Zero)
+            {
+                NativeMethods.GlobalFree(hGlobal);
+            }
         }
         finally
         {
