@@ -273,6 +273,7 @@ internal sealed class SearchWindow
 
         if (parsedRequest && NativeMethods.RegisterHotKey(_hwnd, HotkeyId, mods, vk))
         {
+            RememberHotkey(mods, vk);
             return;
         }
 
@@ -287,6 +288,7 @@ internal sealed class SearchWindow
         if (!alreadyFallback &&
             NativeMethods.RegisterHotKey(_hwnd, HotkeyId, fallbackMods, FallbackKey))
         {
+            RememberHotkey(fallbackMods, FallbackKey);
             SetNotice(
                 $"{wanted} is taken by another application. Glide listens on Ctrl+Alt+Space; " +
                 "edit %APPDATA%\\Glide\\settings.json to change it.");
@@ -294,6 +296,19 @@ internal sealed class SearchWindow
         }
 
         SetNotice($"{wanted} is taken by another application. Change the shortcut in %APPDATA%\\Glide\\settings.json.");
+    }
+
+    // The combination actually registered, which can be the fallback rather
+    // than the one in the settings. Restoring after a failed change uses this.
+    private bool _hotkeyRegistered;
+    private uint _hotkeyMods;
+    private uint _hotkeyKey;
+
+    private void RememberHotkey(uint mods, uint vk)
+    {
+        _hotkeyRegistered = true;
+        _hotkeyMods = mods;
+        _hotkeyKey = vk;
     }
 
     /// <summary>
@@ -371,19 +386,33 @@ internal sealed class SearchWindow
         string? error = null;
 
         // The main shortcut: register the new one before giving up the old.
-        if (HotkeyParser.TryParse(settings.Hotkey, out uint mods, out uint vk))
+        // Leave the live shortcut alone when the Options change was not to the
+        // shortcut: retrying a combination that was taken at startup would only
+        // fail again and report an error for a theme change.
+        bool parsedNew = HotkeyParser.TryParse(settings.Hotkey, out uint mods, out uint vk);
+        bool parsedOld = HotkeyParser.TryParse(_settings.Hotkey, out uint oldMods, out uint oldVk);
+        bool unchanged = _hotkeyRegistered && parsedNew &&
+            ((mods == _hotkeyMods && vk == _hotkeyKey) || (parsedOld && mods == oldMods && vk == oldVk));
+
+        if (!unchanged && parsedNew)
         {
             NativeMethods.UnregisterHotKey(_hwnd, HotkeyId);
             if (NativeMethods.RegisterHotKey(_hwnd, HotkeyId, mods, vk))
             {
+                RememberHotkey(mods, vk);
                 _notice = null;
             }
             else
             {
                 error = $"{HotkeyParser.ToSpec(mods, vk)} is already used by another application.";
-                if (HotkeyParser.TryParse(_settings.Hotkey, out uint oldMods, out uint oldVk))
+
+                // Put back what was live, which may be the fallback, not the
+                // combination the old settings asked for.
+                if (_hotkeyRegistered &&
+                    !NativeMethods.RegisterHotKey(_hwnd, HotkeyId, _hotkeyMods, _hotkeyKey))
                 {
-                    NativeMethods.RegisterHotKey(_hwnd, HotkeyId, oldMods, oldVk);
+                    _hotkeyRegistered = false;
+                    error += " The previous shortcut could not be restored either; restart Glide.";
                 }
 
                 settings.Hotkey = _settings.Hotkey;
