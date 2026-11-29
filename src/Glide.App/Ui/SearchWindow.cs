@@ -1110,6 +1110,7 @@ internal sealed class SearchWindow
             case WmSettingChange:
                 // Handle system theme change
                 ApplyTheme(_settings.Theme, _settings.Accent);
+                _tray?.RefreshTheme();
                 return IntPtr.Zero;
 
             default:

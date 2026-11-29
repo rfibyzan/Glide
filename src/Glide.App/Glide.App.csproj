@@ -25,6 +25,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Monochrome tray glyphs, one set per taskbar theme; loaded by TrayIcon. -->
+    <EmbeddedResource Include="Ui\Tray\*.png" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Glide.Core\Glide.Core.csproj" />
     <ProjectReference Include="..\Glide.Service\Glide.Service.csproj" />
   </ItemGroup>
