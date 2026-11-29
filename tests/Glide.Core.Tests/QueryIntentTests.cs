@@ -205,6 +205,34 @@ public sealed class QueryIntentTests : IDisposable
     }
 
     [Fact]
+    public void ShareQueriesProbeOnlyShareFolders()
+    {
+        var probed = new List<string>();
+        QueryIntentParser.Parse(@"\\nas\media\mov", directoryExists: path =>
+        {
+            probed.Add(path);
+            return false;
+        });
+
+        Assert.Equal([@"\\nas\media\"], probed);
+    }
+
+    [Fact]
+    public void FolderBrowserStopsWhenCancelled()
+    {
+        Directory.CreateDirectory(_folder);
+        for (int i = 0; i < 600; i++)
+        {
+            File.WriteAllText(Path.Combine(_folder, $"f{i}.txt"), "x");
+        }
+
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        Assert.Throws<OperationCanceledException>(() => FolderBrowser.List(_folder, null, 10, cancellation: cancelled.Token));
+    }
+
+    [Fact]
     public void FolderBrowserTreatsAMissingFolderAsEmpty()
     {
         Assert.Empty(FolderBrowser.List(Path.Combine(_folder, "missing"), "x", 10));

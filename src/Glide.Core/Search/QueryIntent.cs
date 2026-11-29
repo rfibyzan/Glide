@@ -52,7 +52,7 @@ public static class QueryIntentParser
         Func<string, bool>? directoryExists = null)
     {
         string query = raw ?? string.Empty;
-        directoryExists ??= Directory.Exists;
+        directoryExists ??= DefaultDirectoryExists;
 
         if (TryWeb(query, webSearches, out QueryIntent? web))
         {
@@ -171,6 +171,48 @@ public static class QueryIntentParser
     /// Paths can hold spaces (<c>C:\Program Files\</c>), so the split point is a
     /// backslash rather than a space, and each candidate is checked on disk.
     /// </summary>
+    /// <summary>
+    /// Local folders are checked directly. A share is remembered for a while,
+    /// because Parse runs on every keystroke and an offline host makes each
+    /// check wait for the network timeout.
+    /// </summary>
+    private static bool DefaultDirectoryExists(string path)
+    {
+        if (!path.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            return Directory.Exists(path);
+        }
+
+        long now = Environment.TickCount64;
+
+        lock (s_shareCache)
+        {
+            if (s_shareCache.TryGetValue(path, out (bool Exists, long Checked) cached) &&
+                now - cached.Checked < ShareCacheMs)
+            {
+                return cached.Exists;
+            }
+        }
+
+        bool exists = Directory.Exists(path);
+
+        lock (s_shareCache)
+        {
+            if (s_shareCache.Count >= MaxCachedShares)
+            {
+                s_shareCache.Clear();
+            }
+
+            s_shareCache[path] = (exists, now);
+        }
+
+        return exists;
+    }
+
+    private const long ShareCacheMs = 15_000;
+    private const int MaxCachedShares = 64;
+    private static readonly Dictionary<string, (bool Exists, long Checked)> s_shareCache = new(StringComparer.OrdinalIgnoreCase);
+
     private static bool TryScope(string query, Func<string, bool> directoryExists, out string? folder, out string rest)
     {
         folder = null;
@@ -184,9 +226,10 @@ public static class QueryIntentParser
             return false;
         }
 
-        // The whole query is a folder without the trailing backslash.
+        // The whole query is a folder without the trailing backslash. Not for a
+        // share: there every keystroke would ask the network about a new name.
         string trimmed = query.TrimEnd();
-        if (!trimmed.EndsWith('\\') && directoryExists(trimmed))
+        if (!uncRooted && !trimmed.EndsWith('\\') && directoryExists(trimmed))
         {
             folder = trimmed + "\\";
             rest = string.Empty;
@@ -203,6 +246,14 @@ public static class QueryIntentParser
             }
 
             string candidate = query[..(i + 1)];
+
+            // \\host\ alone is not a folder, and asking about it waits on name
+            // resolution; a share starts at \\host\share\.
+            if (uncRooted && candidate.AsSpan().Count('\\') < 4)
+            {
+                continue;
+            }
+
             probes++;
 
             if (directoryExists(candidate))
