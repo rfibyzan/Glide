@@ -781,6 +781,7 @@ internal sealed class SearchWindow
         _brushRaised = Brush(_palette.Raised);
         _brushAccentSoft = Brush(_palette.AccentSoft);
         _brushThumb = Brush(_palette.Placeholder);
+        _brushSurface = Brush(_palette.Surface);
     }
 
     private static IntPtr Brush(int rgb) => NativeMethods.CreateSolidBrush(Palette.ToColorRef(rgb));
@@ -795,6 +796,7 @@ internal sealed class SearchWindow
     private IntPtr _brushRaised;
     private IntPtr _brushAccentSoft;
     private IntPtr _brushThumb;
+    private IntPtr _brushSurface;
     private readonly IconCache _icons = new();
 
     private IntPtr CreateFont(double points, int weight, string face = "Segoe UI")
@@ -1580,6 +1582,12 @@ internal sealed class SearchWindow
 
         int headerTop = HeaderTop(client.Height);
         if (y >= headerTop && y < headerTop + HeaderHeight)
+        {
+            return -1;
+        }
+
+        // The key-hint footer is not a row.
+        if (FooterHeight > 0 && y >= client.Height - FooterHeight)
         {
             return -1;
         }
@@ -3044,7 +3052,7 @@ internal sealed class SearchWindow
     private void UpdateWindowSize(bool force = false)
     {
         int rows = ContentRows();
-        int height = HeaderHeight + (rows == 0 ? 0 : (rows * RowHeight) + (2 * ListPadding) + Scale(1));
+        int height = HeaderHeight + (rows == 0 ? 0 : (rows * RowHeight) + (2 * ListPadding) + Scale(1)) + FooterHeight;
 
         NativeMethods.GetClientRect(_hwnd, out NativeMethods.Rect client);
         if (!force && client.Height == height && client.Width == _windowWidth)
@@ -3088,9 +3096,34 @@ internal sealed class SearchWindow
             PaintList(dc, client.Width);
         }
 
+        if (FooterHeight > 0)
+        {
+            PaintFooter(dc, client.Width, client.Height - FooterHeight);
+        }
+
         NativeMethods.SelectObject(dc, previousFont);
         NativeMethods.BitBlt(paint.Hdc, 0, 0, client.Width, client.Height, dc, 0, 0, NativeMethods.Srccopy);
         NativeMethods.EndPaint(_hwnd, ref paint);
+    }
+
+    /// <summary>
+    /// The launcher's key-hint strip under a list of results. The bars and
+    /// the message states have none: there it would be a third of the window.
+    /// </summary>
+    private int FooterHeight => !IsCompact && _calculatorResult is null && _results.Length > 0 ? Scale(34) : 0;
+
+    // The keys that are otherwise only in the README.
+    private const string FooterHints = "Enter  Open        Ctrl+Enter  Open folder        Tab  Browse        F2  Actions";
+
+    private void PaintFooter(IntPtr dc, int width, int top)
+    {
+        NativeMethods.GetClientRect(_hwnd, out NativeMethods.Rect client);
+        Fill(dc, 0, top, width, client.Height, _brushSurface);
+        Fill(dc, 0, top, width, top + Scale(1), _brushBorder);
+
+        NativeMethods.SelectObject(dc, _fontPath);
+        SetColor(dc, _palette.Dim);
+        DrawText(dc, FooterHints, SidePadding + Scale(4), top, width - SidePadding, client.Height);
     }
 
     private void PaintHeader(IntPtr dc, int width, int top)
@@ -3617,7 +3650,7 @@ internal sealed class SearchWindow
 
     private void DeleteBrushes()
     {
-        foreach (IntPtr brush in new[] { _brushBackground, _brushSelection, _brushAccent, _brushBorder, _brushRaised, _brushAccentSoft, _brushThumb })
+        foreach (IntPtr brush in new[] { _brushBackground, _brushSelection, _brushAccent, _brushBorder, _brushRaised, _brushAccentSoft, _brushThumb, _brushSurface })
         {
             if (brush != IntPtr.Zero)
             {
