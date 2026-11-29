@@ -3359,7 +3359,7 @@ internal sealed class SearchWindow
             }
 
             int[] highlight = result.Title is null ? result.NamePositions : [];
-            PaintTwoLines(dc, width, top, name, highlight, subtitle, _palette.Ink, hint);
+            PaintTwoLines(dc, width, top, name, highlight, subtitle, _palette.Ink, i == _selected ? EnterHint : hint);
         }
 
         // A thin rounded scroll thumb when the list is longer than the window.
@@ -3387,27 +3387,48 @@ internal sealed class SearchWindow
         int radius = IsCompact ? Scale(5) : Scale(8);
         UiNative.FillRounded(dc, inset, top + Scale(1), width - inset - Scale(6), top + RowHeight - Scale(1), radius, _brushSelection);
 
-        // Accent pill at the left edge of the selected row.
-        int pill = IsCompact ? Scale(12) : Scale(18);
+        // The bars mark the selected row with an accent pill; the launcher's
+        // row says what Enter does instead (the "Enter" label on the right).
+        if (!IsCompact)
+        {
+            return;
+        }
+
+        int pill = Scale(12);
         int pillTop = top + ((RowHeight - pill) / 2);
         UiNative.FillRounded(dc, inset + Scale(2), pillTop, inset + Scale(5), pillTop + pill, Scale(2), _brushAccent);
     }
 
     private int IconLeft => SidePadding + (IsCompact ? Scale(4) : Scale(2));
 
-    private int IconSize => IsCompact ? Scale(16) : Scale(28);
+    private int IconSize => IsCompact ? Scale(16) : Scale(32);
 
+    /// <summary>
+    /// In the launcher the shell's small icon sits on a tile, so a bright
+    /// white document icon on the dark background no longer outshines the
+    /// names next to it. The bars draw the icon bare.
+    /// </summary>
     private void PaintFileIcon(IntPtr dc, FileEntry entry, int top)
     {
-        IntPtr icon = _icons.Get(entry.Path, entry.IsDirectory || entry.Path.EndsWith('\\'), small: IsCompact);
+        int size = IconSize;
+        int iconTop = top + ((RowHeight - size) / 2);
+        int glyph = size;
+
+        if (!IsCompact)
+        {
+            UiNative.FillRounded(dc, IconLeft, iconTop, IconLeft + size, iconTop + size, Scale(8), _brushRaised);
+            glyph = Scale(16);
+        }
+
+        IntPtr icon = _icons.Get(entry.Path, entry.IsDirectory || entry.Path.EndsWith('\\'), small: true);
         if (icon == IntPtr.Zero)
         {
             return;
         }
 
         const uint DiNormal = 0x0003;
-        int size = IconSize;
-        UiNative.DrawIconEx(dc, IconLeft, top + ((RowHeight - size) / 2), icon, size, size, 0, IntPtr.Zero, DiNormal);
+        int inset = (size - glyph) / 2;
+        UiNative.DrawIconEx(dc, IconLeft + inset, iconTop + inset, icon, glyph, glyph, 0, IntPtr.Zero, DiNormal);
     }
 
     private void PaintGlyphIcon(IntPtr dc, string glyph, int top)
@@ -3441,11 +3462,30 @@ internal sealed class SearchWindow
 
         if (hint is not null)
         {
+            int hintRight = width - SidePadding - Scale(6);
+
+            if (ReferenceEquals(hint, EnterHint))
+            {
+                // A key cap: what Enter does is open this row.
+                int chipWidth = Scale(46);
+                int chipHeight = Scale(22);
+                int chipLeft = hintRight - chipWidth;
+                int chipTop = top + ((RowHeight - chipHeight) / 2);
+                UiNative.FillRounded(dc, chipLeft, chipTop, hintRight, chipTop + chipHeight, Scale(5), _brushBorder);
+                UiNative.FillRounded(dc, chipLeft + Scale(1), chipTop + Scale(1), hintRight - Scale(1), chipTop + chipHeight - Scale(1), Scale(4), _brushRaised);
+                SetColor(dc, _palette.Dim);
+                var chipRect = new NativeMethods.Rect { Left = chipLeft, Top = chipTop, Right = hintRight, Bottom = chipTop + chipHeight };
+                NativeMethods.DrawTextW(dc, hint, hint.Length, ref chipRect, NativeMethods.DtCenter | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
+                return;
+            }
+
             SetColor(dc, _palette.Dim);
-            var hintRect = new NativeMethods.Rect { Left = right, Top = top, Right = width - SidePadding - Scale(6), Bottom = top + RowHeight };
+            var hintRect = new NativeMethods.Rect { Left = right, Top = top, Right = hintRight, Bottom = top + RowHeight };
             NativeMethods.DrawTextW(dc, hint, hint.Length, ref hintRect, NativeMethods.DtRight | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
         }
     }
+
+    private const string EnterHint = "Enter";
 
     /// <summary>
     /// Draws the name with the characters the query matched in the accent
