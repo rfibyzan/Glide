@@ -70,7 +70,7 @@ internal sealed unsafe class SettingsWindow
     private IntPtr _fontGlyph;
     private IntPtr _fontGlyphSmall;
     private IntPtr _brushBackground;
-    private IntPtr _brushSidebar;
+    private IntPtr _brushSurface;
     private IntPtr _brushRaised;
     private IntPtr _brushSelection;
     private IntPtr _brushBorder;
@@ -222,7 +222,7 @@ internal sealed unsafe class SettingsWindow
     private void CreateBrushes()
     {
         _brushBackground = Brush(_palette.Background);
-        _brushSidebar = Brush(_palette.Surface);
+        _brushSurface = Brush(_palette.Surface);
         _brushRaised = Brush(_palette.Raised);
         _brushSelection = Brush(_palette.Selection);
         _brushBorder = Brush(_palette.Border);
@@ -233,7 +233,7 @@ internal sealed unsafe class SettingsWindow
 
     private void DeleteBrushes()
     {
-        foreach (IntPtr brush in new[] { _brushBackground, _brushSidebar, _brushRaised, _brushSelection, _brushBorder, _brushAccent, _brushAccentSoft, _brushClose })
+        foreach (IntPtr brush in new[] { _brushBackground, _brushSurface, _brushRaised, _brushSelection, _brushBorder, _brushAccent, _brushAccentSoft, _brushClose })
         {
             if (brush != IntPtr.Zero)
             {
@@ -352,17 +352,24 @@ internal sealed unsafe class SettingsWindow
                 break;
 
             case NativeMethods.WmCommand:
-                if ((((long)wParam >> 16) & 0xFFFF) == EnChange && _edits.TryGetValue(lParam, out Action<string>? setter))
+                long notification = ((long)wParam >> 16) & 0xFFFF;
+                if (notification == EnChange && _edits.TryGetValue(lParam, out Action<string>? setter))
                 {
                     setter(GetText(lParam));
+                }
+                else if (notification is EnSetFocus or EnKillFocus && _edits.ContainsKey(lParam))
+                {
+                    _focusedEdit = notification == EnSetFocus ? lParam : IntPtr.Zero;
+                    NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
                 }
 
                 return IntPtr.Zero;
 
             case WmCtlColorEdit:
+                // Fields are wells: the page background inside a framed box.
                 SetTextColor(wParam, Palette.ToColorRef(_palette.Ink));
-                SetBkColor(wParam, Palette.ToColorRef(_palette.Raised));
-                return _brushRaised;
+                SetBkColor(wParam, Palette.ToColorRef(_palette.Background));
+                return _brushBackground;
 
             case WmClose:
                 Close();
@@ -466,6 +473,7 @@ internal sealed unsafe class SettingsWindow
         }
 
         _edits.Clear();
+        _focusedEdit = IntPtr.Zero;
         _controls.Clear();
         _hover = null;
         _recording = null;
@@ -503,6 +511,7 @@ internal sealed unsafe class SettingsWindow
                 break;
         }
 
+        layout.EndGroup();
         BuildFooter();
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
@@ -1015,7 +1024,14 @@ internal sealed unsafe class SettingsWindow
         IntPtr dc = _backDc;
 
         Fill(dc, 0, 0, client.Width, client.Height, _brushBackground);
-        Fill(dc, 0, 0, Scale(SidebarWidth), client.Height, _brushSidebar);
+
+        // The page sits on a Surface panel set into the window, rounded at
+        // its top-left corner; its other corners run past the window edges.
+        int panelLeft = Scale(SidebarWidth);
+        int panelTop = Scale(TitleHeight);
+        int overhang = Scale(20);
+        UiNative.FillRounded(dc, panelLeft, panelTop, client.Width + overhang, client.Height + overhang, Scale(10), _brushBorder);
+        UiNative.FillRounded(dc, panelLeft + Scale(1), panelTop + Scale(1), client.Width + overhang, client.Height + overhang, Scale(9), _brushSurface);
         NativeMethods.SetBkMode(dc, NativeMethods.Transparent);
 
         PaintTitleBar(dc, client.Width);
@@ -1211,7 +1227,7 @@ internal sealed unsafe class SettingsWindow
     }
 
     /// <summary>Creates a themed native text box as a child of the window.</summary>
-    private void CreateEdit(NativeMethods.Rect bounds, string text, bool multiline, Action<string> setter)
+    private IntPtr CreateEdit(NativeMethods.Rect bounds, string text, bool multiline, Action<string> setter)
     {
         int style = multiline
             ? WsChild | WsVisible | WsTabStop | WsVScroll | EsMultiline | EsAutoVScroll | EsWantReturn
@@ -1220,13 +1236,20 @@ internal sealed unsafe class SettingsWindow
         IntPtr edit = NativeMethods.CreateWindowExW(0, "EDIT", text, style, bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top, _hwnd, IntPtr.Zero, NativeMethods.GetModuleHandleW(null), IntPtr.Zero);
         if (edit == IntPtr.Zero)
         {
-            return;
+            return IntPtr.Zero;
         }
 
         NativeMethods.SendMessageW(edit, WmSetFont, _fontBody, 1);
         SetWindowTheme(edit, _palette.IsDark ? "DarkMode_Explorer" : "Explorer", null);
         _edits[edit] = setter;
+        return edit;
     }
+
+    // The edit control that has the keyboard, for the focus ring on its frame.
+    private IntPtr _focusedEdit;
+
+    private const int EnSetFocus = 0x0100;
+    private const int EnKillFocus = 0x0200;
 
     private int MeasureNote(string text, int width)
     {
@@ -1368,7 +1391,7 @@ internal sealed unsafe class SettingsWindow
                 {
                     label = preset.Label;
                     UiNative.FillRounded(dc, left - ring, top - ring, left + Size + ring, top + Size + ring, (Size / 2) + ring, ink);
-                    UiNative.FillRounded(dc, left - gap, top - gap, left + Size + gap, top + Size + gap, (Size / 2) + gap, Owner._brushBackground);
+                    UiNative.FillRounded(dc, left - gap, top - gap, left + Size + gap, top + Size + gap, (Size / 2) + gap, Owner._brushSurface);
                 }
 
                 IntPtr fill = NativeMethods.CreateSolidBrush(Palette.ToColorRef(Owner._palette.IsDark ? preset.Dark : preset.Light));
@@ -1552,8 +1575,32 @@ internal sealed unsafe class SettingsWindow
     }
 
     /// <summary>The label and the rounded frame drawn behind a native text box.</summary>
+    /// <summary>The panel behind a run of check, radio and text rows.</summary>
+    private sealed class Group(SettingsWindow owner) : Control(owner)
+    {
+        public List<int> Dividers { get; } = [];
+
+        public override bool Enabled => false;
+
+        public override void Paint(IntPtr dc)
+        {
+            int radius = Owner.Scale(8);
+            int edge = Owner.Scale(1);
+            UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, radius, Owner._brushBorder);
+            UiNative.FillRounded(dc, Bounds.Left + edge, Bounds.Top + edge, Bounds.Right - edge, Bounds.Bottom - edge, radius - edge, Owner._brushRaised);
+
+            foreach (int y in Dividers)
+            {
+                Fill(dc, Bounds.Left + edge, y, Bounds.Right - edge, y + edge, Owner._brushBorder);
+            }
+        }
+    }
+
     private sealed class TextFrame(SettingsWindow owner, string label, int boxLeft, int boxTop) : Control(owner)
     {
+        /// <summary>The edit control drawn inside the box; its focus lights the ring.</summary>
+        public IntPtr Edit { get; set; }
+
         public override bool Enabled => false;
 
         public override void Paint(IntPtr dc)
@@ -1569,7 +1616,21 @@ internal sealed unsafe class SettingsWindow
                 DrawText(dc, label, Bounds.Left, Bounds.Top, boxLeft - Owner.Scale(12), Bounds.Bottom);
             }
 
-            UiNative.FillRounded(dc, boxLeft, boxTop + Owner.Scale(2), Bounds.Right, Bounds.Bottom - Owner.Scale(2), Owner.Scale(5), Owner._brushRaised);
+            int boxTopEdge = boxTop + Owner.Scale(2);
+            int boxBottom = Bounds.Bottom - Owner.Scale(2);
+
+            // The field with the keyboard gets a 2 px accent ring, the only
+            // sign of focus a native edit gives here otherwise is its caret.
+            if (Edit != IntPtr.Zero && Edit == Owner._focusedEdit)
+            {
+                int ring = Owner.Scale(2);
+                UiNative.FillRounded(dc, boxLeft, boxTopEdge, Bounds.Right, boxBottom, Owner.Scale(6), Owner._brushAccent);
+                UiNative.FillRounded(dc, boxLeft + ring, boxTopEdge + ring, Bounds.Right - ring, boxBottom - ring, Owner.Scale(4), Owner._brushBackground);
+                return;
+            }
+
+            UiNative.FillRounded(dc, boxLeft, boxTopEdge, Bounds.Right, boxBottom, Owner.Scale(5), Owner._brushBorder);
+            UiNative.FillRounded(dc, boxLeft + Owner.Scale(1), boxTopEdge + Owner.Scale(1), Bounds.Right - Owner.Scale(1), boxBottom - Owner.Scale(1), Owner.Scale(4), Owner._brushBackground);
         }
     }
 
@@ -1586,39 +1647,100 @@ internal sealed unsafe class SettingsWindow
 
         public void Title(string text)
         {
+            EndGroup();
             Add(new Label(owner, text, owner._fontTitle, owner._palette.Ink, wrap: false), owner.Scale(34));
             _y += owner.Scale(4);
         }
 
         public void Section(string text)
         {
+            EndGroup();
             _y += owner.Scale(10);
             Add(new Label(owner, text, owner._fontSection, owner._palette.Ink, wrap: false), owner.Scale(24));
         }
 
         public void Note(string text)
         {
+            EndGroup();
             int height = owner.MeasureNote(text, right - left) + owner.Scale(2);
             Add(new Label(owner, text, owner._fontSmall, owner._palette.Dim, wrap: true), height);
         }
 
+        // Consecutive check, radio and text rows share one bordered panel, one
+        // row each with a hairline between, so related settings read as a set.
+        private Group? _group;
+        private int _groupTop;
+
+        private int Inset => owner.Scale(16);
+
+        private int GroupRow => owner.Scale(42);
+
+        /// <summary>Starts a panel, or a new row in the open one; returns the row's top.</summary>
+        private int GroupRowTop()
+        {
+            if (_group is null)
+            {
+                _group = new Group(owner);
+                owner._controls.Add(_group);
+                _groupTop = _y;
+            }
+            else
+            {
+                _group.Dividers.Add(_y);
+            }
+
+            int rowTop = _y;
+            _y += GroupRow;
+            return rowTop;
+        }
+
+        /// <summary>Closes the open panel, if any. Every non-row control calls this first.</summary>
+        public void EndGroup()
+        {
+            if (_group is null)
+            {
+                return;
+            }
+
+            _group.Bounds = SettingsWindow.Rect(left, _groupTop, right, _y);
+            _group = null;
+            _y += Gap;
+        }
+
         public void Check(string text, Func<bool> get, Action<bool> set) =>
-            Add(new Check(owner, text, get, set, radio: false), Row);
+            AddRow(new Check(owner, text, get, set, radio: false));
 
         public void Radio(string text, Func<bool> get, Action select) =>
-            Add(new Check(owner, text, get, _ => select(), radio: true), Row);
+            AddRow(new Check(owner, text, get, _ => select(), radio: true));
 
-        public void Swatches(Func<string> get, Action<string> set) =>
+        private void AddRow(Control control)
+        {
+            int rowTop = GroupRowTop();
+            control.Bounds = SettingsWindow.Rect(left + Inset, rowTop, right - Inset, rowTop + GroupRow);
+            owner._controls.Add(control);
+        }
+
+        public void Swatches(Func<string> get, Action<string> set)
+        {
+            EndGroup();
             Add(new Swatches(owner, get, set), owner.Scale(44));
+        }
 
-        public void Choice(string label, string[] options, Func<int> get, Action<int> set) =>
+        public void Choice(string label, string[] options, Func<int> get, Action<int> set)
+        {
+            EndGroup();
             Add(new Choice(owner, label, options, get, set, FieldLeft), Row);
+        }
 
-        public void Hotkey(string label, Func<string> get, Action<string> set) =>
+        public void Hotkey(string label, Func<string> get, Action<string> set)
+        {
+            EndGroup();
             Add(new HotkeyField(owner, label, get, set, FieldLeft), Row);
+        }
 
         public void Button(string text, Action click)
         {
+            EndGroup();
             int width = owner.Scale(Math.Max(120, (text.Length * 8) + 32));
             owner._controls.Add(new Button(owner, text, click, primary: false)
             {
@@ -1629,40 +1751,48 @@ internal sealed unsafe class SettingsWindow
 
         public void Text(string label, Func<string> get, Action<string> set)
         {
-            owner._controls.Add(new TextFrame(owner, label, FieldLeft, _y) { Bounds = SettingsWindow.Rect(left, _y, right, _y + Row) });
+            // The field is a Row tall, centred in the panel row.
+            int rowTop = GroupRowTop();
+            int top = rowTop + ((GroupRow - Row) / 2);
+            var frame = new TextFrame(owner, label, FieldLeft, top) { Bounds = SettingsWindow.Rect(left + Inset, top, right - Inset, top + Row) };
+            owner._controls.Add(frame);
 
             int pad = owner.Scale(10);
             int textHeight = owner.Scale(20);
-            int textTop = _y + ((Row - textHeight) / 2);
-            owner.CreateEdit(SettingsWindow.Rect(FieldLeft + pad, textTop, right - pad, textTop + textHeight), get(), multiline: false, set);
-            _y += Row + Gap;
+            int textTop = top + ((Row - textHeight) / 2);
+            frame.Edit = owner.CreateEdit(SettingsWindow.Rect(FieldLeft + pad, textTop, right - Inset - pad, textTop + textHeight), get(), multiline: false, set);
         }
 
         /// <summary>Two short text boxes on one line.</summary>
         public void TextPair((string Label, Func<string> Get, Action<string> Set) first, (string Label, Func<string> Get, Action<string> Set) second)
         {
+            EndGroup();
             int middle = (left + right) / 2;
             int labelWidth = owner.Scale(76);
             int pad = owner.Scale(10);
             int textHeight = owner.Scale(20);
             int textTop = _y + ((Row - textHeight) / 2);
 
-            owner._controls.Add(new TextFrame(owner, first.Label, left + labelWidth, _y) { Bounds = SettingsWindow.Rect(left, _y, middle - owner.Scale(10), _y + Row) });
-            owner.CreateEdit(SettingsWindow.Rect(left + labelWidth + pad, textTop, middle - owner.Scale(10) - pad, textTop + textHeight), first.Get(), multiline: false, first.Set);
+            var firstFrame = new TextFrame(owner, first.Label, left + labelWidth, _y) { Bounds = SettingsWindow.Rect(left, _y, middle - owner.Scale(10), _y + Row) };
+            owner._controls.Add(firstFrame);
+            firstFrame.Edit = owner.CreateEdit(SettingsWindow.Rect(left + labelWidth + pad, textTop, middle - owner.Scale(10) - pad, textTop + textHeight), first.Get(), multiline: false, first.Set);
 
-            owner._controls.Add(new TextFrame(owner, second.Label, middle + owner.Scale(10) + labelWidth, _y) { Bounds = SettingsWindow.Rect(middle + owner.Scale(10), _y, right, _y + Row) });
-            owner.CreateEdit(SettingsWindow.Rect(middle + owner.Scale(10) + labelWidth + pad, textTop, right - pad, textTop + textHeight), second.Get(), multiline: false, second.Set);
+            var secondFrame = new TextFrame(owner, second.Label, middle + owner.Scale(10) + labelWidth, _y) { Bounds = SettingsWindow.Rect(middle + owner.Scale(10), _y, right, _y + Row) };
+            owner._controls.Add(secondFrame);
+            secondFrame.Edit = owner.CreateEdit(SettingsWindow.Rect(middle + owner.Scale(10) + labelWidth + pad, textTop, right - pad, textTop + textHeight), second.Get(), multiline: false, second.Set);
 
             _y += Row + Gap;
         }
 
         public void MultilineText(string label, Func<string> get, Action<string> set, int lines)
         {
+            EndGroup();
             int labelHeight = owner.Scale(26);
             int boxHeight = (lines * owner.Scale(18)) + owner.Scale(16);
-            owner._controls.Add(new TextFrame(owner, label, left, _y + labelHeight) { Bounds = SettingsWindow.Rect(left, _y, right, _y + labelHeight + boxHeight) });
+            var frame = new TextFrame(owner, label, left, _y + labelHeight) { Bounds = SettingsWindow.Rect(left, _y, right, _y + labelHeight + boxHeight) };
+            owner._controls.Add(frame);
 
-            owner.CreateEdit(
+            frame.Edit = owner.CreateEdit(
                 SettingsWindow.Rect(left + owner.Scale(10), _y + labelHeight + owner.Scale(8), right - owner.Scale(4), _y + labelHeight + boxHeight - owner.Scale(8)),
                 get(),
                 multiline: true,
@@ -1672,12 +1802,14 @@ internal sealed unsafe class SettingsWindow
 
         public void List((string Header, double Share)[] columns, int count, Func<int, int, string> cell, Func<int> selected, Action<int> select, int rows)
         {
+            EndGroup();
             int height = (owner.Scale(28) * (rows + 1)) + owner.Scale(8);
             Add(new ListTable(owner, columns, count, cell, selected, select, rows), height);
         }
 
         public void ListButtons(Action add, Action? remove, Action? up, Action? down)
         {
+            EndGroup();
             int x = left;
             int width = owner.Scale(92);
             int height = owner.Scale(28);
