@@ -122,7 +122,9 @@ internal sealed unsafe class TrayIcon : IDisposable
         IntPtr font = NativeMethods.CreateFontW(-(size * 5 / 8), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, UiNative.IconFontFace);
         IntPtr oldFont = SelectObject(dc, font);
         NativeMethods.SetBkMode(dc, NativeMethods.Transparent);
-        NativeMethods.SetTextColor(dc, Palette.ToColorRef(Palette.Dark.Background));
+        // Whichever of near-black and white reads better on this accent.
+        int glyphColor = Glide.Core.Settings.AccentPresets.Contrast(0x0C0C0E, accentRgb) >= Glide.Core.Settings.AccentPresets.Contrast(0xFFFFFF, accentRgb) ? 0x0C0C0E : 0xFFFFFF;
+        NativeMethods.SetTextColor(dc, Palette.ToColorRef(glyphColor));
         string glyph = UiNative.GlyphSearch;
         NativeMethods.DrawTextW(dc, glyph, glyph.Length, ref full, NativeMethods.DtCenter | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
         SelectObject(dc, oldFont);

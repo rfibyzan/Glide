@@ -133,7 +133,7 @@ internal sealed class SearchWindow
         window._settings = settings;
 
         // Apply theme from settings or override
-        window.ApplyTheme(settings.Theme);
+        window.ApplyTheme(settings.Theme, settings.Accent);
         window.CreateNativeWindow(settings, hotkeyOverride);
         window.CreateResources();
         window.StartIntegration();
@@ -151,12 +151,12 @@ internal sealed class SearchWindow
         return window.MessageLoop();
     }
 
-    private void ApplyTheme(string theme)
+    private void ApplyTheme(string theme, string accent)
     {
         // "system", "dark", "light"
         Palette previous = _palette;
         _isDarkMode = theme == "dark" || (theme == "system" && IsSystemDarkMode());
-        _palette = Palette.For(_isDarkMode);
+        _palette = Palette.For(_isDarkMode, accent);
 
         _inkColor = _palette.Ink;
         _dimColor = _palette.Dim;
@@ -421,7 +421,7 @@ internal sealed class SearchWindow
 
         _settings = settings;
         PriorityEvaluator.Initialize(settings.FileSearch);
-        ApplyTheme(settings.Theme);
+        ApplyTheme(settings.Theme, settings.Accent);
         ApplyIntegrationSettings();
         _icons.Clear();
 
@@ -1109,7 +1109,7 @@ internal sealed class SearchWindow
 
             case WmSettingChange:
                 // Handle system theme change
-                ApplyTheme(_settings.Theme);
+                ApplyTheme(_settings.Theme, _settings.Accent);
                 return IntPtr.Zero;
 
             default:
@@ -3226,7 +3226,7 @@ internal sealed class SearchWindow
         if (hint is not null)
         {
             NativeMethods.SelectObject(dc, _fontPath);
-            SetColor(dc, _palette.Placeholder);
+            SetColor(dc, _palette.Dim);
             var hintRect = new NativeMethods.Rect { Left = right - Scale(44), Top = top, Right = right, Bottom = top + RowHeight };
             NativeMethods.DrawTextW(dc, hint, hint.Length, ref hintRect, NativeMethods.DtRight | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
             right -= Scale(50);
@@ -3440,7 +3440,7 @@ internal sealed class SearchWindow
 
         if (hint is not null)
         {
-            SetColor(dc, _palette.Placeholder);
+            SetColor(dc, _palette.Dim);
             var hintRect = new NativeMethods.Rect { Left = right, Top = top, Right = width - SidePadding - Scale(6), Bottom = top + RowHeight };
             NativeMethods.DrawTextW(dc, hint, hint.Length, ref hintRect, NativeMethods.DtRight | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
         }

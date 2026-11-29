@@ -123,7 +123,7 @@ internal sealed unsafe class SettingsWindow
         _owner = owner;
         _draft = SettingsManager.Clone(owner.CurrentSettings);
         _autoStart = AutoStart.IsEnabled();
-        _palette = Palette.For(IsDark(_draft.Theme));
+        _palette = Palette.For(IsDark(_draft.Theme), _draft.Accent);
     }
 
     public static void Show(SearchWindow owner)
@@ -278,7 +278,7 @@ internal sealed unsafe class SettingsWindow
     /// <summary>Switches colors when the theme is changed on the Appearance page.</summary>
     private void Retheme()
     {
-        Palette next = Palette.For(IsDark(_draft.Theme));
+        Palette next = Palette.For(IsDark(_draft.Theme), _draft.Accent);
         if (next == _palette)
         {
             return;
@@ -1290,7 +1290,7 @@ internal sealed unsafe class SettingsWindow
                 else
                 {
                     NativeMethods.SelectObject(dc, Owner._fontGlyphSmall);
-                    SetColor(dc, Palette.Dark.Background);
+                    SetColor(dc, Owner._palette.OnAccent);
                     DrawCentered(dc, "", Bounds.Left, top, Bounds.Left + size, top + size);
                 }
             }
@@ -1324,7 +1324,7 @@ internal sealed unsafe class SettingsWindow
             UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), fill);
 
             NativeMethods.SelectObject(dc, Owner._fontBody);
-            SetColor(dc, primary ? Palette.Dark.Background : IsEnabled ? Owner._palette.Ink : Owner._palette.Placeholder);
+            SetColor(dc, primary ? Owner._palette.OnAccent : IsEnabled ? Owner._palette.Ink : Owner._palette.Placeholder);
             DrawCentered(dc, text, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom);
         }
 
