@@ -1209,7 +1209,7 @@ internal sealed class SearchWindow
             case >= 0x31 and < 0x31 + ShortcutCount when control: // Ctrl+1 to Ctrl+9: the rows on screen
                 int digit = key - 0x31;
                 int targetResult = _scrollOffset + digit;
-                if (digit < GetVisibleRowCount() && targetResult < _results.Length)
+                if (_calculatorResult is null && digit < GetVisibleRowCount() && targetResult < _results.Length)
                 {
                     _selected = targetResult;
                     OpenSelected();
@@ -1324,7 +1324,9 @@ internal sealed class SearchWindow
 
     private void MoveSelection(int delta)
     {
-        if (_results.Length == 0)
+        // A calculation shows only its own row; the file results behind it are
+        // not on screen and must not be reachable.
+        if (_results.Length == 0 || _calculatorResult is not null)
         {
             return;
         }
@@ -1374,7 +1376,7 @@ internal sealed class SearchWindow
 
     private void SelectLast()
     {
-        if (_results.Length == 0)
+        if (_results.Length == 0 || _calculatorResult is not null)
         {
             return;
         }
@@ -2335,10 +2337,19 @@ internal sealed class SearchWindow
             return;
         }
 
+        // A full index scan costs about a CPU-second on a large index, and a
+        // folder on a share can be slow to list. While keys arrive in a burst,
+        // each would be cancelled by the next key anyway, so wait for a short
+        // pause first; a key typed after a pause searches at once.
+        long now = Environment.TickCount64;
+        int delayMs = now - _lastIndexQueryTicks < TypingBurstMs ? TypingDebounceMs : 0;
+        _lastIndexQueryTicks = now;
+
         if (intent.Kind == QueryKind.Browse)
         {
             bool showHidden = !_settings.FileSearch.HideSystemAndHidden;
-            StartSearch(generation, 0, _ => [.. FolderBrowser.List(intent.Folder!, intent.Text, MaxQueryResults, showHidden)]);
+            StartSearch(generation, delayMs, cancellation =>
+                [.. FolderBrowser.List(intent.Folder!, intent.Text, MaxQueryResults, showHidden, cancellation)]);
             return;
         }
 
@@ -2347,14 +2358,6 @@ internal sealed class SearchWindow
         WebSearchSettings[] webSearches = _settings.WebSearches;
         List<LauncherCommand> allCommands = AllCommands();
         string[] recent = HistoryStore.Default.Items;
-
-        // A full index scan costs about a CPU-second on a large index. While
-        // keys arrive in a burst, each scan would be cancelled by the next
-        // key anyway, so wait for a short pause first; a key typed after a
-        // pause searches at once.
-        long now = Environment.TickCount64;
-        int delayMs = now - _lastIndexQueryTicks < TypingBurstMs ? TypingDebounceMs : 0;
-        _lastIndexQueryTicks = now;
 
         StartSearch(generation, delayMs, cancellation =>
         {
@@ -2483,10 +2486,6 @@ internal sealed class SearchWindow
     private void OnSearchDone()
     {
         PendingResults? pending = Interlocked.Exchange(ref _pending, null);
-        if (pending is not null && _docked)
-        {
-            AppLog.Write($"bar search {pending.Generation} done: {pending.Results.Length} rows (current {_generation}, passive={_passive}, visible={_visible})");
-        }
 
         if (pending is null || pending.Generation != _generation)
         {
