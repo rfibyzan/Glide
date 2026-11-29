@@ -13,7 +13,6 @@ internal sealed unsafe class IconCache : IDisposable
 {
     private const int MaxIcons = 48;
     private const uint ShgfiIcon = 0x000000100;
-    private const uint ShgfiLargeIcon = 0x000000000;
     private const uint ShgfiSmallIcon = 0x000000001;
     private const uint ShgfiUseFileAttributes = 0x000000010;
     private const uint FileAttributeNormal = 0x80;
@@ -26,10 +25,10 @@ internal sealed unsafe class IconCache : IDisposable
 
     private readonly Dictionary<string, IntPtr> _icons = new(StringComparer.OrdinalIgnoreCase);
 
-    public IntPtr Get(string path, bool isDirectory, bool small = false)
+    /// <summary>The shell's small icon for the path; every caller draws the small size.</summary>
+    public IntPtr Get(string path, bool isDirectory)
     {
         (string key, string lookup, bool fromFile) = KeyFor(path, isDirectory);
-        key = small ? "s|" + key : key;
 
         if (_icons.TryGetValue(key, out IntPtr cached))
         {
@@ -42,7 +41,7 @@ internal sealed unsafe class IconCache : IDisposable
         }
 
         var info = default(ShFileInfo);
-        uint flags = ShgfiIcon | (small ? ShgfiSmallIcon : ShgfiLargeIcon) | (fromFile ? 0 : ShgfiUseFileAttributes);
+        uint flags = ShgfiIcon | ShgfiSmallIcon | (fromFile ? 0 : ShgfiUseFileAttributes);
         uint attributes = isDirectory ? FileAttributeDirectory : FileAttributeNormal;
 
         IntPtr icon = SHGetFileInfoW(lookup, attributes, &info, (uint)sizeof(ShFileInfo), flags) != IntPtr.Zero

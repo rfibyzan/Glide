@@ -71,6 +71,7 @@ internal sealed unsafe class SettingsWindow
     private IntPtr _fontGlyphSmall;
     private IntPtr _brushBackground;
     private IntPtr _brushSurface;
+    private IntPtr _brushDim;
     private IntPtr _brushRaised;
     private IntPtr _brushSelection;
     private IntPtr _brushBorder;
@@ -223,6 +224,7 @@ internal sealed unsafe class SettingsWindow
     {
         _brushBackground = Brush(_palette.Background);
         _brushSurface = Brush(_palette.Surface);
+        _brushDim = Brush(_palette.Dim);
         _brushRaised = Brush(_palette.Raised);
         _brushSelection = Brush(_palette.Selection);
         _brushBorder = Brush(_palette.Border);
@@ -233,7 +235,7 @@ internal sealed unsafe class SettingsWindow
 
     private void DeleteBrushes()
     {
-        foreach (IntPtr brush in new[] { _brushBackground, _brushSurface, _brushRaised, _brushSelection, _brushBorder, _brushAccent, _brushAccentSoft, _brushClose })
+        foreach (IntPtr brush in new[] { _brushBackground, _brushSurface, _brushRaised, _brushSelection, _brushBorder, _brushAccent, _brushAccentSoft, _brushClose, _brushDim })
         {
             if (brush != IntPtr.Zero)
             {
@@ -625,7 +627,7 @@ internal sealed unsafe class SettingsWindow
             },
             () => _filterIndex,
             i => _filterIndex = i,
-            rows: 5);
+            rows: 4);
 
         layout.ListButtons(
             add: () =>
@@ -1327,8 +1329,8 @@ internal sealed unsafe class SettingsWindow
             else
             {
                 int inset = Owner.Scale(1);
-                UiNative.FillRounded(dc, Bounds.Left, top, Bounds.Left + size, top + size, radius, Hovered ? Owner._brushAccent : Owner._brushBorder);
-                UiNative.FillRounded(dc, Bounds.Left + inset, top + inset, Bounds.Left + size - inset, top + size - inset, Math.Max(1, radius - inset), Owner._brushRaised);
+                UiNative.FillRounded(dc, Bounds.Left, top, Bounds.Left + size, top + size, radius, Hovered ? Owner._brushAccent : Owner._brushDim);
+                UiNative.FillRounded(dc, Bounds.Left + inset, top + inset, Bounds.Left + size - inset, top + size - inset, Math.Max(1, radius - inset), Owner._brushBackground);
             }
 
             NativeMethods.SelectObject(dc, Owner._fontBody);
@@ -1639,7 +1641,9 @@ internal sealed unsafe class SettingsWindow
     {
         private int _y = top;
 
-        private int FieldLeft => left + owner.Scale(230);
+        // Field rows sit in panels, so the field column moves in by the panel inset
+        // and the labels keep the width they had.
+        private int FieldLeft => left + Inset + owner.Scale(230);
 
         private int Row => owner.Scale(34);
 
@@ -1673,7 +1677,9 @@ internal sealed unsafe class SettingsWindow
 
         private int Inset => owner.Scale(16);
 
-        private int GroupRow => owner.Scale(42);
+        // No taller than a Row plus the Gap the rows had before panels, so pages
+        // do not grow into the footer.
+        private int GroupRow => owner.Scale(38);
 
         /// <summary>Starts a panel, or a new row in the open one; returns the row's top.</summary>
         private int GroupRowTop()
@@ -1726,16 +1732,19 @@ internal sealed unsafe class SettingsWindow
             Add(new Swatches(owner, get, set), owner.Scale(44));
         }
 
-        public void Choice(string label, string[] options, Func<int> get, Action<int> set)
-        {
-            EndGroup();
-            Add(new Choice(owner, label, options, get, set, FieldLeft), Row);
-        }
+        public void Choice(string label, string[] options, Func<int> get, Action<int> set) =>
+            AddFieldRow(new Choice(owner, label, options, get, set, FieldLeft));
 
-        public void Hotkey(string label, Func<string> get, Action<string> set)
+        public void Hotkey(string label, Func<string> get, Action<string> set) =>
+            AddFieldRow(new HotkeyField(owner, label, get, set, FieldLeft));
+
+        /// <summary>A Row-tall control centred in a panel row, lined up with the text fields.</summary>
+        private void AddFieldRow(Control control)
         {
-            EndGroup();
-            Add(new HotkeyField(owner, label, get, set, FieldLeft), Row);
+            int rowTop = GroupRowTop();
+            int top = rowTop + ((GroupRow - Row) / 2);
+            control.Bounds = SettingsWindow.Rect(left + Inset, top, right - Inset, top + Row);
+            owner._controls.Add(control);
         }
 
         public void Button(string text, Action click)
@@ -1766,22 +1775,24 @@ internal sealed unsafe class SettingsWindow
         /// <summary>Two short text boxes on one line.</summary>
         public void TextPair((string Label, Func<string> Get, Action<string> Set) first, (string Label, Func<string> Get, Action<string> Set) second)
         {
-            EndGroup();
-            int middle = (left + right) / 2;
+            // A panel row like the single fields, so the boxes line up with them.
+            int rowTop = GroupRowTop();
+            int top = rowTop + ((GroupRow - Row) / 2);
+            int l = left + Inset;
+            int r = right - Inset;
+            int middle = (l + r) / 2;
             int labelWidth = owner.Scale(76);
             int pad = owner.Scale(10);
             int textHeight = owner.Scale(20);
-            int textTop = _y + ((Row - textHeight) / 2);
+            int textTop = top + ((Row - textHeight) / 2);
 
-            var firstFrame = new TextFrame(owner, first.Label, left + labelWidth, _y) { Bounds = SettingsWindow.Rect(left, _y, middle - owner.Scale(10), _y + Row) };
+            var firstFrame = new TextFrame(owner, first.Label, l + labelWidth, top) { Bounds = SettingsWindow.Rect(l, top, middle - owner.Scale(10), top + Row) };
             owner._controls.Add(firstFrame);
-            firstFrame.Edit = owner.CreateEdit(SettingsWindow.Rect(left + labelWidth + pad, textTop, middle - owner.Scale(10) - pad, textTop + textHeight), first.Get(), multiline: false, first.Set);
+            firstFrame.Edit = owner.CreateEdit(SettingsWindow.Rect(l + labelWidth + pad, textTop, middle - owner.Scale(10) - pad, textTop + textHeight), first.Get(), multiline: false, first.Set);
 
-            var secondFrame = new TextFrame(owner, second.Label, middle + owner.Scale(10) + labelWidth, _y) { Bounds = SettingsWindow.Rect(middle + owner.Scale(10), _y, right, _y + Row) };
+            var secondFrame = new TextFrame(owner, second.Label, middle + owner.Scale(10) + labelWidth, top) { Bounds = SettingsWindow.Rect(middle + owner.Scale(10), top, r, top + Row) };
             owner._controls.Add(secondFrame);
-            secondFrame.Edit = owner.CreateEdit(SettingsWindow.Rect(middle + owner.Scale(10) + labelWidth + pad, textTop, right - pad, textTop + textHeight), second.Get(), multiline: false, second.Set);
-
-            _y += Row + Gap;
+            secondFrame.Edit = owner.CreateEdit(SettingsWindow.Rect(middle + owner.Scale(10) + labelWidth + pad, textTop, r - pad, textTop + textHeight), second.Get(), multiline: false, second.Set);
         }
 
         public void MultilineText(string label, Func<string> get, Action<string> set, int lines)

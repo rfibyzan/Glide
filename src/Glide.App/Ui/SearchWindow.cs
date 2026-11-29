@@ -3110,7 +3110,9 @@ internal sealed class SearchWindow
     /// The launcher's key-hint strip under a list of results. The bars and
     /// the message states have none: there it would be a third of the window.
     /// </summary>
-    private int FooterHeight => !IsCompact && _calculatorResult is null && _results.Length > 0 ? Scale(34) : 0;
+    private int FooterHeight =>
+        !IsCompact && _calculatorResult is null && _results.Length > 0 &&
+        (_store is not null || GetEffectiveIndexPaths().Length > 0) ? Scale(34) : 0;
 
     // The keys that are otherwise only in the README.
     private const string FooterHints = "Enter  Open        Ctrl+Enter  Open folder        Tab  Browse        F2  Actions";
@@ -3498,7 +3500,7 @@ internal sealed class SearchWindow
             glyph = Scale(16);
         }
 
-        IntPtr icon = _icons.Get(entry.Path, entry.IsDirectory || entry.Path.EndsWith('\\'), small: true);
+        IntPtr icon = _icons.Get(entry.Path, entry.IsDirectory || entry.Path.EndsWith('\\'));
         if (icon == IntPtr.Zero)
         {
             return;
