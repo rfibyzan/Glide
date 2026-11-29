@@ -198,10 +198,17 @@ internal static unsafe class ExplorerFolders
         return navigated;
     }
 
+    private sealed record PendingSelect(IntPtr Browser, string Target, string Name, long Deadline, UIntPtr TimerId);
+
+    private static PendingSelect? s_pendingSelect;
+
     /// <summary>
-    /// Navigation is asynchronous: waits (up to two seconds) for the tab's view
-    /// to show <paramref name="folder"/>, then selects, focuses and scrolls to
-    /// <paramref name="path"/> through <c>IShellFolderViewDual.SelectItem</c>.
+    /// Navigation is asynchronous: checks every 50 ms (for up to two seconds)
+    /// whether the tab's view shows <paramref name="folder"/>, then selects,
+    /// focuses and scrolls to <paramref name="path"/> through
+    /// <c>IShellFolderViewDual.SelectItem</c>. A thread timer does the waiting,
+    /// so the window thread keeps painting and taking keys meanwhile; a slow
+    /// share used to freeze it for the whole two seconds.
     /// </summary>
     private static void SelectWhenLoaded(IntPtr browser, string folder, string path)
     {
@@ -211,32 +218,84 @@ internal static unsafe class ExplorerFolders
             return;
         }
 
-        string target = folder.TrimEnd('\\');
-        long deadline = Environment.TickCount64 + 2000;
+        CancelPendingSelect();
 
-        while (Environment.TickCount64 < deadline)
+        if (TrySelectNow(browser, folder.TrimEnd('\\'), name))
         {
-            IntPtr view = GetDispatch(browser, "Document");
-            IntPtr shellFolder = view == IntPtr.Zero ? IntPtr.Zero : GetDispatch(view, "Folder");
-            IntPtr self = shellFolder == IntPtr.Zero ? IntPtr.Zero : GetDispatch(shellFolder, "Self");
+            return;
+        }
 
-            try
+        UIntPtr id = SetTimer(IntPtr.Zero, UIntPtr.Zero, 50, &SelectTimer);
+        if (id == UIntPtr.Zero)
+        {
+            return;
+        }
+
+        // The caller releases its reference after this returns; the timer keeps its own.
+        AddRef(browser);
+        s_pendingSelect = new PendingSelect(browser, folder.TrimEnd('\\'), name, Environment.TickCount64 + 2000, id);
+    }
+
+    private static void CancelPendingSelect()
+    {
+        if (s_pendingSelect is { } pending)
+        {
+            s_pendingSelect = null;
+            KillTimer(IntPtr.Zero, pending.TimerId);
+            Release(pending.Browser);
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvStdcall)])]
+    private static void SelectTimer(IntPtr hwnd, uint message, UIntPtr id, uint time)
+    {
+        PendingSelect? pending = s_pendingSelect;
+        if (pending is null || pending.TimerId != id)
+        {
+            KillTimer(IntPtr.Zero, id);
+            return;
+        }
+
+        bool done;
+        try
+        {
+            done = TrySelectNow(pending.Browser, pending.Target, pending.Name) ||
+                Environment.TickCount64 >= pending.Deadline;
+        }
+        catch (Exception)
+        {
+            // An exception must not cross the native callback boundary.
+            done = true;
+        }
+
+        if (done)
+        {
+            CancelPendingSelect();
+        }
+    }
+
+    private static bool TrySelectNow(IntPtr browser, string target, string name)
+    {
+        IntPtr view = GetDispatch(browser, "Document");
+        IntPtr shellFolder = view == IntPtr.Zero ? IntPtr.Zero : GetDispatch(view, "Folder");
+        IntPtr self = shellFolder == IntPtr.Zero ? IntPtr.Zero : GetDispatch(shellFolder, "Self");
+
+        try
+        {
+            string? shown = self == IntPtr.Zero ? null : GetString(self, "Path");
+            if (shown is not null && shown.TrimEnd('\\').Equals(target, StringComparison.OrdinalIgnoreCase))
             {
-                string? shown = self == IntPtr.Zero ? null : GetString(self, "Path");
-                if (shown is not null && shown.TrimEnd('\\').Equals(target, StringComparison.OrdinalIgnoreCase))
-                {
-                    SelectItem(view, shellFolder, name);
-                    return;
-                }
-            }
-            finally
-            {
-                Release(self);
-                Release(shellFolder);
-                Release(view);
+                SelectItem(view, shellFolder, name);
+                return true;
             }
 
-            Thread.Sleep(50);
+            return false;
+        }
+        finally
+        {
+            Release(self);
+            Release(shellFolder);
+            Release(view);
         }
     }
 
@@ -491,6 +550,12 @@ internal static unsafe class ExplorerFolders
 
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
     private static extern int PathCreateFromUrlW(string url, char* path, uint* length, uint reserved);
+
+    [DllImport("user32.dll")]
+    private static extern UIntPtr SetTimer(IntPtr hwnd, UIntPtr id, uint elapse, delegate* unmanaged[Stdcall]<IntPtr, uint, UIntPtr, uint, void> callback);
+
+    [DllImport("user32.dll")]
+    private static extern bool KillTimer(IntPtr hwnd, UIntPtr id);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetTopWindow(IntPtr hWnd);
