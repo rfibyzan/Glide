@@ -89,15 +89,26 @@ public sealed class ChangeFilter
     /// True when the record changes something a search could return. A
     /// directory created inside a quiet directory becomes quiet too, so a temp
     /// folder that an installer fills after the last rebuild stays silent.
+    ///
+    /// Ids leave the set as well. The ids are MFT record numbers without the
+    /// sequence bits, and NTFS reuses a record once its file is deleted, so a
+    /// deleted quiet folder is forgotten. A quiet id that shows up as a new name
+    /// outside the quiet folders is a folder moved out, or a reused record; it
+    /// is forgotten and the record counts.
     /// </summary>
     public bool IsRelevant(in UsnEntry entry)
     {
         ulong parent = entry.ParentId & UsnPathResolver.MftRecordMask;
         ulong self = entry.FileId & UsnPathResolver.MftRecordMask;
+        bool deleted = (entry.Reason & UsnEntry.ReasonFileDelete) != 0;
 
         if (_quiet.Contains(parent))
         {
-            if (entry.IsDirectory)
+            if (deleted)
+            {
+                _quiet.Remove(self);
+            }
+            else if (entry.IsDirectory)
             {
                 _quiet.Add(self);
             }
@@ -105,6 +116,25 @@ public sealed class ChangeFilter
             return false;
         }
 
-        return !_quiet.Contains(self);
+        if (!_quiet.Contains(self))
+        {
+            return true;
+        }
+
+        if (deleted)
+        {
+            _quiet.Remove(self);
+            return false;
+        }
+
+        // Anything else about a quiet folder itself, such as the old name of a
+        // rename or a timestamp change, stays quiet.
+        if (!entry.IsAddition)
+        {
+            return false;
+        }
+
+        _quiet.Remove(self);
+        return true;
     }
 }

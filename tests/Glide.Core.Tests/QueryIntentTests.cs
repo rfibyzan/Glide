@@ -272,6 +272,42 @@ public sealed class ChangeFilterTests
     }
 
     [Fact]
+    public void AFolderMovedOutOfAQuietFolderIsNoLongerQuiet()
+    {
+        const ulong temp = 40;
+        var filter = new ChangeFilter([temp]);
+
+        Assert.False(filter.IsRelevant(new UsnEntry(200, temp, UsnEntry.DirectoryAttribute, "proj", UsnEntry.ReasonFileCreate)));
+        Assert.False(filter.IsRelevant(new UsnEntry(200, temp, UsnEntry.DirectoryAttribute, "proj", UsnEntry.ReasonRenameOldName)));
+        Assert.True(filter.IsRelevant(new UsnEntry(200, Root, UsnEntry.DirectoryAttribute, "proj", UsnEntry.ReasonRenameNewName)));
+        Assert.True(filter.IsRelevant(new UsnEntry(201, 200, 0, "notes.md", UsnEntry.ReasonFileCreate)));
+    }
+
+    [Fact]
+    public void AReusedRecordOfADeletedQuietFolderIsNotQuiet()
+    {
+        const ulong temp = 40;
+        var filter = new ChangeFilter([temp]);
+
+        Assert.False(filter.IsRelevant(new UsnEntry(200, temp, UsnEntry.DirectoryAttribute, "pip-1", UsnEntry.ReasonFileCreate)));
+        Assert.False(filter.IsRelevant(new UsnEntry(200, temp, UsnEntry.DirectoryAttribute, "pip-1", UsnEntry.ReasonFileDelete)));
+
+        // NTFS hands record 200 to an unrelated new folder elsewhere.
+        Assert.True(filter.IsRelevant(new UsnEntry(200, Root, UsnEntry.DirectoryAttribute, "Work", UsnEntry.ReasonFileCreate)));
+        Assert.True(filter.IsRelevant(new UsnEntry(202, 200, 0, "plan.md", UsnEntry.ReasonFileCreate)));
+    }
+
+    [Fact]
+    public void ChangesToAQuietFolderItselfStayQuiet()
+    {
+        const ulong temp = 40;
+        var filter = new ChangeFilter([temp]);
+
+        Assert.False(filter.IsRelevant(new UsnEntry(temp, Root, UsnEntry.DirectoryAttribute, "Temp", 0x10)));
+        Assert.Equal(1, filter.QuietCount);
+    }
+
+    [Fact]
     public void SequenceBitsDoNotHideAQuietParent()
     {
         var filter = new ChangeFilter([40]);
