@@ -21,9 +21,10 @@ public static class HotkeyParser
         modifiers = 0;
         virtualKey = 0;
 
-        foreach (string modifier in settings.Modifiers)
+        foreach (string? modifier in settings.Modifiers)
         {
-            uint bit = modifier.ToLowerInvariant() switch
+            // A hand-edited settings file can hold null here; it is just invalid.
+            uint bit = modifier?.ToLowerInvariant() switch
             {
                 "ctrl" or "control" => HotkeyModifiers.Control,
                 "alt" => HotkeyModifiers.Alt,
@@ -54,7 +55,14 @@ public static class HotkeyParser
     {
         virtualKey = 0;
 
-        if (key.Length == 1 && char.IsLetterOrDigit(key[0]))
+        if (key is null)
+        {
+            return false;
+        }
+
+        // Letter and digit keys have the ASCII code of their upper-case glyph as
+        // the virtual key. Other letters (é, º) map to no key on the keyboard.
+        if (key.Length == 1 && char.IsAsciiLetterOrDigit(key[0]))
         {
             virtualKey = char.ToUpperInvariant(key[0]);
             return true;
@@ -150,17 +158,46 @@ public static class HotkeyParser
             parts.Add("Win");
         }
 
-        parts.Add(virtualKey switch
-        {
-            0x20 => "Space",
-            0x0D => "Enter",
-            0x1B => "Escape",
-            0x09 => "Tab",
-            0xBF => "/",
-            >= 0x70 and <= 0x7B => $"F{virtualKey - 0x6F}",
-            _ => ((char)virtualKey).ToString()
-        });
+        parts.Add(KeyName(virtualKey));
 
         return string.Join("+", parts);
     }
+
+    /// <summary>
+    /// The spelling <see cref="TryParseKey"/> reads back as the same key. A cast
+    /// to char is right only for letters and digits: VK_DELETE is 0x2E, which is
+    /// '.', and VK_OEM_PLUS is 0xBB, which is '»'.
+    /// </summary>
+    private static string KeyName(uint virtualKey) => virtualKey switch
+    {
+        >= 'A' and <= 'Z' or >= '0' and <= '9' => ((char)virtualKey).ToString(),
+        >= 0x70 and <= 0x7B => $"F{virtualKey - 0x6F}",
+        0x20 => "Space",
+        0x0D => "Enter",
+        0x1B => "Escape",
+        0x09 => "Tab",
+        0x08 => "Backspace",
+        0x2E => "Delete",
+        0x2D => "Insert",
+        0x24 => "Home",
+        0x23 => "End",
+        0x21 => "PageUp",
+        0x22 => "PageDown",
+        0x26 => "Up",
+        0x28 => "Down",
+        0x25 => "Left",
+        0x27 => "Right",
+        0xBA => ";",
+        0xBB => "=",
+        0xBC => ",",
+        0xBD => "-",
+        0xBE => ".",
+        0xBF => "/",
+        0xC0 => "`",
+        0xDB => "[",
+        0xDC => "\\",
+        0xDD => "]",
+        0xDE => "'",
+        _ => $"0x{virtualKey:X2}",
+    };
 }

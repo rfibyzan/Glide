@@ -4,10 +4,12 @@ using Glide.App.Win32;
 namespace Glide.App.Ui;
 
 /// <summary>
-/// Glide's notification-area icon. The icon is drawn once at startup (an
-/// accent square with the search glyph), so the binary ships no image files.
-/// Clicks arrive at the owner window as <see cref="CallbackMessage"/>, with
-/// the mouse message in lParam.
+/// Glide's notification-area icon: the monochrome G lens, dark on a light
+/// taskbar and white on a dark one, the way Windows' own tray icons are. The
+/// glyphs are small PNGs embedded in the binary; if one cannot be loaded, an
+/// accent square with the search glyph is drawn instead. Clicks arrive at
+/// the owner window as <see cref="CallbackMessage"/>, with the mouse message
+/// in lParam.
 /// </summary>
 internal sealed unsafe class TrayIcon : IDisposable
 {
@@ -31,8 +33,85 @@ internal sealed unsafe class TrayIcon : IDisposable
         _owner = owner;
         _callbackMessage = callbackMessage;
         _tip = tip;
-        IntPtr logo = UiNative.LoadAppIcon(Math.Max(16, GetSystemMetrics(SmCxSmIcon)));
-        _icon = logo != IntPtr.Zero ? logo : CreateGlyphIcon(accentRgb);
+        IntPtr glyph = LoadThemedGlyph();
+        _icon = glyph != IntPtr.Zero ? glyph : CreateGlyphIcon(accentRgb);
+    }
+
+    /// <summary>
+    /// Picks the glyph for the taskbar's current theme. Call on WM_SETTINGCHANGE;
+    /// the icon is swapped in place when it is shown.
+    /// </summary>
+    public void RefreshTheme()
+    {
+        IntPtr glyph = LoadThemedGlyph();
+        if (glyph == IntPtr.Zero)
+        {
+            return;
+        }
+
+        IntPtr old = _icon;
+        _icon = glyph;
+
+        if (_added)
+        {
+            NotifyIconData data = Data();
+            Shell_NotifyIconW(NimModify, &data);
+        }
+
+        if (old != IntPtr.Zero)
+        {
+            UiNative.DestroyIcon(old);
+        }
+    }
+
+    private static readonly int[] GlyphSizes = [16, 20, 24, 32];
+
+    /// <summary>
+    /// The embedded glyph at the smallest shipped size not below the system's
+    /// small-icon size (16 at 100%, 20 at 125%, 24 at 150%), as an HICON.
+    /// </summary>
+    private static IntPtr LoadThemedGlyph()
+    {
+        int want = Math.Max(16, GetSystemMetrics(SmCxSmIcon));
+        int size = GlyphSizes[^1];
+        foreach (int candidate in GlyphSizes)
+        {
+            if (candidate >= want)
+            {
+                size = candidate;
+                break;
+            }
+        }
+
+        string name = $"tray-on-{(TaskbarIsLight() ? "light" : "dark")}-{size}.png";
+        using Stream? stream = typeof(TrayIcon).Assembly.GetManifestResourceStream(name);
+        if (stream is null)
+        {
+            return IntPtr.Zero;
+        }
+
+        byte[] png = new byte[stream.Length];
+        stream.ReadExactly(png);
+
+        fixed (byte* bits = png)
+        {
+            return CreateIconFromResourceEx(bits, (uint)png.Length, true, 0x00030000, want, want, 0);
+        }
+    }
+
+    /// <summary>The taskbar follows the Windows mode, not the app mode.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Interoperability", "CA1416:Validate platform compatibility", Justification = "Windows only.")]
+    private static bool TaskbarIsLight()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("SystemUsesLightTheme") is int value && value == 1;
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return false;
+        }
     }
 
     public uint CallbackMessage => _callbackMessage;
@@ -122,7 +201,9 @@ internal sealed unsafe class TrayIcon : IDisposable
         IntPtr font = NativeMethods.CreateFontW(-(size * 5 / 8), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, UiNative.IconFontFace);
         IntPtr oldFont = SelectObject(dc, font);
         NativeMethods.SetBkMode(dc, NativeMethods.Transparent);
-        NativeMethods.SetTextColor(dc, Palette.ToColorRef(Palette.Dark.Background));
+        // Whichever of near-black and white reads better on this accent.
+        int glyphColor = Glide.Core.Settings.AccentPresets.Contrast(0x0C0C0E, accentRgb) >= Glide.Core.Settings.AccentPresets.Contrast(0xFFFFFF, accentRgb) ? 0x0C0C0E : 0xFFFFFF;
+        NativeMethods.SetTextColor(dc, Palette.ToColorRef(glyphColor));
         string glyph = UiNative.GlyphSearch;
         NativeMethods.DrawTextW(dc, glyph, glyph.Length, ref full, NativeMethods.DtCenter | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
         SelectObject(dc, oldFont);
@@ -229,6 +310,9 @@ internal sealed unsafe class TrayIcon : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr CreateIconIndirect(IconInfo* info);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CreateIconFromResourceEx(byte* bits, uint size, bool icon, uint version, int width, int height, uint flags);
 
     [DllImport("gdi32.dll")]
     private static extern IntPtr CreateCompatibleDC(IntPtr dc);

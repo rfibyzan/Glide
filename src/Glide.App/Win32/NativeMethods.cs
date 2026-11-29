@@ -57,6 +57,7 @@ public static class NativeMethods
     public const int VkShift = 0x10;
     public const int VkMenu = 0x12; // Alt
     public const int VkV = 0x56;
+    public const int VkX = 0x58;
     public const int VkA = 0x41;
     public const int VkC = 0x43;
     public const int VkF1 = 0x70;
@@ -413,6 +414,21 @@ public static class NativeMethods
         string? directory,
         int showCommand);
 
+    public const uint ShopFilePath = 0x2;
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SHObjectProperties(IntPtr hwnd, uint shopObjectType, string objectName, string? propertyPage);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr ILCreateFromPathW(string path);
+
+    [DllImport("shell32.dll")]
+    public static extern void ILFree(IntPtr pidl);
+
+    [DllImport("shell32.dll")]
+    public static extern int SHOpenFolderAndSelectItems(IntPtr folder, uint count, IntPtr items, uint flags);
+
     [DllImport("user32.dll")]
     public static extern uint GetDpiForWindow(IntPtr hWnd);
 
@@ -501,6 +517,31 @@ public static class NativeMethods
 
     [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
     public static extern bool GetTextExtentPoint32W(IntPtr hdc, string text, int length, out Size size);
+
+    /// <summary>Fills <paramref name="widths"/>[i] with the width of the first i + 1 characters.</summary>
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool GetTextExtentExPointW(IntPtr hdc, string text, int length, int maxExtent, IntPtr fit, [Out] int[] widths, out Size size);
+
+    [DllImport("gdi32.dll")]
+    public static extern int SaveDC(IntPtr hdc);
+
+    [DllImport("gdi32.dll")]
+    public static extern bool RestoreDC(IntPtr hdc, int savedDc);
+
+    [DllImport("gdi32.dll")]
+    public static extern int IntersectClipRect(IntPtr hdc, int left, int top, int right, int bottom);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetCapture(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern int ReleaseDC(IntPtr hWnd, IntPtr hdc);
 
     public static int Rgb(int red, int green, int blue)
     {

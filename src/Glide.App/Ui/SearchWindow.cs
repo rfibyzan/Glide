@@ -7,6 +7,7 @@ using Glide.Core;
 using Glide.Core.Index;
 using Glide.Core.Search;
 using Glide.Core.Snapshot;
+using Glide.Core.Text;
 using Glide.Core.Settings;
 using Glide.App.Ui;
 
@@ -32,13 +33,13 @@ internal sealed class SearchWindow
     private const int HotkeyId = 1;
     private const int FocusCheckTimerId = 2;
     private const int QuickSwitchHotkeyId = 3;
-    private const int VisibleRows = 8;
+    private const int VisibleRows = 9;
     private const int MaxQueryResults = 100;
     private const int MaxQueryLength = 200;
     private const int ActivationGraceMs = 400;
 
-    /// <summary>Ctrl+1 … Ctrl+8 open the first eight results, wherever the list is scrolled.</summary>
-    private const int ShortcutCount = 8;
+    /// <summary>Ctrl+1 … Ctrl+9 open the first nine rows on screen, so they follow the scroll as in Listary.</summary>
+    private const int ShortcutCount = 9;
 
     private static SearchWindow? s_instance;
     private static readonly NativeMethods.WndProc WindowProcDelegate = WindowProc;
@@ -48,7 +49,10 @@ internal sealed class SearchWindow
     private readonly int _maxResults;
     private string[] _indexPaths;
     private EntryStore? _store;
-    private string _query = string.Empty;
+    private readonly LineEditor _editor = new(MaxQueryLength);
+
+    /// <summary>The search text; edits go through <see cref="_editor"/>.</summary>
+    private string _query => _editor.Text;
     private string? _notice;
     private SearchResult[] _results = [];
     private int _selected;
@@ -58,6 +62,13 @@ internal sealed class SearchWindow
     private bool _trackingMouse;
     private int _lastMouseX = -1;
     private int _lastMouseY = -1;
+
+    // Dragging a row out: armed on button down over a file or folder row,
+    // started once the pointer leaves the system drag rectangle.
+    private int _dragRow = -1;
+    private int _dragStartX;
+    private int _dragStartY;
+    private bool _dragging;
     private bool _visible;
     private long _shownAt;
     private bool _indexing;
@@ -122,7 +133,7 @@ internal sealed class SearchWindow
         window._settings = settings;
 
         // Apply theme from settings or override
-        window.ApplyTheme(settings.Theme);
+        window.ApplyTheme(settings.Theme, settings.Accent);
         window.CreateNativeWindow(settings, hotkeyOverride);
         window.CreateResources();
         window.StartIntegration();
@@ -140,12 +151,12 @@ internal sealed class SearchWindow
         return window.MessageLoop();
     }
 
-    private void ApplyTheme(string theme)
+    private void ApplyTheme(string theme, string accent)
     {
         // "system", "dark", "light"
         Palette previous = _palette;
         _isDarkMode = theme == "dark" || (theme == "system" && IsSystemDarkMode());
-        _palette = Palette.For(_isDarkMode);
+        _palette = Palette.For(_isDarkMode, accent);
 
         _inkColor = _palette.Ink;
         _dimColor = _palette.Dim;
@@ -262,6 +273,7 @@ internal sealed class SearchWindow
 
         if (parsedRequest && NativeMethods.RegisterHotKey(_hwnd, HotkeyId, mods, vk))
         {
+            RememberHotkey(mods, vk);
             return;
         }
 
@@ -276,6 +288,7 @@ internal sealed class SearchWindow
         if (!alreadyFallback &&
             NativeMethods.RegisterHotKey(_hwnd, HotkeyId, fallbackMods, FallbackKey))
         {
+            RememberHotkey(fallbackMods, FallbackKey);
             SetNotice(
                 $"{wanted} is taken by another application. Glide listens on Ctrl+Alt+Space; " +
                 "edit %APPDATA%\\Glide\\settings.json to change it.");
@@ -283,6 +296,19 @@ internal sealed class SearchWindow
         }
 
         SetNotice($"{wanted} is taken by another application. Change the shortcut in %APPDATA%\\Glide\\settings.json.");
+    }
+
+    // The combination actually registered, which can be the fallback rather
+    // than the one in the settings. Restoring after a failed change uses this.
+    private bool _hotkeyRegistered;
+    private uint _hotkeyMods;
+    private uint _hotkeyKey;
+
+    private void RememberHotkey(uint mods, uint vk)
+    {
+        _hotkeyRegistered = true;
+        _hotkeyMods = mods;
+        _hotkeyKey = vk;
     }
 
     /// <summary>
@@ -360,19 +386,33 @@ internal sealed class SearchWindow
         string? error = null;
 
         // The main shortcut: register the new one before giving up the old.
-        if (HotkeyParser.TryParse(settings.Hotkey, out uint mods, out uint vk))
+        // Leave the live shortcut alone when the Options change was not to the
+        // shortcut: retrying a combination that was taken at startup would only
+        // fail again and report an error for a theme change.
+        bool parsedNew = HotkeyParser.TryParse(settings.Hotkey, out uint mods, out uint vk);
+        bool parsedOld = HotkeyParser.TryParse(_settings.Hotkey, out uint oldMods, out uint oldVk);
+        bool unchanged = _hotkeyRegistered && parsedNew &&
+            ((mods == _hotkeyMods && vk == _hotkeyKey) || (parsedOld && mods == oldMods && vk == oldVk));
+
+        if (!unchanged && parsedNew)
         {
             NativeMethods.UnregisterHotKey(_hwnd, HotkeyId);
             if (NativeMethods.RegisterHotKey(_hwnd, HotkeyId, mods, vk))
             {
+                RememberHotkey(mods, vk);
                 _notice = null;
             }
             else
             {
                 error = $"{HotkeyParser.ToSpec(mods, vk)} is already used by another application.";
-                if (HotkeyParser.TryParse(_settings.Hotkey, out uint oldMods, out uint oldVk))
+
+                // Put back what was live, which may be the fallback, not the
+                // combination the old settings asked for.
+                if (_hotkeyRegistered &&
+                    !NativeMethods.RegisterHotKey(_hwnd, HotkeyId, _hotkeyMods, _hotkeyKey))
                 {
-                    NativeMethods.RegisterHotKey(_hwnd, HotkeyId, oldMods, oldVk);
+                    _hotkeyRegistered = false;
+                    error += " The previous shortcut could not be restored either; restart Glide.";
                 }
 
                 settings.Hotkey = _settings.Hotkey;
@@ -381,7 +421,7 @@ internal sealed class SearchWindow
 
         _settings = settings;
         PriorityEvaluator.Initialize(settings.FileSearch);
-        ApplyTheme(settings.Theme);
+        ApplyTheme(settings.Theme, settings.Accent);
         ApplyIntegrationSettings();
         _icons.Clear();
 
@@ -532,7 +572,7 @@ internal sealed class SearchWindow
         _barMode = BarMode.Dialog;
         _barTarget = dialog;
         _explorerTarget = IntPtr.Zero;
-        _query = string.Empty;
+        _editor.SetText(string.Empty);
         _searchCancel?.Cancel();
         _searching = false;
         _results = [];
@@ -564,7 +604,7 @@ internal sealed class SearchWindow
     {
         _passive = true;
         AppLog.Write($"bar passive ({caller})");
-        _query = string.Empty;
+        _editor.SetText(string.Empty);
         _searchCancel?.Cancel();
         _searching = false;
         _filterLabel = null;
@@ -576,7 +616,7 @@ internal sealed class SearchWindow
     {
         _passive = false;
         AppLog.Write($"bar activated by {caller} with \"{initialQuery}\"");
-        _query = initialQuery;
+        _editor.SetText(initialQuery);
         _shownAt = Environment.TickCount64;
         FileDialogIntegration.Capture(_barTarget);
         ForceForeground();
@@ -784,13 +824,20 @@ internal sealed class SearchWindow
             return [];
         }
 
-        if (_indexPaths.Length == 0)
+        // Without an index every keystroke and paint asks for one; look on disk
+        // at most every few seconds, which still finds one the service just wrote.
+        long now = Environment.TickCount64;
+        if (_indexPaths.Length == 0 && now - _indexLookupTicks >= IndexLookupIntervalMs)
         {
+            _indexLookupTicks = now;
             _indexPaths = IndexLocator.Find();
         }
 
         return _indexPaths;
     }
+
+    private const long IndexLookupIntervalMs = 3000;
+    private long _indexLookupTicks = long.MinValue / 2;
 
     private void StartIndexing(string? scanRoot)
     {
@@ -936,6 +983,17 @@ internal sealed class SearchWindow
                 return IntPtr.Zero;
 
             case NativeMethods.WmMouseMove:
+                if (_selectingText)
+                {
+                    ExtendTextSelection(wParam, lParam);
+                    return IntPtr.Zero;
+                }
+
+                if (TryStartDrag(wParam, lParam))
+                {
+                    return IntPtr.Zero;
+                }
+
                 OnMouseMove(lParam);
                 return IntPtr.Zero;
 
@@ -947,10 +1005,33 @@ internal sealed class SearchWindow
                 return IntPtr.Zero;
 
             case NativeMethods.WmLButtonDown:
+                // A press on the passive docked bar makes it a search. Windows
+                // does not always send WM_ACTIVATE for it (the bar can still be
+                // its thread's active window from before), so the press itself
+                // must take the keyboard and show the caret.
+                if (_docked && _visible && _passive)
+                {
+                    Activate(string.Empty);
+                    return IntPtr.Zero;
+                }
+
+                if (BeginTextSelection(wParam, lParam))
+                {
+                    return IntPtr.Zero;
+                }
+
                 SelectRowAt(lParam);
+                ArmDrag(lParam);
                 return IntPtr.Zero;
 
             case NativeMethods.WmLButtonUp:
+                if (_selectingText)
+                {
+                    EndTextSelection();
+                    return IntPtr.Zero;
+                }
+
+                _dragRow = -1;
                 if (IsSettingsButtonClick(lParam))
                 {
                     ShowOptions();
@@ -963,6 +1044,15 @@ internal sealed class SearchWindow
                 return IntPtr.Zero;
 
             case NativeMethods.WmLButtonDblClk:
+                // The second press of a double-click: select the word under
+                // the pointer.
+                if (IsInSearchText(lParam))
+                {
+                    _editor.SelectWordAt(TextIndexAt(lParam));
+                    ShowCaretChange();
+                    return IntPtr.Zero;
+                }
+
                 if (SelectRowAt(lParam))
                 {
                     OpenSelected();
@@ -995,7 +1085,7 @@ internal sealed class SearchWindow
                 {
                     NativeMethods.KillTimer(_hwnd, (UIntPtr)FocusCheckTimerId);
 
-                    if (_visible && _notice is null && _settings.HideWhenLosingFocus && NativeMethods.GetForegroundWindow() != _hwnd)
+                    if (_visible && !_dragging && _notice is null && _settings.HideWhenLosingFocus && NativeMethods.GetForegroundWindow() != _hwnd)
                     {
                         Hide();
                     }
@@ -1019,7 +1109,8 @@ internal sealed class SearchWindow
 
             case WmSettingChange:
                 // Handle system theme change
-                ApplyTheme(_settings.Theme);
+                ApplyTheme(_settings.Theme, _settings.Accent);
+                _tray?.RefreshTheme();
                 return IntPtr.Zero;
 
             default:
@@ -1086,18 +1177,47 @@ internal sealed class SearchWindow
                 PageSelection(1);
                 break;
 
-            case NativeMethods.VkHome:
+            // Home and End belong to the search text, as in any text box;
+            // with Ctrl they jump to the first and last result.
+            case NativeMethods.VkHome when control && !shift:
                 SelectFirst();
                 break;
 
-            case NativeMethods.VkEnd:
+            case NativeMethods.VkEnd when control && !shift:
                 SelectLast();
                 break;
 
-            case >= 0x31 and <= 0x38 when control: // Ctrl+1 to Ctrl+8: the top eight results
+            case NativeMethods.VkHome:
+                _editor.Home(shift);
+                ShowCaretChange();
+                break;
+
+            case NativeMethods.VkEnd:
+                _editor.End(shift);
+                ShowCaretChange();
+                break;
+
+            case NativeMethods.VkLeft:
+                _editor.Move(-1, control, shift);
+                ShowCaretChange();
+                break;
+
+            case NativeMethods.VkRight:
+                _editor.Move(1, control, shift);
+                ShowCaretChange();
+                break;
+
+            case NativeMethods.VkDelete:
+                if (_editor.DeleteForward(control))
+                {
+                    Refresh();
+                }
+                break;
+
+            case >= 0x31 and < 0x31 + ShortcutCount when control: // Ctrl+1 to Ctrl+9: the rows on screen
                 int digit = key - 0x31;
-                int targetResult = digit;
-                if (targetResult < _results.Length)
+                int targetResult = _scrollOffset + digit;
+                if (_calculatorResult is null && digit < GetVisibleRowCount() && targetResult < _results.Length)
                 {
                     _selected = targetResult;
                     OpenSelected();
@@ -1105,7 +1225,10 @@ internal sealed class SearchWindow
                 break;
 
             case NativeMethods.VkBack:
-                Backspace();
+                if (_editor.DeleteBackward(control))
+                {
+                    Refresh();
+                }
                 break;
 
             case NativeMethods.VkV when control:
@@ -1113,12 +1236,24 @@ internal sealed class SearchWindow
                 break;
 
             case NativeMethods.VkA when control:
-                // Select all - copy current query to clipboard
-                CopyQueryToClipboard();
+                _editor.SelectAll();
+                ShowCaretChange();
+                break;
+
+            // With text selected, Ctrl+C and Ctrl+X work on that text; with
+            // none, Ctrl+C keeps copying the selected result's path.
+            case NativeMethods.VkC when control && _editor.HasSelection:
+                CopyToClipboard(_editor.SelectedText);
                 break;
 
             case NativeMethods.VkC when control:
                 CopyPathToClipboard();
+                break;
+
+            case NativeMethods.VkX when control && _editor.HasSelection:
+                CopyToClipboard(_editor.SelectedText);
+                _editor.DeleteSelection();
+                Refresh();
                 break;
 
             case NativeMethods.VkF2:
@@ -1130,29 +1265,19 @@ internal sealed class SearchWindow
 
     private void OnChar(char character)
     {
-        if (character < 32 || character == 127 || _query.Length >= MaxQueryLength)
+        if (character < 32 || character == 127)
         {
             return;
         }
 
-        _query += character;
-        Refresh();
-    }
-
-    private void Backspace()
-    {
-        if (_query.Length == 0)
+        if (_editor.Insert(character.ToString()))
         {
-            return;
+            Refresh();
         }
-
-        int remove = _query.Length >= 2 && char.IsLowSurrogate(_query[^1]) && char.IsHighSurrogate(_query[^2])
-            ? 2
-            : 1;
-
-        _query = _query[..^remove];
-        Refresh();
     }
+
+    /// <summary>The caret or selection moved but the text did not: repaint, no new search.</summary>
+    private void ShowCaretChange() => NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
 
     private void Paste()
     {
@@ -1189,9 +1314,10 @@ internal sealed class SearchWindow
                     return;
                 }
 
-                int room = MaxQueryLength - _query.Length;
-                _query += single.Length <= room ? single : single[..room];
-                Refresh();
+                if (_editor.Insert(single))
+                {
+                    Refresh();
+                }
             }
             finally
             {
@@ -1206,7 +1332,9 @@ internal sealed class SearchWindow
 
     private void MoveSelection(int delta)
     {
-        if (_results.Length == 0)
+        // A calculation shows only its own row; the file results behind it are
+        // not on screen and must not be reachable.
+        if (_results.Length == 0 || _calculatorResult is not null)
         {
             return;
         }
@@ -1256,7 +1384,7 @@ internal sealed class SearchWindow
 
     private void SelectLast()
     {
-        if (_results.Length == 0)
+        if (_results.Length == 0 || _calculatorResult is not null)
         {
             return;
         }
@@ -1287,6 +1415,105 @@ internal sealed class SearchWindow
     private int GetVisibleRowCount()
     {
         return Math.Max(1, Math.Min(_maxRows, _maxResults) - (_notice is null ? 0 : 1));
+    }
+
+    // The search text box as last painted, and whether the left button is
+    // down dragging a selection across it.
+    private int _textLeft;
+    private int _textRight;
+    private int _textScroll;
+    private bool _selectingText;
+
+    private const long MkShift = 0x0004;
+    private const long MkLButtonDown = 0x0001;
+
+    /// <summary>
+    /// A press in the search text puts the caret there (Shift extends the
+    /// selection) and captures the mouse, so dragging selects even when the
+    /// pointer leaves the window. Returns false for presses elsewhere.
+    /// </summary>
+    private bool BeginTextSelection(IntPtr wParam, IntPtr lParam)
+    {
+        if (!IsInSearchText(lParam))
+        {
+            return false;
+        }
+
+        _editor.MoveTo(TextIndexAt(lParam), extend: (wParam.ToInt64() & MkShift) != 0);
+        _selectingText = true;
+        NativeMethods.SetCapture(_hwnd);
+        ShowCaretChange();
+        return true;
+    }
+
+    private void ExtendTextSelection(IntPtr wParam, IntPtr lParam)
+    {
+        if ((wParam.ToInt64() & MkLButtonDown) == 0)
+        {
+            EndTextSelection();
+            return;
+        }
+
+        int caret = _editor.Caret;
+        _editor.MoveTo(TextIndexAt(lParam), extend: true);
+        if (_editor.Caret != caret)
+        {
+            ShowCaretChange();
+        }
+    }
+
+    private void EndTextSelection()
+    {
+        _selectingText = false;
+        NativeMethods.ReleaseCapture();
+    }
+
+    private bool IsInSearchText(IntPtr lParam)
+    {
+        int x = (short)(lParam.ToInt64() & 0xFFFF);
+        int y = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
+        NativeMethods.GetClientRect(_hwnd, out NativeMethods.Rect client);
+        int top = HeaderTop(client.Height);
+
+        // A little slack on the left, so a press just before the first
+        // letter still lands in the text.
+        return y >= top && y < top + HeaderHeight && x >= _textLeft - Scale(8) && x < _textRight;
+    }
+
+    /// <summary>The caret position nearest to the pointer's x, scroll included.</summary>
+    private int TextIndexAt(IntPtr lParam)
+    {
+        if (_query.Length == 0)
+        {
+            return 0;
+        }
+
+        int x = (short)(lParam.ToInt64() & 0xFFFF);
+        int target = x - _textLeft + _textScroll;
+
+        IntPtr dc = NativeMethods.GetDC(_hwnd);
+        int[] widths;
+        try
+        {
+            IntPtr previous = NativeMethods.SelectObject(dc, IsCompact ? _fontQueryCompact : _fontQuery);
+            widths = PrefixWidths(dc, _query);
+            NativeMethods.SelectObject(dc, previous);
+        }
+        finally
+        {
+            NativeMethods.ReleaseDC(_hwnd, dc);
+        }
+
+        int best = 0;
+        for (int i = 1; i < widths.Length; i++)
+        {
+            if (Math.Abs(widths[i] - target) < Math.Abs(widths[best] - target))
+            {
+                best = i;
+            }
+        }
+
+        return best;
     }
 
     private bool IsSettingsButtonClick(IntPtr lParam)
@@ -1383,6 +1610,96 @@ internal sealed class SearchWindow
         }
 
         return -1;
+    }
+
+    /// <summary>
+    /// Remembers where the button went down when it went down on a file or
+    /// folder row; calculator, web and command rows have nothing to drag.
+    /// </summary>
+    private void ArmDrag(IntPtr lParam)
+    {
+        _dragRow = -1;
+        if (_calculatorResult is not null || _searching)
+        {
+            return;
+        }
+
+        int row = GetRowAt(lParam);
+        if (row < 0 || row >= _results.Length ||
+            _results[row].Kind is SearchResultKind.WebSearch or SearchResultKind.Command)
+        {
+            return;
+        }
+
+        _dragRow = row;
+        _dragStartX = (short)(lParam.ToInt64() & 0xFFFF);
+        _dragStartY = (short)((lParam.ToInt64() >> 16) & 0xFFFF);    }
+
+    /// <summary>
+    /// Starts the shell drag once the pointer, button still down, has moved
+    /// far enough from where it was pressed. Returns true when it handled the
+    /// move, so hover selection does not jump to another row mid-press.
+    /// </summary>
+    private bool TryStartDrag(IntPtr wParam, IntPtr lParam)
+    {
+        const long MkLButton = 0x0001;
+
+        if (_dragRow == -1)
+        {
+            return false;
+        }
+
+        if ((wParam.ToInt64() & MkLButton) == 0)
+        {
+            _dragRow = -1;
+            return false;
+        }
+
+        int x = (short)(lParam.ToInt64() & 0xFFFF);
+        int y = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
+        if (!FileDrag.PassedThreshold(_dragStartX, _dragStartY, x, y))
+        {
+            return true;
+        }
+
+        int row = _dragRow;
+        _dragRow = -1;
+        if (row >= _results.Length)
+        {
+            return true;
+        }
+
+        string path = _results[row].Entry.Path;
+        if (!File.Exists(path) && !Directory.Exists(path))
+        {
+            AppLog.Write($"drag: not on disk, skipped: {path}");
+            return true;
+        }
+
+        // The drag loop is modal and swallows the button-up, so the press that
+        // started it never reaches "open". _dragging also keeps the launcher
+        // from hiding while the pointer is over other windows.
+        _dragging = true;
+        bool dropped;
+        try
+        {
+            dropped = FileDrag.Start(_hwnd, path);
+        }
+        finally
+        {
+            _dragging = false;
+        }
+
+        if (dropped)
+        {
+            HistoryStore.Default.Add(path);
+            if (!_docked)
+            {
+                Hide();
+            }
+        }
+
+        return true;
     }
 
     private bool SelectRowAt(IntPtr lParam)
@@ -1590,7 +1907,7 @@ internal sealed class SearchWindow
     /// Opens a folder with the file manager chosen in Options (Listary's
     /// "Open folder with"), or with Explorer when none is set.
     /// </summary>
-    private void OpenFolder(string folder)
+    private void OpenFolder(string folder, string? select = null)
     {
         string manager = _settings.OpenFolderWith.Path.Trim().Trim('"');
 
@@ -1604,7 +1921,35 @@ internal sealed class SearchWindow
             }
         }
 
+        if (select is not null && OpenFolderAndSelect(select))
+        {
+            return;
+        }
+
         NativeMethods.ShellExecuteW(IntPtr.Zero, "open", folder, null, null, NativeMethods.SwShow);
+    }
+
+    /// <summary>
+    /// Opens the item's parent folder in Explorer with the item selected and
+    /// scrolled into view (what "Open file location" does), so a large folder
+    /// needs no scrolling.
+    /// </summary>
+    private static bool OpenFolderAndSelect(string path)
+    {
+        IntPtr pidl = NativeMethods.ILCreateFromPathW(path);
+        if (pidl == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            return NativeMethods.SHOpenFolderAndSelectItems(pidl, 0, IntPtr.Zero, 0) >= 0;
+        }
+        finally
+        {
+            NativeMethods.ILFree(pidl);
+        }
     }
 
     /// <summary>Built-in commands followed by the user's own.</summary>
@@ -1642,7 +1987,7 @@ internal sealed class SearchWindow
             return;
         }
 
-        _query = path.EndsWith('\\') ? path : path + "\\";
+        _editor.SetText(path.EndsWith('\\') ? path : path + "\\");
         Refresh();
     }
 
@@ -1676,12 +2021,12 @@ internal sealed class SearchWindow
             IntPtr explorer = _explorerTarget;
             Hide();
 
-            bool handled = (explorer != IntPtr.Zero && NavigateExplorer(explorer, folder)) ||
+            bool handled = (explorer != IntPtr.Zero && NavigateExplorer(explorer, folder, path)) ||
                 (_settings.Integration.EnableFileDialogIntegration && FileDialogIntegration.TryInjectPath(folder));
 
             if (!handled)
             {
-                OpenFolder(folder);
+                OpenFolder(folder, path);
             }
 
             HistoryStore.Default.Add(folder);
@@ -1708,9 +2053,8 @@ internal sealed class SearchWindow
         {
             // Letters typed quickly arrive before the bar has taken focus;
             // they belong to the query, not to Explorer.
-            if (window == _barTarget && _query.Length < MaxQueryLength)
+            if (window == _barTarget && _editor.Insert(typed.ToString()))
             {
-                _query += typed;
                 Refresh();
             }
 
@@ -1727,9 +2071,9 @@ internal sealed class SearchWindow
     /// <summary>The Explorer window or file dialog a bar belongs to, or zero.</summary>
     private IntPtr _barTarget;
 
-    private static bool NavigateExplorer(IntPtr explorer, string folder)
+    private static bool NavigateExplorer(IntPtr explorer, string folder, string? select = null)
     {
-        if (!NativeMethods.IsWindow(explorer) || !ExplorerFolders.Navigate(explorer, folder))
+        if (!NativeMethods.IsWindow(explorer) || !ExplorerFolders.Navigate(explorer, folder, select))
         {
             return false;
         }
@@ -1747,16 +2091,6 @@ internal sealed class SearchWindow
 
         string path = _results[Math.Clamp(_selected, 0, _results.Length - 1)].Entry.Path;
         CopyToClipboard(path);
-    }
-
-    private void CopyQueryToClipboard()
-    {
-        if (_query.Length == 0)
-        {
-            return;
-        }
-
-        CopyToClipboard(_query);
     }
 
     private void CopyToClipboard(string text)
@@ -1796,7 +2130,11 @@ internal sealed class SearchWindow
                 NativeMethods.GlobalUnlock(hGlobal);
             }
 
-            NativeMethods.SetClipboardData(NativeMethods.CfUnicodeText, hGlobal);
+            // The clipboard owns the block only when this succeeds.
+            if (NativeMethods.SetClipboardData(NativeMethods.CfUnicodeText, hGlobal) == IntPtr.Zero)
+            {
+                NativeMethods.GlobalFree(hGlobal);
+            }
         }
         finally
         {
@@ -1935,20 +2273,15 @@ internal sealed class SearchWindow
 
     private void ShowFileProperties(string path)
     {
-        // Use ShellExecute with "properties" verb
-        // Ensure we have an absolute path
+        // Plain ShellExecute cannot run the "properties" verb (it needs
+        // SEE_MASK_INVOKEIDLIST), so ask the shell for the sheet directly.
+        // The topmost window would cover the sheet, and an owned sheet would
+        // vanish with it, so hide first and give the sheet no owner.
         string fullPath = Path.GetFullPath(path);
-        IntPtr result = NativeMethods.ShellExecuteW(IntPtr.Zero, "properties", fullPath, null, null, NativeMethods.SwShow);
-
-        // If properties verb fails (returns <= 32), try alternative approach
-        if ((long)result <= 32)
+        Hide();
+        if (!NativeMethods.SHObjectProperties(IntPtr.Zero, NativeMethods.ShopFilePath, fullPath, null))
         {
-            // Try with the parent directory
-            string? parentDir = Path.GetDirectoryName(fullPath);
-            if (!string.IsNullOrEmpty(parentDir) && Directory.Exists(parentDir))
-            {
-                NativeMethods.ShellExecuteW(IntPtr.Zero, "properties", fullPath, null, parentDir, NativeMethods.SwShow);
-            }
+            AppLog.Write($"properties: SHObjectProperties failed for {fullPath}");
         }
     }
 
@@ -2016,10 +2349,19 @@ internal sealed class SearchWindow
             return;
         }
 
+        // A full index scan costs about a CPU-second on a large index, and a
+        // folder on a share can be slow to list. While keys arrive in a burst,
+        // each would be cancelled by the next key anyway, so wait for a short
+        // pause first; a key typed after a pause searches at once.
+        long now = Environment.TickCount64;
+        int delayMs = now - _lastIndexQueryTicks < TypingBurstMs ? TypingDebounceMs : 0;
+        _lastIndexQueryTicks = now;
+
         if (intent.Kind == QueryKind.Browse)
         {
             bool showHidden = !_settings.FileSearch.HideSystemAndHidden;
-            StartSearch(generation, _ => [.. FolderBrowser.List(intent.Folder!, intent.Text, MaxQueryResults, showHidden)]);
+            StartSearch(generation, delayMs, cancellation =>
+                [.. FolderBrowser.List(intent.Folder!, intent.Text, MaxQueryResults, showHidden, cancellation)]);
             return;
         }
 
@@ -2029,7 +2371,7 @@ internal sealed class SearchWindow
         List<LauncherCommand> allCommands = AllCommands();
         string[] recent = HistoryStore.Default.Items;
 
-        StartSearch(generation, cancellation =>
+        StartSearch(generation, delayMs, cancellation =>
         {
             SearchResult[] files;
 
@@ -2084,14 +2426,20 @@ internal sealed class SearchWindow
     private PendingResults? _pending;
     private bool _searching;
     private bool _openWhenReady;
+    private long _lastIndexQueryTicks;
+
+    // Keys closer together than this are one burst of typing.
+    private const int TypingBurstMs = 150;
+    private const int TypingDebounceMs = 60;
 
     /// <summary>
     /// Runs one query off the window thread. The window keeps taking keys and
     /// painting while the index is scanned; the results come back through
     /// <see cref="WmSearchDone"/> and are applied only if no newer query
-    /// started meanwhile.
+    /// started meanwhile. A delay lets the next keystroke cancel the query
+    /// before it reads anything.
     /// </summary>
-    private void StartSearch(int generation, Func<CancellationToken, SearchResult[]> search)
+    private void StartSearch(int generation, int delayMs, Func<CancellationToken, SearchResult[]> search)
     {
         // Not disposed on purpose: a cancelled source owns no timer or handle,
         // and disposing it under a running Parallel.For can throw there.
@@ -2101,8 +2449,20 @@ internal sealed class SearchWindow
         CancellationToken cancellation = source.Token;
         IntPtr hwnd = _hwnd;
 
-        Task.Run(() =>
+        Task.Run(async () =>
         {
+            if (delayMs > 0)
+            {
+                try
+                {
+                    await Task.Delay(delayMs, cancellation).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+
             SearchResult[] results;
 
             try
@@ -2138,10 +2498,6 @@ internal sealed class SearchWindow
     private void OnSearchDone()
     {
         PendingResults? pending = Interlocked.Exchange(ref _pending, null);
-        if (pending is not null && _docked)
-        {
-            AppLog.Write($"bar search {pending.Generation} done: {pending.Results.Length} rows (current {_generation}, passive={_passive}, visible={_visible})");
-        }
 
         if (pending is null || pending.Generation != _generation)
         {
@@ -2230,9 +2586,16 @@ internal sealed class SearchWindow
 
             if (!rows.Exists(r => string.Equals(r.Entry.Path, path, StringComparison.OrdinalIgnoreCase)))
             {
-                // No disk check here: a history entry on a disconnected share
-                // would stall the window for the network timeout on every open.
-                rows.Add(new SearchResult(new FileEntry(path, false, 0, DateTime.MinValue), 0, [], SearchResultKind.History));
+                // Only local fixed drives are checked: a history entry on a
+                // disconnected share would stall for the network timeout.
+                if (HistoryStore.IsKnownMissing(path))
+                {
+                    HistoryStore.Default.Remove(path);
+                    continue;
+                }
+
+                bool isDirectory = HistoryStore.IsKnownDirectory(path);
+                rows.Add(new SearchResult(new FileEntry(path, isDirectory, 0, DateTime.MinValue), 0, [], SearchResultKind.History));
             }
         }
 
@@ -2286,7 +2649,7 @@ internal sealed class SearchWindow
             if (!alreadyListed)
             {
                 matchedBookmarks.Add(new SearchResult(
-                    new FileEntry(bookmark, false, 0, DateTime.MinValue),
+                    new FileEntry(bookmark, HistoryStore.IsKnownDirectory(bookmark), 0, DateTime.MinValue),
                     0,
                     [],
                     SearchResultKind.Bookmark));
@@ -2386,7 +2749,7 @@ internal sealed class SearchWindow
         _shownAt = Environment.TickCount64;
 
         PlaceWindow();
-        _query = initialQuery;
+        _editor.SetText(initialQuery);
         Refresh();
 
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SwShow);
@@ -2452,6 +2815,8 @@ internal sealed class SearchWindow
     {
         if (_docked && _visible)
         {
+            AppLog.Write($"bar WM_ACTIVATE state={state}, passive={_passive}");
+
             // Clicked: the bar becomes a search. Left: it goes back to being a
             // search line under the dialog; the foreground watch hides it if
             // something other than the dialog came to the front.
@@ -2470,7 +2835,7 @@ internal sealed class SearchWindow
             return;
         }
 
-        if (state is 1 or 2 || !_visible || !_settings.HideWhenLosingFocus)
+        if (state is 1 or 2 || !_visible || !_settings.HideWhenLosingFocus || _dragging)
         {
             return;
         }
@@ -2774,8 +3139,13 @@ internal sealed class SearchWindow
 
         NativeMethods.SelectObject(dc, IsCompact ? _fontQueryCompact : _fontQuery);
 
+        // Remembered for mouse hit-testing: where the text box starts and ends.
+        _textLeft = textLeft;
+        _textRight = textRight;
+
         if (_query.Length == 0)
         {
+            _textScroll = 0;
             SetColor(dc, _palette.Placeholder);
             DrawText(dc, "Search files and apps", textLeft, top, textRight, bottom);
             if (!_passive)
@@ -2786,14 +3156,62 @@ internal sealed class SearchWindow
             return;
         }
 
-        SetColor(dc, _palette.Ink);
-        DrawText(dc, _query, textLeft, top, textRight, bottom);
+        int[] widths = PrefixWidths(dc, _query);
+        int full = widths[^1];
+        int caretX = widths[_editor.Caret];
 
-        if (NativeMethods.GetTextExtentPoint32W(dc, _query, _query.Length, out NativeMethods.Size size))
+        // Text wider than the box scrolls sideways so the caret stays in view,
+        // as in an edit box; the caret needs a few pixels of its own.
+        int room = Math.Max(Scale(8), textRight - textLeft - Scale(4));
+        if (caretX - _textScroll > room)
         {
-            int caretX = Math.Min(textLeft + size.Cx + Scale(2), textRight);
-            Fill(dc, caretX, top + caretInset, caretX + Scale(2), bottom - caretInset, _brushAccent);
+            _textScroll = caretX - room;
         }
+        else if (caretX < _textScroll)
+        {
+            _textScroll = caretX;
+        }
+
+        _textScroll = Math.Clamp(_textScroll, 0, Math.Max(0, full - room));
+        int origin = textLeft - _textScroll;
+
+        int saved = NativeMethods.SaveDC(dc);
+        NativeMethods.IntersectClipRect(dc, textLeft, top, textRight, bottom);
+
+        if (_editor.HasSelection)
+        {
+            Fill(dc, origin + widths[_editor.SelectionStart], top + caretInset, origin + widths[_editor.SelectionEnd], bottom - caretInset, _brushAccentSoft);
+        }
+
+        SetColor(dc, _palette.Ink);
+        var textRect = new NativeMethods.Rect { Left = origin, Top = top, Right = Math.Max(textRight, origin + full + Scale(4)), Bottom = bottom };
+        NativeMethods.DrawTextW(dc, _query, _query.Length, ref textRect, NativeMethods.DtLeft | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
+
+        NativeMethods.RestoreDC(dc, saved);
+
+        int caretLeft = Math.Min(origin + caretX, textRight - Scale(2));
+        Fill(dc, caretLeft, top + caretInset, caretLeft + Scale(2), bottom - caretInset, _brushAccent);
+    }
+
+    /// <summary>
+    /// widths[i] is the drawn width of the first i characters, so widths[0]
+    /// is 0 and widths[^1] the whole text. One GDI call for the whole line.
+    /// </summary>
+    private static int[] PrefixWidths(IntPtr dc, string text)
+    {
+        var widths = new int[text.Length + 1];
+        if (text.Length == 0)
+        {
+            return widths;
+        }
+
+        var partial = new int[text.Length];
+        if (NativeMethods.GetTextExtentExPointW(dc, text, text.Length, 0, IntPtr.Zero, partial, out _))
+        {
+            Array.Copy(partial, 0, widths, 1, text.Length);
+        }
+
+        return widths;
     }
 
     /// <summary>
@@ -2809,7 +3227,7 @@ internal sealed class SearchWindow
         if (hint is not null)
         {
             NativeMethods.SelectObject(dc, _fontPath);
-            SetColor(dc, _palette.Placeholder);
+            SetColor(dc, _palette.Dim);
             var hintRect = new NativeMethods.Rect { Left = right - Scale(44), Top = top, Right = right, Bottom = top + RowHeight };
             NativeMethods.DrawTextW(dc, hint, hint.Length, ref hintRect, NativeMethods.DtRight | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
             right -= Scale(50);
@@ -2929,9 +3347,10 @@ internal sealed class SearchWindow
                 _ => Path.GetDirectoryName(entry.Path) ?? string.Empty,
             };
 
-            // Shortcuts belong to the first eight results, not to the rows that
-            // happen to be on screen after scrolling.
-            string? hint = i < ShortcutCount ? $"Ctrl+{i + 1}" : null;
+            // Shortcuts number the rows on screen, so after scrolling Ctrl+1 is
+            // the top visible row.
+            int onScreen = i - _scrollOffset;
+            string? hint = onScreen < ShortcutCount ? $"Ctrl+{onScreen + 1}" : null;
 
             if (IsCompact)
             {
@@ -3022,7 +3441,7 @@ internal sealed class SearchWindow
 
         if (hint is not null)
         {
-            SetColor(dc, _palette.Placeholder);
+            SetColor(dc, _palette.Dim);
             var hintRect = new NativeMethods.Rect { Left = right, Top = top, Right = width - SidePadding - Scale(6), Bottom = top + RowHeight };
             NativeMethods.DrawTextW(dc, hint, hint.Length, ref hintRect, NativeMethods.DtRight | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
         }

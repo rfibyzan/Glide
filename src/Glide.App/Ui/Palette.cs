@@ -1,9 +1,13 @@
+using Glide.Core.Settings;
+
 namespace Glide.App.Ui;
 
 /// <summary>
 /// The two color sets every Glide window paints with, as 0xRRGGBB. Dark is
 /// near-black rather than grey, the way Windows 11's own dark surfaces are;
-/// elevation is shown by small steps in lightness, not by borders.
+/// elevation is shown by small steps in lightness, not by borders. The
+/// accent comes from the preset picked in Options; <see cref="Dark"/> and
+/// <see cref="Light"/> carry the default teal.
 /// </summary>
 internal readonly record struct Palette(
     bool IsDark,
@@ -16,7 +20,8 @@ internal readonly record struct Palette(
     int Dim,
     int Placeholder,
     int Accent,
-    int AccentSoft)
+    int AccentSoft,
+    int OnAccent)
 {
     public static Palette Dark { get; } = new(
         IsDark: true,
@@ -29,7 +34,8 @@ internal readonly record struct Palette(
         Dim: 0x8C8C95,
         Placeholder: 0x6B6B73,
         Accent: 0x2DD4BF,
-        AccentSoft: 0x123A36);
+        AccentSoft: 0x123A36,
+        OnAccent: 0x0C0C0E);
 
     public static Palette Light { get; } = new(
         IsDark: false,
@@ -41,10 +47,27 @@ internal readonly record struct Palette(
         Ink: 0x141416,
         Dim: 0x6B6B73,
         Placeholder: 0x8A8A92,
-        Accent: 0x0D9488,
-        AccentSoft: 0xD5F2EE);
+        Accent: 0x0F766E,
+        AccentSoft: 0xD5F2EE,
+        OnAccent: 0xFFFFFF);
 
-    public static Palette For(bool dark) => dark ? Dark : Light;
+    /// <summary>
+    /// The theme's palette with the preset's accent. The soft tone is the
+    /// accent laid over the background (20% in dark, 10% in light), which the
+    /// preset contrast test checks accent text against.
+    /// </summary>
+    public static Palette For(bool dark, string? accent)
+    {
+        Palette basis = dark ? Dark : Light;
+        AccentPreset preset = AccentPresets.Find(accent);
+        int value = dark ? preset.Dark : preset.Light;
+
+        return basis with
+        {
+            Accent = value,
+            AccentSoft = AccentPresets.Mix(value, basis.Background, dark ? 0.2 : 0.1),
+        };
+    }
 
     /// <summary>0xRRGGBB to a GDI COLORREF (0x00BBGGRR).</summary>
     public static int ToColorRef(int rgb) => ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF);

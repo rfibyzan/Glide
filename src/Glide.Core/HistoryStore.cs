@@ -67,6 +67,55 @@ public sealed class HistoryStore
         }
     }
 
+    /// <summary>Forgets <paramref name="path"/>, e.g. after it was deleted or renamed.</summary>
+    public void Remove(string path)
+    {
+        lock (_gate)
+        {
+            string[] current = _items ??= Read();
+            if (Array.FindIndex(current, item => string.Equals(item, path, StringComparison.OrdinalIgnoreCase)) < 0)
+            {
+                return;
+            }
+
+            Save([.. current.Where(item => !string.Equals(item, path, StringComparison.OrdinalIgnoreCase))]);
+        }
+    }
+
+    /// <summary>
+    /// True when <paramref name="path"/> is on a local fixed drive and no longer
+    /// exists. Paths on network, removable or unknown drives are never checked,
+    /// so a disconnected share cannot stall the caller for a network timeout.
+    /// </summary>
+    public static bool IsKnownMissing(string path) =>
+        IsOnFixedDrive(path) && !File.Exists(path) && !Directory.Exists(path);
+
+    /// <summary>
+    /// Whether a history entry is a folder. Only local fixed drives are
+    /// checked, so a disconnected share never stalls the caller; elsewhere a
+    /// trailing separator is the only hint.
+    /// </summary>
+    public static bool IsKnownDirectory(string path) =>
+        path.EndsWith('\\') || path.EndsWith('/') || (IsOnFixedDrive(path) && Directory.Exists(path));
+
+    private static bool IsOnFixedDrive(string path)
+    {
+        if (path.Length < 3 || path[1] != ':' || !char.IsAsciiLetter(path[0]) ||
+            (path[2] != '\\' && path[2] != '/'))
+        {
+            return false;
+        }
+
+        try
+        {
+            return new DriveInfo(path[..1]).DriveType == DriveType.Fixed;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     private void Save(string[] items)
     {
         _items = items;
@@ -74,7 +123,11 @@ public sealed class HistoryStore
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_filePath)!);
-            File.WriteAllText(_filePath, JsonSerializer.Serialize(items, HistoryJsonContext.Default.StringArray));
+            // Write beside the file and move it into place, so a crash mid-write
+            // leaves the previous list instead of a truncated one.
+            string temporary = _filePath + ".tmp";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(items, HistoryJsonContext.Default.StringArray));
+            File.Move(temporary, _filePath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {

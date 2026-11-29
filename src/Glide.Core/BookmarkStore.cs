@@ -107,7 +107,11 @@ public sealed class BookmarkStore
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_filePath)!);
-            File.WriteAllText(_filePath, JsonSerializer.Serialize(items, BookmarksJsonContext.Default.StringArray));
+            // Write beside the file and move it into place, so a crash mid-write
+            // leaves the previous list instead of a truncated one.
+            string temporary = _filePath + ".tmp";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(items, BookmarksJsonContext.Default.StringArray));
+            File.Move(temporary, _filePath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {

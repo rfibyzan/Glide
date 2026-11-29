@@ -123,7 +123,7 @@ internal sealed unsafe class SettingsWindow
         _owner = owner;
         _draft = SettingsManager.Clone(owner.CurrentSettings);
         _autoStart = AutoStart.IsEnabled();
-        _palette = Palette.For(IsDark(_draft.Theme));
+        _palette = Palette.For(IsDark(_draft.Theme), _draft.Accent);
     }
 
     public static void Show(SearchWindow owner)
@@ -244,6 +244,21 @@ internal sealed unsafe class SettingsWindow
 
     private void DestroyResources()
     {
+        // The back DC goes first: painting leaves a font and brush selected into
+        // it, and GDI will not delete an object that is still selected.
+        if (_backDc != IntPtr.Zero)
+        {
+            if (_backBitmap != IntPtr.Zero)
+            {
+                NativeMethods.SelectObject(_backDc, _previousBitmap);
+                NativeMethods.DeleteObject(_backBitmap);
+                _backBitmap = IntPtr.Zero;
+            }
+
+            NativeMethods.DeleteDC(_backDc);
+            _backDc = IntPtr.Zero;
+        }
+
         DeleteBrushes();
 
         foreach (IntPtr font in new[] { _fontTitle, _fontSection, _fontBody, _fontSmall, _fontGlyph, _fontGlyphSmall })
@@ -258,23 +273,12 @@ internal sealed unsafe class SettingsWindow
         {
             UiNative.DestroyIcon(_logo);
         }
-
-        if (_backDc != IntPtr.Zero)
-        {
-            if (_backBitmap != IntPtr.Zero)
-            {
-                NativeMethods.SelectObject(_backDc, _previousBitmap);
-                NativeMethods.DeleteObject(_backBitmap);
-            }
-
-            NativeMethods.DeleteDC(_backDc);
-        }
     }
 
     /// <summary>Switches colors when the theme is changed on the Appearance page.</summary>
     private void Retheme()
     {
-        Palette next = Palette.For(IsDark(_draft.Theme));
+        Palette next = Palette.For(IsDark(_draft.Theme), _draft.Accent);
         if (next == _palette)
         {
             return;
@@ -393,9 +397,11 @@ internal sealed unsafe class SettingsWindow
     private void Close()
     {
         _recording = null;
-        IntPtr hwnd = _hwnd;
+
+        // _hwnd must still match while the window is destroyed: WindowProc routes
+        // WM_DESTROY here only then, and that is where the GDI objects are freed.
+        NativeMethods.DestroyWindow(_hwnd);
         _hwnd = IntPtr.Zero;
-        NativeMethods.DestroyWindow(hwnd);
         s_instance = null;
     }
 
@@ -532,11 +538,18 @@ internal sealed unsafe class SettingsWindow
             });
         }
 
+        layout.Section("Accent color");
+        layout.Swatches(() => _draft.Accent, name =>
+        {
+            _draft.Accent = name;
+            Retheme();
+        });
+
         layout.Section("Results");
         layout.Choice(
             "Rows shown at once",
-            ["4", "5", "6", "7", "8"],
-            () => Math.Clamp(_draft.MaxResults, 4, 8) - 4,
+            ["4", "5", "6", "7", "8", "9"],
+            () => Math.Clamp(_draft.MaxResults, 4, 9) - 4,
             i => _draft.MaxResults = i + 4);
     }
 
@@ -1284,7 +1297,7 @@ internal sealed unsafe class SettingsWindow
                 else
                 {
                     NativeMethods.SelectObject(dc, Owner._fontGlyphSmall);
-                    SetColor(dc, Palette.Dark.Background);
+                    SetColor(dc, Owner._palette.OnAccent);
                     DrawCentered(dc, "", Bounds.Left, top, Bounds.Left + size, top + size);
                 }
             }
@@ -1318,11 +1331,67 @@ internal sealed unsafe class SettingsWindow
             UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), fill);
 
             NativeMethods.SelectObject(dc, Owner._fontBody);
-            SetColor(dc, primary ? Palette.Dark.Background : IsEnabled ? Owner._palette.Ink : Owner._palette.Placeholder);
+            SetColor(dc, primary ? Owner._palette.OnAccent : IsEnabled ? Owner._palette.Ink : Owner._palette.Placeholder);
             DrawCentered(dc, text, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom);
         }
 
         public override void Click(int x, int y) => click();
+    }
+
+    /// <summary>
+    /// The accent presets as a row of circles in the current theme's values,
+    /// the chosen one ringed, with its name after the row.
+    /// </summary>
+    private sealed class Swatches(SettingsWindow owner, Func<string> get, Action<string> set) : Control(owner)
+    {
+        private int Size => Owner.Scale(24);
+
+        private int Pitch => Size + Owner.Scale(12);
+
+        private int Left => Bounds.Left + Owner.Scale(5);
+
+        public override void Paint(IntPtr dc)
+        {
+            string current = AccentPresets.Find(get()).Name;
+            int top = Bounds.Top + ((Bounds.Bottom - Bounds.Top - Size) / 2);
+            int ring = Owner.Scale(5);
+            int gap = Owner.Scale(3);
+            IntPtr ink = NativeMethods.CreateSolidBrush(Palette.ToColorRef(Owner._palette.Ink));
+            string label = string.Empty;
+
+            for (int i = 0; i < AccentPresets.All.Count; i++)
+            {
+                AccentPreset preset = AccentPresets.All[i];
+                int left = Left + (i * Pitch);
+
+                if (preset.Name == current)
+                {
+                    label = preset.Label;
+                    UiNative.FillRounded(dc, left - ring, top - ring, left + Size + ring, top + Size + ring, (Size / 2) + ring, ink);
+                    UiNative.FillRounded(dc, left - gap, top - gap, left + Size + gap, top + Size + gap, (Size / 2) + gap, Owner._brushBackground);
+                }
+
+                IntPtr fill = NativeMethods.CreateSolidBrush(Palette.ToColorRef(Owner._palette.IsDark ? preset.Dark : preset.Light));
+                UiNative.FillRounded(dc, left, top, left + Size, top + Size, Size / 2, fill);
+                NativeMethods.DeleteObject(fill);
+            }
+
+            NativeMethods.DeleteObject(ink);
+
+            NativeMethods.SelectObject(dc, Owner._fontBody);
+            SetColor(dc, Owner._palette.Dim);
+            int textLeft = Left + (AccentPresets.All.Count * Pitch) + Owner.Scale(6);
+            DrawText(dc, label, textLeft, Bounds.Top, Bounds.Right, Bounds.Bottom);
+        }
+
+        public override void Click(int x, int y)
+        {
+            int index = (x - Left + (Owner.Scale(12) / 2)) / Pitch;
+            if (x >= Left - Owner.Scale(6) && index >= 0 && index < AccentPresets.All.Count)
+            {
+                set(AccentPresets.All[index].Name);
+            }
+        }
     }
 
     /// <summary>A label and a value box; clicking opens the choices as a menu.</summary>
@@ -1538,6 +1607,9 @@ internal sealed unsafe class SettingsWindow
 
         public void Radio(string text, Func<bool> get, Action select) =>
             Add(new Check(owner, text, get, _ => select(), radio: true), Row);
+
+        public void Swatches(Func<string> get, Action<string> set) =>
+            Add(new Swatches(owner, get, set), owner.Scale(44));
 
         public void Choice(string label, string[] options, Func<int> get, Action<int> set) =>
             Add(new Choice(owner, label, options, get, set, FieldLeft), Row);

@@ -40,7 +40,7 @@ public static class IndexSearchSource
         int workers = WorkCount(header.RecordsLength);
 
         return workers == 1
-            ? ScanRange(handle, header.RecordsOffset, header.RecordsOffset + header.RecordsLength, terms, termBytes, limit, alignStart: false, constraints, cancellation)
+            ? ScanRange(handle, header.RecordsOffset, header.RecordsOffset + header.RecordsLength, terms, termBytes, limit, constraints, cancellation)
             : ScanInParallel(indexPath, header, terms, termBytes, limit, workers, constraints, cancellation);
     }
 
@@ -63,14 +63,26 @@ public static class IndexSearchSource
             return Array.Empty<SearchResult>();
         }
 
-        if (indexPaths.Count == 1)
+        string[] terms = QueryParser.Parse(query);
+        bool listing = terms.Length == 0 && constraints is null;
+
+        // The service's recent changes, one small file per volume, read again
+        // only when it changed. The empty-query listing ignores them.
+        var deltas = new IndexDelta[indexPaths.Count];
+        bool anyDelta = false;
+
+        for (int i = 0; i < indexPaths.Count; i++)
+        {
+            deltas[i] = listing ? IndexDelta.Empty : IndexDelta.LoadFor(indexPaths[i]);
+            anyDelta |= deltas[i].Count > 0;
+        }
+
+        if (indexPaths.Count == 1 && !anyDelta)
         {
             return Search(indexPaths[0], query, limit, constraints, cancellation);
         }
 
-        string[] terms = QueryParser.Parse(query);
-
-        if (terms.Length == 0 && constraints is null)
+        if (listing)
         {
             var prefix = new List<SearchResult>(limit);
 
@@ -89,22 +101,51 @@ public static class IndexSearchSource
 
         var merged = new List<SearchResult>(limit);
 
-        foreach (string indexPath in indexPaths)
+        for (int i = 0; i < indexPaths.Count; i++)
         {
+            string indexPath = indexPaths[i];
             if (!CoversScope(indexPath, constraints))
             {
                 continue;
             }
 
-            foreach (SearchResult candidate in Search(indexPath, query, limit, constraints, cancellation))
+            IndexDelta delta = deltas[i];
+
+            // The delta overrides the index for every path it names: a removed
+            // path is dropped, an added one is scored from the delta, so neither
+            // shows twice. Ask the index for enough extra rows to stay full
+            // after the removed ones are dropped.
+            int extra = Math.Min(delta.RemovedCount, MaxDeltaOverfetch);
+
+            foreach (SearchResult candidate in Search(indexPath, query, limit + extra, constraints, cancellation))
             {
+                if (delta.Count > 0 && delta.Covers(candidate.Entry.Path))
+                {
+                    continue;
+                }
+
                 EntryScorer.Insert(merged, candidate.Score, candidate.Entry.Path, candidate.Entry.IsDirectory, limit);
+            }
+
+            foreach ((string path, bool isDirectory) in delta.Added())
+            {
+                if (constraints is not null && !constraints.Accepts(path.AsSpan(), isDirectory))
+                {
+                    continue;
+                }
+
+                if (EntryScorer.TryScore(path.AsSpan(), terms, out int score))
+                {
+                    EntryScorer.Insert(merged, score, path, isDirectory, limit);
+                }
             }
         }
 
         EntryScorer.FillPositions(merged, terms);
         return merged;
     }
+
+    private const int MaxDeltaOverfetch = 1000;
 
     public static int Count(string indexPath)
     {
@@ -152,15 +193,15 @@ public static class IndexSearchSource
         SearchConstraints? constraints,
         CancellationToken cancellation)
     {
-        long chunk = (header.RecordsLength + workers - 1) / workers;
+        long[] bounds = ChunkBounds(indexPath, header, workers);
         var parts = new List<SearchResult>[workers];
 
         var options = new ParallelOptions { CancellationToken = cancellation };
 
         Parallel.For(0, workers, options, worker =>
         {
-            long start = header.RecordsOffset + (worker * chunk);
-            long end = Math.Min(header.RecordsOffset + header.RecordsLength, start + chunk);
+            long start = bounds[worker];
+            long end = bounds[worker + 1];
 
             if (start >= end)
             {
@@ -172,7 +213,7 @@ public static class IndexSearchSource
             // are serialized by the file object, and opening the handle for
             // overlapped I/O instead makes RandomAccess fault under NativeAOT.
             using SafeFileHandle handle = IndexFile.OpenHandle(indexPath);
-            parts[worker] = ScanRange(handle, start, end, terms, termBytes, limit, alignStart: worker > 0, constraints, cancellation);
+            parts[worker] = ScanRange(handle, start, end, terms, termBytes, limit, constraints, cancellation);
         });
 
         var merged = new List<SearchResult>(limit);
@@ -189,10 +230,98 @@ public static class IndexSearchSource
         return merged;
     }
 
+    /// <summary>
+    /// Splits the record area into one range per worker, each starting on a record.
+    /// The split is computed once so adjacent workers agree on every boundary: a
+    /// record belongs to exactly one range.
+    /// </summary>
+    private static long[] ChunkBounds(string indexPath, IndexHeader header, int workers)
+    {
+        long first = header.RecordsOffset;
+        long end = header.RecordsOffset + header.RecordsLength;
+        long chunk = (header.RecordsLength + workers - 1) / workers;
+        var bounds = new long[workers + 1];
+        bounds[0] = first;
+        bounds[workers] = end;
+
+        using SafeFileHandle handle = IndexFile.OpenHandle(indexPath);
+
+        for (int i = 1; i < workers; i++)
+        {
+            long target = Math.Min(end, first + (i * chunk));
+            bounds[i] = Math.Max(bounds[i - 1], RecordStartAtOrAfter(handle, first, end, target));
+        }
+
+        return bounds;
+    }
+
+    /// <summary>
+    /// Finds the first record that starts at or after <paramref name="target"/>.
+    /// A record is a flags byte, a non-empty path with no NUL, and a NUL. The flags
+    /// byte itself can be 0, so a NUL is a terminator only when the byte before it
+    /// is not NUL; a NUL right after a terminator is the next record's flags.
+    /// </summary>
+    private static long RecordStartAtOrAfter(SafeFileHandle handle, long first, long end, long target)
+    {
+        if (target <= first)
+        {
+            return first;
+        }
+
+        Span<byte> probe = stackalloc byte[4096];
+        long position = target - 1;
+        bool previousIsNul = false;
+        bool havePrevious = false;
+
+        if (position - 1 >= first)
+        {
+            Span<byte> one = stackalloc byte[1];
+            if (RandomAccess.Read(handle, one, position - 1) == 1)
+            {
+                previousIsNul = one[0] == 0;
+                havePrevious = true;
+            }
+        }
+
+        while (position < end)
+        {
+            int wanted = (int)Math.Min(probe.Length, end - position);
+            int read = RandomAccess.Read(handle, probe[..wanted], position);
+
+            if (read <= 0)
+            {
+                break;
+            }
+
+            for (int i = 0; i < read; i++)
+            {
+                bool isNul = probe[i] == 0;
+
+                if (isNul && havePrevious)
+                {
+                    // A NUL after a NUL is a zero flags byte: its record starts here.
+                    // A NUL after a path byte ends a record: the next one starts after it.
+                    long start = previousIsNul ? position + i : position + i + 1;
+                    if (start >= target)
+                    {
+                        return start;
+                    }
+                }
+
+                previousIsNul = isNul;
+                havePrevious = true;
+            }
+
+            position += read;
+        }
+
+        return end;
+    }
+
     private static List<SearchResult> First(SafeFileHandle handle, IndexHeader header, int limit)
     {
         var results = new List<SearchResult>(Math.Min(limit, 64));
-        using var reader = new RecordReader(handle, header.RecordsOffset, header.RecordsOffset + header.RecordsLength, alignStart: false);
+        using var reader = new RecordReader(handle, header.RecordsOffset, header.RecordsOffset + header.RecordsLength);
 
         while (results.Count < limit && reader.TryNext(out byte flags, out ReadOnlySpan<byte> path))
         {
@@ -212,7 +341,6 @@ public static class IndexSearchSource
         string[] terms,
         byte[][]? termBytes,
         int limit,
-        bool alignStart,
         SearchConstraints? constraints = null,
         CancellationToken cancellation = default)
     {
@@ -221,7 +349,7 @@ public static class IndexSearchSource
 
         try
         {
-            using var reader = new RecordReader(handle, start, end, alignStart);
+            using var reader = new RecordReader(handle, start, end);
 
             int sinceCheck = 0;
 
@@ -412,8 +540,7 @@ internal sealed class TopBuffer
 
 /// <summary>
 /// Splits a byte range of the record area into flags and path bytes without
-/// allocating per entry. A worker that does not start on a record boundary first
-/// skips the partial record, which is covered by the previous worker.
+/// allocating per entry. The range must start on a record boundary.
 /// </summary>
 internal sealed class RecordReader : IDisposable
 {
@@ -426,12 +553,12 @@ internal sealed class RecordReader : IDisposable
     private int _start;
     private int _count;
 
-    internal RecordReader(SafeFileHandle handle, long start, long end, bool alignStart)
+    internal RecordReader(SafeFileHandle handle, long start, long end)
     {
         _handle = handle;
         _end = end;
         _buffer = ArrayPool<byte>.Shared.Rent(DefaultCapacity);
-        _position = alignStart ? AlignToRecord(start) : start;
+        _position = start;
     }
 
     internal bool TryNext(out byte flags, out ReadOnlySpan<byte> path)
@@ -485,36 +612,5 @@ internal sealed class RecordReader : IDisposable
     public void Dispose()
     {
         ArrayPool<byte>.Shared.Return(_buffer);
-    }
-
-    /// <summary>
-    /// A record boundary is the byte after a NUL terminator. Paths cannot contain
-    /// NUL, so scanning forward to the first one lands exactly there.
-    /// </summary>
-    private long AlignToRecord(long start)
-    {
-        Span<byte> probe = stackalloc byte[4096];
-        long position = start;
-
-        while (position < _end)
-        {
-            int wanted = (int)Math.Min(probe.Length, _end - position);
-            int read = RandomAccess.Read(_handle, probe[..wanted], position);
-
-            if (read <= 0)
-            {
-                break;
-            }
-
-            int nul = probe[..read].IndexOf((byte)0);
-            if (nul >= 0)
-            {
-                return position + nul + 1;
-            }
-
-            position += read;
-        }
-
-        return _end;
     }
 }

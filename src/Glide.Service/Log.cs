@@ -14,6 +14,35 @@ internal static class Log
     private static readonly object Gate = new();
     private static readonly string Path = System.IO.Path.Combine(IndexWorker.IndexDirectory, "service.log");
 
+    /// <summary>The log's last non-empty line, or null when there is no log yet.</summary>
+    public static string? LastLine()
+    {
+        lock (Gate)
+        {
+            try
+            {
+                if (!File.Exists(Path))
+                {
+                    return null;
+                }
+
+                // The log is capped at half a megabyte; reading the tail is enough.
+                using var stream = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                long start = Math.Max(0, stream.Length - 4096);
+                stream.Seek(start, SeekOrigin.Begin);
+                using var reader = new StreamReader(stream, Encoding.UTF8);
+                string tail = reader.ReadToEnd();
+
+                string[] lines = tail.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                return lines.Length == 0 ? null : lines[^1];
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+    }
+
     public static void Write(string message)
     {
         lock (Gate)

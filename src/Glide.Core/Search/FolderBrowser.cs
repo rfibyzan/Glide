@@ -11,7 +11,7 @@ public static class FolderBrowser
     private const int PrefixBonus = 2000;
     private const int MaxScanned = 20_000;
 
-    public static List<SearchResult> List(string folder, string? filter, int limit, bool showHidden = false)
+    public static List<SearchResult> List(string folder, string? filter, int limit, bool showHidden = false, CancellationToken cancellation = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
 
@@ -46,6 +46,13 @@ public static class FolderBrowser
                 if (++scanned > MaxScanned)
                 {
                     break;
+                }
+
+                // A newer keystroke replaced this query; a slow share or a big
+                // folder should not be read to the end for nobody.
+                if ((scanned & 255) == 0)
+                {
+                    cancellation.ThrowIfCancellationRequested();
                 }
 
                 ReadOnlySpan<char> name = EntryScorer.NameOf(path);

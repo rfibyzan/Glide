@@ -7,13 +7,16 @@ public sealed class AppSettings
     public HotkeySettings Hotkey { get; set; } = new();
     public string Theme { get; set; } = "system";
 
+    /// <summary>The accent preset's name, one of <see cref="AccentPresets.All"/>.</summary>
+    public string Accent { get; set; } = AccentPresets.Default;
+
     /// <summary>Show Glide in the notification area: click to search, right-click for a menu.</summary>
     public bool ShowTrayIcon { get; set; } = true;
 
     /// <summary>Hide the launcher when another window is activated (Listary: HideWhenLosingFocus).</summary>
     public bool HideWhenLosingFocus { get; set; } = true;
 
-    public int MaxResults { get; set; } = 8;
+    public int MaxResults { get; set; } = 9;
     public FileSearchPriorities FileSearch { get; set; } = new();
     public IntegrationSettings Integration { get; set; } = new();
     public SearchFilterSettings[] SearchFilters { get; set; } = SearchFilterSettings.Defaults();
