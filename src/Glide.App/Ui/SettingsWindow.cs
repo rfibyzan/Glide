@@ -244,6 +244,21 @@ internal sealed unsafe class SettingsWindow
 
     private void DestroyResources()
     {
+        // The back DC goes first: painting leaves a font and brush selected into
+        // it, and GDI will not delete an object that is still selected.
+        if (_backDc != IntPtr.Zero)
+        {
+            if (_backBitmap != IntPtr.Zero)
+            {
+                NativeMethods.SelectObject(_backDc, _previousBitmap);
+                NativeMethods.DeleteObject(_backBitmap);
+                _backBitmap = IntPtr.Zero;
+            }
+
+            NativeMethods.DeleteDC(_backDc);
+            _backDc = IntPtr.Zero;
+        }
+
         DeleteBrushes();
 
         foreach (IntPtr font in new[] { _fontTitle, _fontSection, _fontBody, _fontSmall, _fontGlyph, _fontGlyphSmall })
@@ -257,17 +272,6 @@ internal sealed unsafe class SettingsWindow
         if (_logo != IntPtr.Zero)
         {
             UiNative.DestroyIcon(_logo);
-        }
-
-        if (_backDc != IntPtr.Zero)
-        {
-            if (_backBitmap != IntPtr.Zero)
-            {
-                NativeMethods.SelectObject(_backDc, _previousBitmap);
-                NativeMethods.DeleteObject(_backBitmap);
-            }
-
-            NativeMethods.DeleteDC(_backDc);
         }
     }
 
@@ -393,9 +397,11 @@ internal sealed unsafe class SettingsWindow
     private void Close()
     {
         _recording = null;
-        IntPtr hwnd = _hwnd;
+
+        // _hwnd must still match while the window is destroyed: WindowProc routes
+        // WM_DESTROY here only then, and that is where the GDI objects are freed.
+        NativeMethods.DestroyWindow(_hwnd);
         _hwnd = IntPtr.Zero;
-        NativeMethods.DestroyWindow(hwnd);
         s_instance = null;
     }
 
