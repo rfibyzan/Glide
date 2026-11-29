@@ -99,8 +99,11 @@ public sealed class IndexStreamWriter : IDisposable
 
         IndexFile.WriteHeader(_stream, (uint)_count, _start, _stream.Position - _start);
         _stream.Dispose();
-        ArrayPool<byte>.Shared.Return(_buffer);
+
+        // Move before returning the buffer: if the move throws, Dispose returns
+        // it, and returning it here as well would hand one array to two renters.
         File.Move(_temporary, _path, overwrite: true);
+        ArrayPool<byte>.Shared.Return(_buffer);
         _finished = true;
         return _count;
     }
