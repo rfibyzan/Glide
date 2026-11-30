@@ -193,6 +193,36 @@ internal static unsafe class FileDialogIntegration
         return TryGetFileNameEdit(hwnd, out _);
     }
 
+    /// <summary>
+    /// Screen y of the top of the dialog's file name box, where the bottom
+    /// panel with the name box and the Open/Save and Cancel buttons begins.
+    /// </summary>
+    public static bool TryGetBottomPanelTop(IntPtr dialog, out int top)
+    {
+        top = 0;
+
+        if (!TryGetFileNameEdit(dialog, out IntPtr edit))
+        {
+            return false;
+        }
+
+        // In Open dialogs the edit sits inside a combo, whose frame is the
+        // visible box.
+        IntPtr parent = GetParent(edit);
+        IntPtr box = parent != IntPtr.Zero && parent != dialog && ClassOf(parent).StartsWith("ComboBox", StringComparison.Ordinal) ? parent : edit;
+
+        if (!Glide.App.Ui.UiNative.GetWindowRect(box, out NativeMethods.Rect rect) || rect.Height <= 0)
+        {
+            return false;
+        }
+
+        top = rect.Top;
+        return true;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetParent(IntPtr hwnd);
+
     private static bool TryGetFileNameEdit(IntPtr dialog, out IntPtr edit)
     {
         edit = IntPtr.Zero;

@@ -2998,6 +2998,16 @@ internal sealed class SearchWindow
                 else
                 {
                     PlaceInside(owner);
+
+                    // A maximized dialog has its name box and Open/Cancel
+                    // buttons along the bottom: sit above them, over the file
+                    // list, instead of on top of the buttons.
+                    if (FileDialogIntegration.TryGetBottomPanelTop(_barTarget, out int panelTop))
+                    {
+                        _anchorY = Math.Min(_anchorY, panelTop - Scale(8));
+                        int room = (_anchorY - owner.Top - Scale(130) - HeaderHeight) / RowHeight;
+                        _maxRows = Math.Clamp(room, 3, VisibleRows);
+                    }
                 }
             }
         }
@@ -3069,7 +3079,10 @@ internal sealed class SearchWindow
             y,
             _windowWidth,
             height,
-            0);
+            // Never activate: this runs while the docked dialog is being
+            // dragged, and taking activation then ends the drag. Showing the
+            // launcher takes the foreground on its own (ForceForeground).
+            NativeMethods.SwpNoActivate);
     }
 
     private void Paint()

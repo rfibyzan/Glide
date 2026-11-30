@@ -121,6 +121,7 @@ public static class NativeMethods
     public const int FwSemiBold = 600;
 
     public const int SwpNoZOrder = 0x0004;
+    public const int SwpNoActivate = 0x0010;
     public const int SwpShowWindow = 0x0040;
 
     public static readonly IntPtr HwndTopmost = new(-1);
