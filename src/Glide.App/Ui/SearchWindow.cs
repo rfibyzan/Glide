@@ -46,7 +46,7 @@ internal sealed class SearchWindow
 
     private readonly EntryStore? _snapshot;
     private readonly int _maxEntries;
-    private readonly int _maxResults;
+    private int _maxResults;
     private string[] _indexPaths;
     private EntryStore? _store;
     private readonly LineEditor _editor = new(MaxQueryLength);
@@ -138,6 +138,7 @@ internal sealed class SearchWindow
         window.CreateResources();
         window.StartIntegration();
         window.StartIndexing(scanRoot);
+        IconCache.WarmUp(HistoryStore.Default.Items);
 
         if (showSettingsOnStart)
         {
@@ -420,10 +421,17 @@ internal sealed class SearchWindow
         }
 
         _settings = settings;
+        _maxResults = Math.Clamp(settings.MaxResults, 1, VisibleRows);
         PriorityEvaluator.Initialize(settings.FileSearch);
         ApplyTheme(settings.Theme, settings.Accent);
         ApplyIntegrationSettings();
         _icons.Clear();
+
+        // A window on screen takes its new size and place now.
+        if (_visible)
+        {
+            PlaceWindow();
+        }
 
         return error;
     }
@@ -568,6 +576,7 @@ internal sealed class SearchWindow
 
         _docked = true;
         _passive = true;
+        ResetMove();
         AppLog.Write("bar docked, passive");
         _barMode = BarMode.Dialog;
         _barTarget = dialog;
@@ -932,10 +941,35 @@ internal sealed class SearchWindow
             case NativeMethods.WmEraseBkgnd:
                 return new IntPtr(1);
 
+            case NativeMethods.WmSysKeyDown when TryMoveWithKeys((int)wParam):
+                return IntPtr.Zero;
+
             case NativeMethods.WmKeyDown:
             case NativeMethods.WmSysKeyDown:
                 OnKeyDown((int)wParam);
                 return IntPtr.Zero;
+
+            case WmEnterSizeMove:
+                _inMoveLoop = true;
+                _moveStartX = _anchorX;
+                _moveStartY = _anchorY;
+                return IntPtr.Zero;
+
+            case WmMove:
+                if (_inMoveLoop)
+                {
+                    FollowMove();
+                }
+
+                return IntPtr.Zero;
+
+            case WmExitSizeMove:
+                EndMove();
+                return IntPtr.Zero;
+
+            case WmSetCursor when (lParam.ToInt64() & 0xFFFF) == HtClient && IsCursorOnMoveHandle():
+                SetCursor(NativeMethods.LoadCursorW(IntPtr.Zero, IdcSizeAll));
+                return new IntPtr(1);
 
             case NativeMethods.WmChar:
                 OnChar((char)(wParam.ToInt64() & 0xFFFF));
@@ -1014,6 +1048,19 @@ internal sealed class SearchWindow
                 if (_docked && _visible && _passive)
                 {
                     Activate(string.Empty);
+                    return IntPtr.Zero;
+                }
+
+                if (IsMoveHandle((short)(lParam.ToInt64() & 0xFFFF), (short)((lParam.ToInt64() >> 16) & 0xFFFF)))
+                {
+                    // A click past the text without dragging still puts the
+                    // caret at the end, as before the line could be dragged.
+                    if (!BeginMove() && (short)(lParam.ToInt64() & 0xFFFF) >= _textLeft)
+                    {
+                        _editor.End(false);
+                        ShowCaretChange();
+                    }
+
                     return IntPtr.Zero;
                 }
 
@@ -2861,6 +2908,7 @@ internal sealed class SearchWindow
     private void Hide()
     {
         _visible = false;
+        ResetMove();
         _searchCancel?.Cancel();
         _searchCancel = null;
         _searching = false;
@@ -2974,69 +3022,319 @@ internal sealed class SearchWindow
         _inputAtBottom = false;
 
         NativeMethods.Rect work = WorkAreaOf(_barTarget != IntPtr.Zero ? _barTarget : IntPtr.Zero);
+        Box screen = ToBox(work);
+        Box box;
+        bool wasBelow = _placedBelow;
+        _placedBelow = false;
 
-        if (_barMode != BarMode.None && UiNative.GetWindowRect(_barTarget, out NativeMethods.Rect owner))
+        if (_barMode != BarMode.None && UiNative.GetWindowRect(_barTarget, out NativeMethods.Rect ownerRect))
         {
-            if (_barMode == BarMode.Explorer)
-            {
-                PlaceInside(owner);
-            }
-            else
-            {
-                // Under the dialog, starting a quarter of the way across, the
-                // way Listary attaches to Open/Save dialogs. Without room
-                // below, it sits inside the dialog's bottom-right corner.
-                _windowWidth = Math.Min(Scale(480), Math.Max(Scale(320), owner.Width * 3 / 5));
-                _anchorX = Math.Clamp(owner.Left + (owner.Width / 4), work.Left, Math.Max(work.Left, work.Right - _windowWidth));
-                _anchorY = owner.Bottom + Scale(2);
-
-                int roomBelow = (work.Bottom - _anchorY - HeaderHeight - (2 * ListPadding)) / RowHeight;
-                if (roomBelow >= 4)
-                {
-                    _maxRows = Math.Min(roomBelow, VisibleRows);
-                }
-                else
-                {
-                    PlaceInside(owner);
-
-                    // A maximized dialog has its name box and Open/Cancel
-                    // buttons along the bottom: sit above them, over the file
-                    // list, instead of on top of the buttons.
-                    if (FileDialogIntegration.TryGetBottomPanelTop(_barTarget, out int panelTop))
-                    {
-                        _anchorY = Math.Min(_anchorY, panelTop - Scale(8));
-                        int room = (_anchorY - owner.Top - Scale(130) - HeaderHeight) / RowHeight;
-                        _maxRows = Math.Clamp(room, 3, VisibleRows);
-                    }
-                }
-            }
+            box = PlaceBar(screen, ToBox(ownerRect));
         }
         else
         {
             _barMode = BarMode.None;
-            _windowWidth = Math.Min(Scale(680), work.Width - Scale(40));
-            _anchorX = work.Left + ((work.Width - _windowWidth) / 2);
-            _anchorY = work.Top + (work.Height / 5);
+            WindowPlacement launcher = _settings.Layout.Launcher;
+            int width = Scale(launcher.Width > 0 ? launcher.Width : WindowLayoutSettings.DefaultLauncherWidth);
+            _windowWidth = Math.Min(width, screen.Width - Scale(40));
+
+            // Placed at its tallest, so a spot does not move with the number of results.
+            int fullHeight = HeaderHeight + (_maxResults * RowHeight) + (2 * ListPadding) + Scale(1) + Scale(34);
+            box = WindowGeometry.Launcher(screen, launcher, _windowWidth, fullHeight);
         }
+
+        // Under the dialog and inside it are different spots: a move made in
+        // one means nothing in the other.
+        if (_placedBelow != wasBelow)
+        {
+            ResetMove();
+        }
+
+        // Where the settings put it; a move since it opened is kept on top.
+        _baseAnchorX = box.Left;
+        _baseAnchorY = _inputAtBottom ? box.Bottom : box.Top;
+        _anchorX = _baseAnchorX + _moveDx;
+        _anchorY = _baseAnchorY + _moveDy;
+        KeepOnScreen(work);
 
         UpdateWindowSize(force: true);
     }
 
     /// <summary>
-    /// Inside <paramref name="owner"/>, bottom right, above its status bar,
-    /// with the search line at the bottom and rows growing upward. Narrow
-    /// enough to leave most of the owner's file list in view.
+    /// The Explorer bar inside its window, or the dialog bar under or inside
+    /// its dialog, as Options places them. Returns the bar at its tallest.
     /// </summary>
-    private void PlaceInside(NativeMethods.Rect owner)
+    private Box PlaceBar(Box screen, Box owner)
     {
-        _inputAtBottom = true;
-        _windowWidth = Math.Min(Scale(440), Math.Max(Scale(300), owner.Width * 2 / 5));
-        _anchorX = owner.Right - _windowWidth - Scale(14);
-        _anchorY = owner.Bottom - Scale(32);
+        WindowPlacement placement = _barMode == BarMode.Explorer ? _settings.Layout.ExplorerBar : _settings.Layout.DialogBar;
+        int fixedHeight = HeaderHeight + (2 * ListPadding) + Scale(1);
 
-        int room = (_anchorY - owner.Top - Scale(130) - HeaderHeight) / RowHeight;
-        _maxRows = Math.Clamp(room, 3, VisibleRows);
+        if (_barMode == BarMode.Dialog && !placement.Inside)
+        {
+            // Under the dialog, the way Listary attaches to Open/Save
+            // dialogs, when the screen has room for a few rows there.
+            int gap = Scale(2);
+            int roomBelow = (screen.Bottom - owner.Bottom - gap - fixedHeight) / RowHeight;
+            if (roomBelow >= 4)
+            {
+                _placedBelow = true;
+                _windowWidth = Math.Min(BarWidth(placement, DialogBarWidth(owner)), screen.Width);
+                _maxRows = LimitRows(placement, Math.Min(roomBelow, VisibleRows));
+                return WindowGeometry.Below(owner, placement, _windowWidth, fixedHeight + (_maxRows * RowHeight), gap);
+            }
+
+            // No room below: inside the dialog's bottom-right corner instead.
+            placement = new WindowPlacement { Width = placement.Width, Rows = placement.Rows };
+        }
+
+        Box room = BarRoom(owner);
+        _windowWidth = Math.Min(BarWidth(placement, ExplorerBarWidth(owner)), screen.Width);
+        _maxRows = LimitRows(placement, WindowGeometry.FitRows(room.Height, fixedHeight, RowHeight, 3, VisibleRows));
+        _inputAtBottom = WindowGeometry.InputAtBottom(placement);
+        return WindowGeometry.Inside(room, placement, _windowWidth, fixedHeight + (_maxRows * RowHeight));
     }
+
+    /// <summary>
+    /// The part of the owner a bar inside it may cover: below the address bar
+    /// and toolbar, above the status bar, clear of the edges. In a dialog
+    /// whose name box and buttons run along the bottom, above those.
+    /// </summary>
+    private Box BarRoom(Box owner)
+    {
+        Box room = owner.Inset(Scale(14), Scale(130), Scale(14), Scale(32));
+
+        if (_barMode == BarMode.Dialog && FileDialogIntegration.TryGetBottomPanelTop(_barTarget, out int panelTop))
+        {
+            room = room with { Bottom = Math.Min(room.Bottom, panelTop - Scale(8)) };
+        }
+
+        return room;
+    }
+
+    private static int LimitRows(WindowPlacement placement, int rows) =>
+        placement.Rows > 0 ? Math.Min(rows, placement.Rows) : rows;
+
+    /// <summary>The whole width and the search line stay on the screen.</summary>
+    private void KeepOnScreen(NativeMethods.Rect work)
+    {
+        Box screen = ToBox(work);
+        _anchorX = WindowGeometry.ClampX(screen, _anchorX, _windowWidth);
+        _anchorY = _inputAtBottom
+            ? WindowGeometry.ClampBottom(screen, _anchorY, HeaderHeight)
+            : WindowGeometry.ClampTop(screen, _anchorY, HeaderHeight);
+    }
+
+    private static Box ToBox(NativeMethods.Rect rect) => new(rect.Left, rect.Top, rect.Right, rect.Bottom);
+
+    /// <summary>The width from Options, or the bar's own when it is left on automatic.</summary>
+    private int BarWidth(WindowPlacement placement, int automatic) =>
+        placement.Width > 0 ? Scale(placement.Width) : automatic;
+
+    /// <summary>Narrow enough to leave most of Explorer's file list in view.</summary>
+    private int ExplorerBarWidth(Box owner) =>
+        Math.Min(Scale(440), Math.Max(Scale(300), owner.Width * 2 / 5));
+
+    private int DialogBarWidth(Box owner) =>
+        Math.Min(Scale(480), Math.Max(Scale(320), owner.Width * 3 / 5));
+
+    // Moving the window by hand: the search line outside its text is a
+    // handle to drag, and Alt+arrow keys nudge it. The move holds until the
+    // window closes; the spot is also remembered (not saved) so Options can
+    // make it the place the window opens.
+    private int _baseAnchorX;
+    private int _baseAnchorY;
+    private int _moveDx;
+    private int _moveDy;
+    private bool _inMoveLoop;
+    private bool _placedBelow;
+    private int _moveStartX;
+    private int _moveStartY;
+    private readonly Dictionary<BarMode, WindowPlacement> _lastMoves = [];
+
+    /// <summary>Forgets a move when the window closes.</summary>
+    private void ResetMove()
+    {
+        _moveDx = 0;
+        _moveDy = 0;
+    }
+
+    /// <summary>
+    /// The search line outside its text and away from the gear, in client
+    /// coordinates: a press there drags the window. Presses on the text keep
+    /// placing the caret and selecting.
+    /// </summary>
+    private bool IsMoveHandle(int x, int y)
+    {
+        if (!_visible || (_docked && _passive))
+        {
+            return false;
+        }
+
+        NativeMethods.GetClientRect(_hwnd, out NativeMethods.Rect client);
+        int top = HeaderTop(client.Height);
+
+        if (y < top || y >= top + HeaderHeight || x < 0 || x >= client.Width)
+        {
+            return false;
+        }
+
+        if (!IsCompact && x >= client.Width - SidePadding - Scale(30))
+        {
+            return false;
+        }
+
+        return x < _textLeft - Scale(8) || x >= TextEnd() + Scale(24);
+    }
+
+    /// <summary>Where the typed text ends on screen, or where it would start when empty.</summary>
+    private int TextEnd()
+    {
+        if (_query.Length == 0)
+        {
+            return _textLeft;
+        }
+
+        IntPtr dc = NativeMethods.GetDC(_hwnd);
+        IntPtr old = NativeMethods.SelectObject(dc, IsCompact ? _fontQueryCompact : _fontQuery);
+        int end = _textLeft - _textScroll;
+        if (NativeMethods.GetTextExtentPoint32W(dc, _query, _query.Length, out NativeMethods.Size size))
+        {
+            end += size.Cx;
+        }
+
+        NativeMethods.SelectObject(dc, old);
+        NativeMethods.ReleaseDC(_hwnd, dc);
+        return Math.Min(end, _textRight);
+    }
+
+    /// <summary>
+    /// Hands the press to Windows' own move loop, as a title bar would. It
+    /// returns once the button is up: true if the window moved.
+    /// </summary>
+    private bool BeginMove()
+    {
+        UiNative.GetWindowRect(_hwnd, out NativeMethods.Rect before);
+        NativeMethods.ReleaseCapture();
+        NativeMethods.SendMessageW(_hwnd, WmNcLButtonDown, HtCaption, IntPtr.Zero);
+        UiNative.GetWindowRect(_hwnd, out NativeMethods.Rect after);
+        return after.Left != before.Left || after.Top != before.Top;
+    }
+
+    /// <summary>Alt+arrow keys move the window a step, Alt+Shift+arrow a little.</summary>
+    private bool TryMoveWithKeys(int key)
+    {
+        if (!_visible || key is not (NativeMethods.VkLeft or NativeMethods.VkRight or NativeMethods.VkUp or NativeMethods.VkDown) ||
+            (NativeMethods.GetKeyState(NativeMethods.VkControl) & 0x8000) != 0)
+        {
+            return false;
+        }
+
+        bool shift = (NativeMethods.GetKeyState(NativeMethods.VkShift) & 0x8000) != 0;
+        int step = shift ? Scale(8) : Scale(40);
+        _anchorX += key == NativeMethods.VkLeft ? -step : key == NativeMethods.VkRight ? step : 0;
+        _anchorY += key == NativeMethods.VkUp ? -step : key == NativeMethods.VkDown ? step : 0;
+        KeepOnScreen(WorkAreaOf(_hwnd));
+        UpdateWindowSize(force: true);
+        RememberMove();
+        return true;
+    }
+
+    /// <summary>While Windows moves the window, the anchored edge follows it.</summary>
+    private void FollowMove()
+    {
+        if (UiNative.GetWindowRect(_hwnd, out NativeMethods.Rect window))
+        {
+            _anchorX = window.Left;
+            _anchorY = _inputAtBottom ? window.Bottom : window.Top;
+        }
+    }
+
+    private void EndMove()
+    {
+        _inMoveLoop = false;
+        FollowMove();
+        KeepOnScreen(WorkAreaOf(_hwnd));
+        UpdateWindowSize(force: true);
+
+        // A press that never moved is a click, not a spot to remember.
+        if (_anchorX != _moveStartX || _anchorY != _moveStartY)
+        {
+            RememberMove();
+        }
+    }
+
+    /// <summary>After a drag or a nudge: the move from where the settings put it, and the spot for Options.</summary>
+    private void RememberMove()
+    {
+        _moveDx = _anchorX - _baseAnchorX;
+        _moveDy = _anchorY - _baseAnchorY;
+
+        // The spot as Options keeps it: the window at its tallest, as shares
+        // of the room PlaceWindow places it in.
+        NativeMethods.Rect work = WorkAreaOf(_hwnd);
+        int fixedHeight = HeaderHeight + (2 * ListPadding) + Scale(1);
+
+        if (_barMode == BarMode.None)
+        {
+            int fullHeight = fixedHeight + (_maxResults * RowHeight) + Scale(34);
+            (double x, double y) = WindowGeometry.Capture(ToBox(work), Box.At(_anchorX, _anchorY, _windowWidth, fullHeight));
+            _lastMoves[BarMode.None] = new WindowPlacement { Custom = true, X = x, Y = y };
+            return;
+        }
+
+        if (!UiNative.GetWindowRect(_barTarget, out NativeMethods.Rect ownerRect))
+        {
+            return;
+        }
+
+        Box owner = ToBox(ownerRect);
+        int height = fixedHeight + (_maxRows * RowHeight);
+        Box bar = Box.At(_anchorX, _inputAtBottom ? _anchorY - height : _anchorY, _windowWidth, height);
+
+        if (_barMode == BarMode.Dialog && bar.Top >= owner.Bottom)
+        {
+            (double x, _) = WindowGeometry.Capture(owner, bar);
+            _lastMoves[BarMode.Dialog] = new WindowPlacement { Custom = true, X = x, Y = 0 };
+            return;
+        }
+
+        (double insideX, double insideY) = WindowGeometry.Capture(BarRoom(owner), bar);
+        _lastMoves[_barMode] = new WindowPlacement { Custom = true, X = insideX, Y = insideY, Inside = true };
+    }
+
+    /// <summary>
+    /// Where the launcher, the Explorer bar or the dialog bar was last moved by
+    /// hand since Glide started, as Options keeps a spot; null if it was not.
+    /// </summary>
+    internal WindowPlacement? LastMove(WindowKind window) =>
+        _lastMoves.TryGetValue(window switch
+        {
+            WindowKind.ExplorerBar => BarMode.Explorer,
+            WindowKind.DialogBar => BarMode.Dialog,
+            _ => BarMode.None,
+        }, out WindowPlacement? move) ? move : null;
+
+    private const uint WmNcLButtonDown = 0x00A1;
+    private const uint WmEnterSizeMove = 0x0231;
+    private const uint WmExitSizeMove = 0x0232;
+    private const uint WmMove = 0x0003;
+    private const uint WmSetCursor = 0x0020;
+    private static readonly IntPtr HtCaption = 2;
+    private const int HtClient = 1;
+    private const int IdcSizeAll = 32646;
+
+    private bool IsCursorOnMoveHandle()
+    {
+        NativeMethods.GetCursorPos(out NativeMethods.Point point);
+        ScreenToClient(_hwnd, ref point);
+        return IsMoveHandle(point.X, point.Y);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool ScreenToClient(IntPtr hwnd, ref NativeMethods.Point point);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetCursor(IntPtr cursor);
 
     private static NativeMethods.Rect WorkAreaOf(IntPtr window)
     {

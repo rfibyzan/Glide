@@ -82,4 +82,12 @@ public sealed class HistoryStoreTests : IDisposable
     {
         Assert.Empty(Store().Items);
     }
+
+    [Fact]
+    public void HandEditedFile_DropsNullAndEmptyEntries()
+    {
+        File.WriteAllText(_file, """[null, "", "C:\\Kept.txt"]""");
+
+        Assert.Equal([@"C:\Kept.txt"], Store().Items);
+    }
 }

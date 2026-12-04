@@ -19,6 +19,7 @@ under 50 MB idle as a single native-AOT process.
 | v0.4.0 | NTFS USN index for whole drives | done, 18.4 MB with a 100k index, 19 ms p50 at 1M |
 | v0.5.0 | Dark mode, configurable hotkey, actions, calculator, bookmarks, history | done, 19.5 MB with a 100k index, UI smoke 6/6 in both themes |
 | v0.6.0 | Listary parity: Options window, tray icon, Explorer and dialog bars, Quick Switch, filters, folder scope and browsing, web searches, commands; quiet service | done, 13.3 MB idle with a 100k index, 181 tests |
+| v0.7.0 | Redesign (icon tiles, key footer, grouped Options); size and position of the launcher and both bars set on a picture in Options; drag or Alt+arrows to move the open window; shell icons warmed up at start | done, 9.7 MB p95 idle, 274 tests, GDI handles flat over a 150-cycle soak |
 
 v0.6.0 was planned from a metadata-only analysis of the installed Listary 6
 (settings classes, enums, PE imports); see `docs/listary-analysis.md`.
@@ -108,8 +109,21 @@ to the settings, in `%APPDATA%\Glide`.
 
 - `theme` is `system`, `dark` or `light`; `system` follows `AppsUseLightTheme`
   and re-reads it on `WM_SETTINGCHANGE`.
-- `maxResults` is the number of rows drawn, clamped to 1–8. It no longer doubles
+- `maxResults` is the number of rows drawn, clamped to 1–9. It no longer doubles
   as the scan cap; that is `--max-entries`.
+- `layout` holds `launcher`, `explorerBar` and `dialogBar`, each
+  `{ "custom", "x", "y", "width", "rows", "inside" }`. With `custom` false the
+  window sits where Glide puts it. Otherwise `x` and `y` are shares of the room
+  from 0 to 1 (0 = left or top, 0.5 = centred, 1 = right or bottom): the screen's
+  work area for the launcher, the Explorer window or dialog for the bars, so the
+  spot survives a change of resolution or window size. `width` is in pixels at
+  100% scaling and `rows` caps the bar's list; 0 means automatic. `inside` puts
+  the dialog bar over the dialog's file list instead of under the dialog. The
+  Window page in Options sets all of this by dragging the window on a picture.
+- Dragging the search line outside its text, or Alt+arrows (Alt+Shift+arrows for
+  small steps), moves the open window; it opens in its usual spot again next
+  time. Until Glide exits, the Window page can make the last spot the one the
+  window opens at.
 - `hotkey` is modifiers plus a key character, so `/` resolves to the right
   virtual-key code for the layout.
 - If the shortcut is already claimed by another application, Glide keeps running

@@ -98,7 +98,11 @@ public sealed class HistoryStore
     public static bool IsKnownDirectory(string path) =>
         path.EndsWith('\\') || path.EndsWith('/') || (IsOnFixedDrive(path) && Directory.Exists(path));
 
-    private static bool IsOnFixedDrive(string path)
+    /// <summary>
+    /// True for a path on a local fixed drive, which can be touched without
+    /// risking a network or removable-drive timeout.
+    /// </summary>
+    public static bool IsOnFixedDrive(string path)
     {
         if (path.Length < 3 || path[1] != ':' || !char.IsAsciiLetter(path[0]) ||
             (path[2] != '\\' && path[2] != '/'))
@@ -145,7 +149,10 @@ public sealed class HistoryStore
             }
 
             string json = File.ReadAllText(_filePath);
-            return JsonSerializer.Deserialize(json, HistoryJsonContext.Default.StringArray) ?? [];
+            string?[] items = JsonSerializer.Deserialize(json, HistoryJsonContext.Default.StringArray) ?? [];
+
+            // A hand-edited file may hold nulls or empty strings; every caller expects paths.
+            return [.. items.OfType<string>().Where(item => item.Length > 0)];
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {

@@ -30,6 +30,9 @@ public sealed class AppSettings
     /// OpenFolderPath / OpenFolderParam). Empty means Explorer.
     /// </summary>
     public OpenFolderSettings OpenFolderWith { get; set; } = new();
+
+    /// <summary>Where the launcher and the two bars open, and how big they are.</summary>
+    public WindowLayoutSettings Layout { get; set; } = new();
 }
 
 public sealed class HotkeySettings
@@ -189,6 +192,7 @@ public sealed class IntegrationSettings
 [JsonSerializable(typeof(WebSearchSettings[]))]
 [JsonSerializable(typeof(CustomCommandSettings[]))]
 [JsonSerializable(typeof(OpenFolderSettings))]
+[JsonSerializable(typeof(WindowLayoutSettings))]
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(bool))]
 public partial class SettingsJsonContext : JsonSerializerContext;
