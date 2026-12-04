@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Glide.Core;
 
 namespace Glide.App.Ui;
 
@@ -66,6 +67,96 @@ internal sealed unsafe class IconCache : IDisposable
     }
 
     public void Dispose() => Clear();
+
+    /// <summary>
+    /// The shell's first icon lookup in a process loads its image lists and
+    /// icon handlers, which took most of the first paint (65 ms of 76 ms with
+    /// a warm disk, more after a cold boot) while the window already showed.
+    /// Doing that once on a background thread at startup leaves only the
+    /// per-icon cost for the first time the window opens. The icons made here
+    /// are thrown away; the cache itself stays on the UI thread.
+    /// </summary>
+    public static void WarmUp(IReadOnlyList<string> paths)
+    {
+        // Only local fixed drives: an icon read from a file on a disconnected
+        // share or a removed USB drive can wait for seconds.
+        string[] sample = [.. paths.Where(HistoryStore.IsOnFixedDrive).Take(VisibleWarmUp)];
+
+        var thread = new Thread(() =>
+        {
+            int initialized = CoInitializeEx(IntPtr.Zero, CoinitApartmentThreaded);
+
+            try
+            {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                // One extension lookup even with no history, so the image list is up.
+                foreach (string path in sample.Prepend("file.txt"))
+                {
+                    (string key, string lookup, bool fromFile) = KeyFor(path, path.EndsWith('\\'));
+                    if (!seen.Add(key))
+                    {
+                        continue;
+                    }
+
+                    var info = default(ShFileInfo);
+                    uint flags = ShgfiIcon | ShgfiSmallIcon | (fromFile ? 0 : ShgfiUseFileAttributes);
+                    uint attributes = path.EndsWith('\\') ? FileAttributeDirectory : FileAttributeNormal;
+
+                    if (SHGetFileInfoW(lookup, attributes, &info, (uint)sizeof(ShFileInfo), flags) != IntPtr.Zero &&
+                        info.Icon != IntPtr.Zero)
+                    {
+                        UiNative.DestroyIcon(info.Icon);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                // Only a head start: a failure here must not take the app down.
+                AppLog.Write($"icon warm-up failed: {ex.Message}");
+            }
+            finally
+            {
+                if (initialized >= 0)
+                {
+                    CoUninitialize();
+                }
+            }
+
+            // What the lookups paged in goes back to the standby list; the
+            // one-time setup they did stays done.
+            _ = SetProcessWorkingSetSize(GetCurrentProcess(), -1, -1);
+        })
+        {
+            IsBackground = true,
+            Priority = ThreadPriority.BelowNormal,
+            Name = "Icon warm-up",
+        };
+
+        if (OperatingSystem.IsWindows())
+        {
+            thread.SetApartmentState(ApartmentState.STA);
+        }
+
+        thread.Start();
+    }
+
+    /// <summary>About one screen of rows: what the first open paints.</summary>
+    private const int VisibleWarmUp = 10;
+
+    private const uint CoinitApartmentThreaded = 0x2;
+
+    [DllImport("ole32.dll")]
+    private static extern int CoInitializeEx(IntPtr reserved, uint flags);
+
+    [DllImport("ole32.dll")]
+    private static extern void CoUninitialize();
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll")]
+    private static extern bool SetProcessWorkingSetSize(IntPtr process, nint minimum, nint maximum);
 
     private static (string Key, string Lookup, bool FromFile) KeyFor(string path, bool isDirectory)
     {

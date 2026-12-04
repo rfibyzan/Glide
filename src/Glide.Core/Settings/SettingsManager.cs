@@ -191,6 +191,11 @@ public static class SettingsManager
             : settings.OpenFolderWith.Arguments;
         settings.MaxResults = Math.Clamp(settings.MaxResults, 1, 9);
 
+        settings.Layout ??= new WindowLayoutSettings();
+        settings.Layout.Launcher = NormalizePlacement(settings.Layout.Launcher, WindowLayoutSettings.MinLauncherWidth);
+        settings.Layout.ExplorerBar = NormalizePlacement(settings.Layout.ExplorerBar, WindowLayoutSettings.MinBarWidth);
+        settings.Layout.DialogBar = NormalizePlacement(settings.Layout.DialogBar, WindowLayoutSettings.MinBarWidth);
+
         settings.WebSearches = (settings.WebSearches ?? WebSearchSettings.Defaults())
             .Where(w => w is not null &&
                         !string.IsNullOrWhiteSpace(w.Keyword) &&
@@ -205,5 +210,28 @@ public static class SettingsManager
             .ToArray();
 
         return settings;
+    }
+
+    /// <summary>
+    /// Shares within the room, a width the window can be (0 keeps the
+    /// default), and rows within the list's range (0 fits them).
+    /// </summary>
+    private static WindowPlacement NormalizePlacement(WindowPlacement? placement, int minWidth)
+    {
+        placement ??= new WindowPlacement();
+
+        if (placement.Width != 0)
+        {
+            placement.Width = Math.Clamp(placement.Width, minWidth, WindowLayoutSettings.MaxWidth);
+        }
+
+        if (placement.Rows != 0)
+        {
+            placement.Rows = Math.Clamp(placement.Rows, WindowLayoutSettings.MinRows, WindowLayoutSettings.MaxRows);
+        }
+
+        placement.X = double.IsFinite(placement.X) ? Math.Clamp(placement.X, 0, 1) : 0.5;
+        placement.Y = double.IsFinite(placement.Y) ? Math.Clamp(placement.Y, 0, 1) : 0.5;
+        return placement;
     }
 }

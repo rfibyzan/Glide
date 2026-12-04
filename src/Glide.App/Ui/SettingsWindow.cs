@@ -19,7 +19,7 @@ namespace Glide.App.Ui;
 /// controls colored for the theme, because typing, selection and IME are
 /// not worth reimplementing. The window exists only while it is open.
 /// </summary>
-internal sealed unsafe class SettingsWindow
+internal sealed unsafe partial class SettingsWindow
 {
     private const string ClassName = "Glide.Options";
     private const int WindowWidth = 800;
@@ -90,6 +90,7 @@ internal sealed unsafe class SettingsWindow
     {
         General,
         Appearance,
+        Window,
         Hotkey,
         FileSearch,
         Priorities,
@@ -110,6 +111,7 @@ internal sealed unsafe class SettingsWindow
     [
         (Page.General, "", "General"),
         (Page.Appearance, "", "Appearance"),
+        (Page.Window, "", "Window"),
         (Page.Hotkey, "", "Hotkey"),
         (Page.FileSearch, "", "File Search"),
         (Page.Priorities, "", "Priorities"),
@@ -323,7 +325,11 @@ internal sealed unsafe class SettingsWindow
                 return 1;
 
             case NativeMethods.WmMouseMove:
-                OnMouseMove(X(lParam), Y(lParam));
+                if (!OnDrag(X(lParam), Y(lParam)))
+                {
+                    OnMouseMove(X(lParam), Y(lParam));
+                }
+
                 return IntPtr.Zero;
 
             case NativeMethods.WmMouseLeave:
@@ -331,9 +337,26 @@ internal sealed unsafe class SettingsWindow
                 SetHover(null, TitleButton.None);
                 return IntPtr.Zero;
 
-            case NativeMethods.WmLButtonUp:
-                OnClick(X(lParam), Y(lParam));
+            case NativeMethods.WmLButtonDown:
+                OnPress(X(lParam), Y(lParam));
                 return IntPtr.Zero;
+
+            case NativeMethods.WmLButtonUp:
+                if (!OnRelease())
+                {
+                    OnClick(X(lParam), Y(lParam));
+                }
+
+                return IntPtr.Zero;
+
+            case WmCaptureChanged when _pressed is not null && lParam != _hwnd:
+                _pressed.Release();
+                _pressed = null;
+                NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+                return IntPtr.Zero;
+
+            case WmSetCursor when (lParam.ToInt64() & 0xFFFF) == HtClient && OnSetCursor():
+                return 1;
 
             case NativeMethods.WmKeyDown:
             case NativeMethods.WmSysKeyDown:
@@ -490,6 +513,9 @@ internal sealed unsafe class SettingsWindow
             case Page.Appearance:
                 BuildAppearance(layout);
                 break;
+            case Page.Window:
+                BuildWindow(layout);
+                break;
             case Page.Hotkey:
                 BuildHotkey(layout);
                 break;
@@ -556,12 +582,99 @@ internal sealed unsafe class SettingsWindow
             Retheme();
         });
 
-        layout.Section("Results");
-        layout.Choice(
-            "Rows shown at once",
-            ["4", "5", "6", "7", "8", "9"],
-            () => Math.Clamp(_draft.MaxResults, 4, 9) - 4,
-            i => _draft.MaxResults = i + 4);
+        layout.Note("The size and place of the search window and the bars are on the Window page.");
+    }
+
+    // The Window page edits one of the three windows at a time.
+    private WindowKind _windowTab;
+
+    private WindowPlacement TabPlacement => _windowTab switch
+    {
+        WindowKind.ExplorerBar => _draft.Layout.ExplorerBar,
+        WindowKind.DialogBar => _draft.Layout.DialogBar,
+        _ => _draft.Layout.Launcher,
+    };
+
+    private void BuildWindow(Layout layout)
+    {
+        layout.Title("Window");
+        layout.Custom(new Segments(this, ["Search window", "Explorer bar", "Dialog bar"], () => (int)_windowTab, i =>
+        {
+            _windowTab = (WindowKind)i;
+            BuildPage();
+        }), Scale(34));
+
+        var preview = new LayoutPreview(this);
+        layout.Custom(preview, Scale(250));
+
+        // Align buttons, Reset, the dialog's under/inside switch and the size.
+        (int left, int top, int right) = layout.Reserve(Scale(32));
+        int size = Scale(30);
+        int x = left;
+
+        void Align(AlignGlyph glyph, double? alignX, double? alignY)
+        {
+            _controls.Add(new AlignButton(this, glyph, () => preview.IsAligned(alignX, alignY), () => preview.Align(alignX, alignY))
+            {
+                Bounds = Rect(x, top + Scale(1), x + size, top + Scale(1) + size),
+            });
+            x += size + Scale(2);
+        }
+
+        Align(AlignGlyph.Left, 0, null);
+        Align(AlignGlyph.Center, 0.5, null);
+        Align(AlignGlyph.Right, 1, null);
+        x += Scale(8);
+        Align(AlignGlyph.Top, null, 0);
+        Align(AlignGlyph.Middle, null, 0.5);
+        Align(AlignGlyph.Bottom, null, 1);
+        x += Scale(8);
+
+        _controls.Add(new Button(this, "Reset", preview.Reset, primary: false) { Bounds = Rect(x, top, x + Scale(64), top + Scale(32)) });
+        x += Scale(72);
+
+        if (_windowTab == WindowKind.DialogBar)
+        {
+            WindowPlacement dialog = _draft.Layout.DialogBar;
+            _controls.Add(new Toggle(this, "Under the dialog", () => !dialog.Inside, () => dialog.Inside = !dialog.Inside) { Bounds = Rect(x, top, x + Scale(128), top + Scale(32)) });
+            x += Scale(136);
+        }
+
+        _controls.Add(new Readout(this, preview.Describe) { Bounds = Rect(x, top, right, top + Scale(32)) });
+
+        layout.Note(_windowTab switch
+        {
+            WindowKind.ExplorerBar => "The bar sits inside the Explorer window and follows it. Drag it in the picture or use the align buttons; the side handles set the width, the handle at the end of the list the rows.",
+            WindowKind.DialogBar => "The bar attaches under the Open/Save dialog, or inside it over the file list, and follows it. Drag it in the picture or use the align buttons; the side handles set the width.",
+            _ => "Drag the window in the picture to place it; the side handles set the width and the bottom handle the rows. The spot is kept as a share of the screen, so it still fits at another resolution.",
+        });
+
+        (left, top, right) = layout.Reserve(Scale(28));
+        WindowPlacement? lastMove = _owner.LastMove(_windowTab);
+        _controls.Add(new Button(this, "Use where it was last moved", () => preview.UseLastMove(lastMove), primary: false)
+        {
+            Bounds = Rect(left, top, left + Scale(210), top + Scale(28)),
+            IsEnabled = lastMove is not null,
+        });
+        _controls.Add(new Label(this, "Drag or Alt+arrows: moved until Glide closes.", _fontSmall, _palette.Dim, wrap: false)
+        {
+            Bounds = Rect(left + Scale(222), top, right, top + Scale(28)),
+        });
+    }
+
+    /// <summary>The work area of the monitor Options is on, in pixels at 100% scaling.</summary>
+    private Box LogicalWorkArea()
+    {
+        UiNative.GetWindowRect(_hwnd, out NativeMethods.Rect window);
+        var center = new NativeMethods.Point { X = window.Left + (window.Width / 2), Y = window.Top + (window.Height / 2) };
+        IntPtr monitor = NativeMethods.MonitorFromPoint(center, NativeMethods.MonitorDefaultToNearest);
+        var info = new NativeMethods.MonitorInfo { Size = Marshal.SizeOf<NativeMethods.MonitorInfo>() };
+        if (!NativeMethods.GetMonitorInfoW(monitor, ref info))
+        {
+            return new Box(0, 0, 1920, 1040);
+        }
+
+        return new Box(0, 0, Math.Max(800, info.Work.Width * 96 / _dpi), Math.Max(500, info.Work.Height * 96 / _dpi));
     }
 
     private void BuildHotkey(Layout layout)
@@ -602,7 +715,7 @@ internal sealed unsafe class SettingsWindow
         layout.Note("Registered only while an Open or Save dialog is in front, so the keys keep their meaning everywhere else.");
 
         layout.Section("In the search window");
-        layout.Note("Enter open  ·  Ctrl+Enter open folder  ·  Shift+Enter copy path  ·  Ctrl+1…8 open a top result  ·  Tab browse into a folder  ·  F2 actions  ·  Esc hide");
+        layout.Note("Enter open  ·  Ctrl+Enter open folder  ·  Shift+Enter copy path  ·  Ctrl+1…8 open a top result  ·  Tab browse into a folder  ·  F2 actions  ·  Alt+arrows move the window  ·  Esc hide");
     }
 
     private void BuildFileSearch(Layout layout)
@@ -1852,6 +1965,22 @@ internal sealed unsafe class SettingsWindow
             }
 
             _y += height + Gap + owner.Scale(4);
+        }
+
+        /// <summary>A control of its own height across the column.</summary>
+        public void Custom(Control control, int height)
+        {
+            EndGroup();
+            Add(control, height);
+        }
+
+        /// <summary>A strip of the column for controls the page places itself.</summary>
+        public (int Left, int Top, int Right) Reserve(int height)
+        {
+            EndGroup();
+            int stripTop = _y;
+            _y += height + Gap;
+            return (left, stripTop, right);
         }
 
         private void Add(Control control, int height)
