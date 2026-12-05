@@ -40,7 +40,23 @@ public static class UsnRecordParser
 
     public static bool TryRead(ReadOnlySpan<byte> buffer, ref int offset, out UsnEntry entry)
     {
-        entry = default;
+        if (!TryReadView(buffer, ref offset, out UsnRecordView view))
+        {
+            entry = default;
+            return false;
+        }
+
+        entry = new UsnEntry(view.FileId, view.ParentId, view.Attributes, Encoding.Unicode.GetString(view.NameUtf16), view.Reason);
+        return true;
+    }
+
+    /// <summary>
+    /// Reads one record without copying its name out of
+    /// <paramref name="buffer"/>, for a caller that walks a million of them.
+    /// </summary>
+    public static bool TryReadView(ReadOnlySpan<byte> buffer, ref int offset, out UsnRecordView view)
+    {
+        view = default;
 
         if (offset < 0 || offset + 4 > buffer.Length)
         {
@@ -72,13 +88,42 @@ public static class UsnRecordParser
             return false;
         }
 
-        entry = new UsnEntry(
+        view = new UsnRecordView(
             BinaryPrimitives.ReadUInt64LittleEndian(record[8..]),
             BinaryPrimitives.ReadUInt64LittleEndian(record[16..]),
             BinaryPrimitives.ReadUInt32LittleEndian(record[52..]),
-            Encoding.Unicode.GetString(record.Slice(nameOffset, nameLength)),
-            BinaryPrimitives.ReadUInt32LittleEndian(record[40..]));
+            BinaryPrimitives.ReadUInt32LittleEndian(record[40..]),
+            record.Slice(nameOffset, nameLength));
 
         return true;
     }
+}
+
+/// <summary>
+/// One USN record read in place: the name stays UTF-16 bytes inside the
+/// buffer it was read from, valid until that buffer is filled again.
+/// </summary>
+public readonly ref struct UsnRecordView
+{
+    public UsnRecordView(ulong fileId, ulong parentId, uint attributes, uint reason, ReadOnlySpan<byte> nameUtf16)
+    {
+        FileId = fileId;
+        ParentId = parentId;
+        Attributes = attributes;
+        Reason = reason;
+        NameUtf16 = nameUtf16;
+    }
+
+    public ulong FileId { get; }
+
+    public ulong ParentId { get; }
+
+    public uint Attributes { get; }
+
+    public uint Reason { get; }
+
+    /// <summary>The name as the record stores it: UTF-16LE, not terminated.</summary>
+    public ReadOnlySpan<byte> NameUtf16 { get; }
+
+    public bool IsDirectory => (Attributes & UsnEntry.DirectoryAttribute) != 0;
 }

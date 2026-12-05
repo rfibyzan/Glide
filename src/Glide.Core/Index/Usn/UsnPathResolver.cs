@@ -35,10 +35,23 @@ public static class UsnPathResolver
     {
         string normalized = path.EndsWith('\\') ? path : path + "\\";
 
-        return normalized.Contains(@"\$Recycle.Bin\", StringComparison.OrdinalIgnoreCase)
-            || normalized.Contains(@"\System Volume Information\", StringComparison.OrdinalIgnoreCase)
-            || normalized.Contains(@"\$Extend\", StringComparison.OrdinalIgnoreCase);
+        foreach (string fragment in MetadataFragments)
+        {
+            if (normalized.Contains(fragment, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
+
+    internal static readonly string[] MetadataFragments =
+    [
+        @"\$Recycle.Bin\",
+        @"\System Volume Information\",
+        @"\$Extend\",
+    ];
 
     /// <summary>
     /// Resolves all directory records into their full volume paths.

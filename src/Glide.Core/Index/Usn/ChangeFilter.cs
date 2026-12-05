@@ -13,7 +13,7 @@ namespace Glide.Core.Index.Usn;
 /// </summary>
 public sealed class ChangeFilter
 {
-    private static readonly string[] QuietFragments =
+    internal static readonly string[] QuietFragments =
     [
         @"\Windows\Temp\",
         @"\Windows\Prefetch\",
@@ -42,6 +42,8 @@ public sealed class ChangeFilter
         @"\AppData\Roaming\Code\",
         @"\AppData\Local\D3DSCache\",
         @"\AppData\Local\NVIDIA\",
+        @"\AppData\Local\Roblox\rbx-storage\",
+        @"\.claude\session-env\",
     ];
 
     private readonly HashSet<ulong> _quiet;

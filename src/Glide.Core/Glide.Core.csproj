@@ -7,4 +7,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- The index builder's two passes run over synthetic journal records in tests. -->
+    <InternalsVisibleTo Include="Glide.Core.Tests" />
+  </ItemGroup>
+
 </Project>

@@ -113,17 +113,39 @@ public static class IndexSearchSource
 
             // The delta overrides the index for every path it names: a removed
             // path is dropped, an added one is scored from the delta, so neither
-            // shows twice. Ask the index for enough extra rows to stay full
-            // after the removed ones are dropped.
-            int extra = Math.Min(delta.RemovedCount, MaxDeltaOverfetch);
+            // shows twice, and everything below a deleted folder is dropped.
+            // Ask the index for enough extra rows to stay full after the
+            // removed ones are dropped; a deleted folder can hide many, so it
+            // counts for more than one path.
+            // If the delta still hid so many that the list came up short, and
+            // the index had more, ask again for more: a folder deleted with
+            // thousands of matching files in it must not leave the list empty.
+            int fetch = limit + Math.Min(delta.RemovedCount + (delta.RemovedTreeCount * RowsPerDeletedFolder), MaxDeltaOverfetch);
+            var visible = new List<SearchResult>(limit);
 
-            foreach (SearchResult candidate in Search(indexPath, query, limit + extra, constraints, cancellation))
+            while (true)
             {
-                if (delta.Count > 0 && delta.Covers(candidate.Entry.Path))
+                IReadOnlyList<SearchResult> candidates = Search(indexPath, query, fetch, constraints, cancellation);
+                visible.Clear();
+
+                foreach (SearchResult candidate in candidates)
                 {
-                    continue;
+                    if (delta.Count == 0 || !delta.Hides(candidate.Entry.Path))
+                    {
+                        visible.Add(candidate);
+                    }
                 }
 
+                if (visible.Count >= limit || candidates.Count < fetch || fetch >= MaxRefetch)
+                {
+                    break;
+                }
+
+                fetch = Math.Min(fetch * 4, MaxRefetch);
+            }
+
+            foreach (SearchResult candidate in visible)
+            {
                 EntryScorer.Insert(merged, candidate.Score, candidate.Entry.Path, candidate.Entry.IsDirectory, limit);
             }
 
@@ -146,6 +168,8 @@ public static class IndexSearchSource
     }
 
     private const int MaxDeltaOverfetch = 1000;
+    private const int RowsPerDeletedFolder = 50;
+    private const int MaxRefetch = 16_000;
 
     public static int Count(string indexPath)
     {
