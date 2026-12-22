@@ -38,16 +38,22 @@ safe.
 
 ## Reading
 
-`IndexSearchSource.Search` maps the record area onto ranges, one per worker, and
-each worker opens its own handle. Two details that were measured rather than
-guessed:
+`IndexSearchSource` cuts the record areas of all volumes into 1 MB chunks, and up
+to eight workers take them in turn. A small volume does not wait for a large one,
+and a worker that hits a stretch full of matches does not hold up the rest. Each
+worker opens its own handles. Details that were measured rather than guessed:
 
-- A worker that does not start on a record boundary scans forward to the first
-  NUL, which is exactly the next record start, because paths cannot contain NUL.
+- A cut that does not land on a record boundary moves forward to the first NUL,
+  which is exactly the next record start, because paths cannot contain NUL.
 - Reads on a single synchronous handle are serialized by the file object, so
   concurrency needs a handle per worker. Opening the handle with
   `FILE_FLAG_OVERLAPPED` instead made `RandomAccess` fault under NativeAOT, so
   that is not an option.
+- Sixteen workers were about 20% faster than eight, but peaked at 58 MB instead
+  of 31 MB and used 45% more CPU time per query.
+- A match whose best possible score is below the last row of a full list is
+  dropped before the exclusion and priority checks. Those search the whole path
+  several times and cost more than the matching.
 
 Only rows that can still enter the top list are decoded to strings. Ties are
 settled in byte space before decoding; when the current worst row is not ASCII,

@@ -63,22 +63,24 @@ public sealed class IndexTests : IDisposable
         Assert.Equal(expected.Select(r => r.Entry.IsDirectory), actual.Select(r => r.Entry.IsDirectory));
     }
 
-    // 55440 is divisible by every worker count from 1 to 8, so with fixed-length
-    // records each parallel chunk boundary lands exactly on a record start. The
-    // records there are the ones the boundary handling can drop or misread.
+    // Every record is 64 bytes on disk, so each chunk boundary lands exactly on a
+    // record start. The records there are the ones the boundary handling can drop
+    // or misread.
     [Theory]
     [InlineData("folder")]
-    [InlineData("fólder")]
+    [InlineData("fólde")]
     public void ParallelScanKeepsRecordsOnChunkBoundaries(string folder)
     {
-        const int count = 55440;
+        const int recordBytes = 64;
+        const int perChunk = IndexSearchSource.ScanChunkBytes / recordBytes;
+        const int count = (perChunk * 3) + 100;
         var expected = new HashSet<string>();
         var entries = new FileEntry[count];
 
         for (int i = 0; i < count; i++)
         {
-            bool onBoundary = Enumerable.Range(2, 7).Any(workers => i % (count / workers) == 0);
-            string path = $@"C:\data\{folder}\{(onBoundary ? "hitt" : "miss")}-{i:D6}-file-name.txt";
+            bool onBoundary = i % perChunk is 0 or 1 or perChunk - 1;
+            string path = $@"C:\data\{folder}\{(onBoundary ? "hitt" : "miss")}-{i:D6}-file-name".PadRight(folder == "folder" ? 58 : 57, '_') + ".txt";
             entries[i] = FileAt(path);
 
             if (onBoundary)
@@ -88,11 +90,54 @@ public sealed class IndexTests : IDisposable
         }
 
         IndexWriter.Write(_path, entries);
-        Assert.True(new FileInfo(_path).Length > 2 * 1024 * 1024);
+        Assert.Equal(IndexFile.HeaderSize + ((long)count * recordBytes), new FileInfo(_path).Length);
 
         IReadOnlyList<SearchResult> results = IndexSearchSource.Search(_path, "hitt", 500);
 
         Assert.Equal(expected.OrderBy(p => p), results.Select(r => r.Entry.Path).OrderBy(p => p));
+    }
+
+    // Large enough that both volumes are cut into chunks and scanned by several
+    // workers at once; the order in which they finish must not show. The in-memory
+    // engine applies every rule to every row, so rows the index skips early because
+    // they cannot reach the list are checked too.
+    [Theory]
+    [InlineData("report", 50)]
+    [InlineData("r", 100)]
+    [InlineData("data 77", 20)]
+    public void ParallelScanOfSeveralVolumesRanksLikeOneIndex(string query, int limit)
+    {
+        string second = _path + ".second.gidx";
+
+        try
+        {
+            FileEntry[] c = [.. Enumerable.Range(0, 60_000).Select(i => FileAt(i % 500 == 0 ? $@"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\{(i % 1000 == 0 ? "Report" : "r-e-p-o-r-t")} {i}.lnk" : $@"C:\data\area{i % 97}\{(i % 5 == 0 ? "report" : "record")}-{i}.txt"))];
+            FileEntry[] d = [.. Enumerable.Range(0, 50_000).Select(i => FileAt(i % 300 == 0 ? $@"D:\data\{(i % 600 == 0 ? ".git" : "node_modules")}\report{i}" : $@"D:\data\área{i % 89}\{(i % 7 == 0 ? "Report" : "reader")}-{i}.md"))];
+
+            IndexWriter.Write(_path, c);
+            IndexWriter.Write(second, d);
+            Assert.True(new FileInfo(_path).Length > IndexSearchSource.ScanChunkBytes);
+            Assert.True(new FileInfo(second).Length > IndexSearchSource.ScanChunkBytes);
+
+            IReadOnlyList<SearchResult> expected = SearchEngine.Search([.. c, .. d], query, limit);
+
+            for (int run = 0; run < 5; run++)
+            {
+                IReadOnlyList<SearchResult> actual = IndexSearchSource.SearchMany([_path, second], query, limit);
+
+                Assert.Equal(expected.Select(r => (r.Entry.Path, r.Score)), actual.Select(r => (r.Entry.Path, r.Score)));
+                Assert.Equal(expected.Select(r => r.NamePositions), actual.Select(r => r.NamePositions));
+            }
+
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            Assert.ThrowsAny<OperationCanceledException>(() => IndexSearchSource.SearchMany([_path, second], query, limit, cancellation: cancelled.Token));
+        }
+        finally
+        {
+            File.Delete(second);
+            File.Delete(second + ".tmp");
+        }
     }
 
     [Fact]

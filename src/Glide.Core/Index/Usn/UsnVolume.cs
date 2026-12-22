@@ -16,6 +16,9 @@ namespace Glide.Core.Index.Usn;
 /// <see cref="IOException"/> carrying the Win32 error, so callers can fall back
 /// to the folder scan.
 /// </summary>
+/// <summary>Receives one record read in place; see <see cref="UsnVolume.Enumerate(byte[], UsnRecordVisitor)"/>.</summary>
+public delegate void UsnRecordVisitor(in UsnRecordView record);
+
 public sealed partial class UsnVolume : IDisposable
 {
     private const uint GenericRead = 0x80000000;
@@ -85,12 +88,29 @@ public sealed partial class UsnVolume : IDisposable
     {
         ArgumentNullException.ThrowIfNull(onEntry);
 
+        return Enumerate(new byte[EnumerateBufferSize], (in UsnRecordView record) =>
+            onEntry(new UsnEntry(record.FileId, record.ParentId, record.Attributes, System.Text.Encoding.Unicode.GetString(record.NameUtf16), record.Reason)));
+    }
+
+    /// <summary>A buffer size that holds a good share of the MFT per call.</summary>
+    public const int EnumerateBufferBytes = EnumerateBufferSize;
+
+    /// <summary>
+    /// Streams every record in the journal, oldest file id first, read in
+    /// place: nothing is allocated per record. <paramref name="buffer"/> is the
+    /// caller's, so two passes can share one.
+    /// </summary>
+    public long Enumerate(byte[] buffer, UsnRecordVisitor onRecord)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        ArgumentNullException.ThrowIfNull(onRecord);
+
         Span<byte> request = stackalloc byte[24];
         BinaryPrimitives.WriteUInt64LittleEndian(request, 0);
         BinaryPrimitives.WriteInt64LittleEndian(request[8..], 0);
         BinaryPrimitives.WriteInt64LittleEndian(request[16..], long.MaxValue);
 
-        byte[] output = new byte[EnumerateBufferSize];
+        byte[] output = buffer;
         long count = 0;
         ulong start = 0;
 
@@ -108,9 +128,9 @@ public sealed partial class UsnVolume : IDisposable
             int offset = 8;
             ReadOnlySpan<byte> span = output.AsSpan(0, returned);
 
-            while (UsnRecordParser.TryRead(span, ref offset, out UsnEntry entry))
+            while (UsnRecordParser.TryReadView(span, ref offset, out UsnRecordView record))
             {
-                onEntry(entry);
+                onRecord(record);
                 count++;
             }
         }

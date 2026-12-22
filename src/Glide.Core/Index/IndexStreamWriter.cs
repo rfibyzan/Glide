@@ -67,6 +67,33 @@ public sealed class IndexStreamWriter : IDisposable
         WriteEncoded(_buffer.AsSpan(0, totalLen), isDirectory);
     }
 
+    /// <summary>Writes a path that is already UTF-8.</summary>
+    public void WriteUtf8(ReadOnlySpan<byte> path, bool isDirectory) => WriteEncoded(path, isDirectory);
+
+    /// <summary>
+    /// Writes <paramref name="parentUtf8"/>, a separator unless it ends in one,
+    /// and <paramref name="name"/>: the same bytes as the string overload,
+    /// without building either string.
+    /// </summary>
+    public void WriteCombined(ReadOnlySpan<byte> parentUtf8, ReadOnlySpan<char> name, bool isDirectory, Func<string, bool>? skip = null)
+    {
+        parentUtf8.CopyTo(_buffer);
+        int parentLen = parentUtf8.Length;
+        if (parentLen == 0 || parentUtf8[^1] != (byte)'\\')
+        {
+            _buffer[parentLen++] = (byte)'\\';
+        }
+
+        int totalLen = parentLen + Encoding.UTF8.GetBytes(name, _buffer.AsSpan(parentLen));
+
+        if (skip is not null && skip(Encoding.UTF8.GetString(_buffer.AsSpan(0, totalLen))))
+        {
+            return;
+        }
+
+        WriteEncoded(_buffer.AsSpan(0, totalLen), isDirectory);
+    }
+
     private void WriteEncoded(ReadOnlySpan<byte> pathBytes, bool isDirectory)
     {
         byte flagsByte = 0;

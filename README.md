@@ -158,7 +158,7 @@ glide --scan <folder>            index a folder instead of the user profile
 glide --max-entries <n>          cap the scanned entries (default 75000)
 glide --snapshot <file>          load a path-per-line snapshot instead of scanning
 glide --snapshot <file> --bench  measure query latency on the snapshot
-glide --index-bench <index>      measure query latency on an index file
+glide --index-bench <path>       measure query latency on an index file, or on a folder of them
 ```
 
 Without arguments the launcher picks up `index-*.gidx` files from
@@ -196,13 +196,12 @@ app was started with. Pick a combination that is free on the machine; the script
 waits 800 ms after the window appears so the first press does not race
 `RegisterHotKey`.
 
-Requires the .NET 8 SDK. NativeAOT publishing needs the MSVC build tools on the
+Requires the .NET 10 SDK. NativeAOT publishing needs the MSVC build tools on the
 machine that publishes. With Visual Studio 18, its `vcvarsall.bat` calls
 `vswhere.exe` from `PATH`; if the link step fails with "vswhere.exe is not
 recognized", add `%ProgramFiles(x86)%\Microsoft Visual Studio\Installer` to `PATH`.
-The NativeAOT compiler is pinned to 8.0.34 in `Directory.Build.targets`, because
-the SDK default (8.0.32) carries GHSA-p3jp-9v83-76w9 and the build treats that
-warning as an error.
+The NativeAOT compiler comes with the SDK. `global.json` asks for 10.0.403 or
+newer, the first SDK whose compiler has the fix for GHSA-p3jp-9v83-76w9.
 
 ## Design
 

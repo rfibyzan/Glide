@@ -17,6 +17,9 @@ public static class IndexSearchSource
     private const int ParallelThresholdBytes = 2 * 1024 * 1024;
     private const int MaxWorkers = 8;
 
+    /// <summary>How much of an index one worker scans before taking the next piece.</summary>
+    internal const int ScanChunkBytes = 1024 * 1024;
+
     public static IReadOnlyList<SearchResult> Search(string indexPath, string? query, int limit = 50, SearchConstraints? constraints = null, CancellationToken cancellation = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(indexPath);
@@ -28,20 +31,15 @@ public static class IndexSearchSource
 
         string[] terms = QueryParser.Parse(query);
 
-        using SafeFileHandle handle = IndexFile.OpenHandle(indexPath);
-        IndexHeader header = IndexFile.ReadHeader(handle);
-
         if (terms.Length == 0 && constraints is null)
         {
-            return First(handle, header, limit);
+            using SafeFileHandle handle = IndexFile.OpenHandle(indexPath);
+            return First(handle, IndexFile.ReadHeader(handle), limit);
         }
 
-        byte[][]? termBytes = AsciiTerms(terms);
-        int workers = WorkCount(header.RecordsLength);
-
-        return workers == 1
-            ? ScanRange(handle, header.RecordsOffset, header.RecordsOffset + header.RecordsLength, terms, termBytes, limit, constraints, cancellation)
-            : ScanInParallel(indexPath, header, terms, termBytes, limit, workers, constraints, cancellation);
+        List<SearchResult> rows = ScanVolumes([indexPath], [limit], terms, constraints, cancellation)[0];
+        EntryScorer.FillPositions(rows, terms);
+        return rows;
     }
 
     /// <summary>
@@ -99,31 +97,54 @@ public static class IndexSearchSource
             return prefix;
         }
 
+        int[] covered = [.. Enumerable.Range(0, indexPaths.Count).Where(i => CoversScope(indexPaths[i], constraints))];
+
+        // The delta overrides the index for every path it names: a removed
+        // path is dropped, an added one is scored from the delta, so neither
+        // shows twice, and everything below a deleted folder is dropped.
+        // Ask the index for enough extra rows to stay full after the
+        // removed ones are dropped; a deleted folder can hide many, so it
+        // counts for more than one path.
+        int[] fetches = [.. covered.Select(i =>
+            limit + Math.Min(deltas[i].RemovedCount + (deltas[i].RemovedTreeCount * RowsPerDeletedFolder), MaxDeltaOverfetch))];
+
+        List<SearchResult>[] scanned = ScanVolumes([.. covered.Select(i => indexPaths[i])], fetches, terms, constraints, cancellation);
         var merged = new List<SearchResult>(limit);
 
-        for (int i = 0; i < indexPaths.Count; i++)
+        for (int v = 0; v < covered.Length; v++)
         {
-            string indexPath = indexPaths[i];
-            if (!CoversScope(indexPath, constraints))
+            string indexPath = indexPaths[covered[v]];
+            IndexDelta delta = deltas[covered[v]];
+            int fetch = fetches[v];
+            IReadOnlyList<SearchResult> candidates = scanned[v];
+            var visible = new List<SearchResult>(limit);
+
+            while (true)
             {
-                continue;
-            }
+                visible.Clear();
 
-            IndexDelta delta = deltas[i];
-
-            // The delta overrides the index for every path it names: a removed
-            // path is dropped, an added one is scored from the delta, so neither
-            // shows twice. Ask the index for enough extra rows to stay full
-            // after the removed ones are dropped.
-            int extra = Math.Min(delta.RemovedCount, MaxDeltaOverfetch);
-
-            foreach (SearchResult candidate in Search(indexPath, query, limit + extra, constraints, cancellation))
-            {
-                if (delta.Count > 0 && delta.Covers(candidate.Entry.Path))
+                foreach (SearchResult candidate in candidates)
                 {
-                    continue;
+                    if (delta.Count == 0 || !delta.Hides(candidate.Entry.Path))
+                    {
+                        visible.Add(candidate);
+                    }
                 }
 
+                if (visible.Count >= limit || candidates.Count < fetch || fetch >= MaxRefetch)
+                {
+                    break;
+                }
+
+                // The delta still hid so many that the list came up short, and
+                // the index has more: a folder deleted with thousands of
+                // matching files in it must not leave the list empty.
+                fetch = Math.Min(fetch * 4, MaxRefetch);
+                candidates = Search(indexPath, query, fetch, constraints, cancellation);
+            }
+
+            foreach (SearchResult candidate in visible)
+            {
                 EntryScorer.Insert(merged, candidate.Score, candidate.Entry.Path, candidate.Entry.IsDirectory, limit);
             }
 
@@ -146,6 +167,8 @@ public static class IndexSearchSource
     }
 
     private const int MaxDeltaOverfetch = 1000;
+    private const int RowsPerDeletedFolder = 50;
+    private const int MaxRefetch = 16_000;
 
     public static int Count(string indexPath)
     {
@@ -183,76 +206,120 @@ public static class IndexSearchSource
             : Math.Min(MaxWorkers, cpus);
     }
 
-    private static List<SearchResult> ScanInParallel(
-        string indexPath,
-        IndexHeader header,
+    /// <summary>
+    /// Scans several index files in one pass and returns the best rows of each,
+    /// without highlight positions. The files are cut into chunks that the
+    /// workers take in turn, so a small volume does not wait for a large one and
+    /// no worker sits idle while another finishes a stretch full of matches.
+    /// </summary>
+    private static List<SearchResult>[] ScanVolumes(
+        string[] indexPaths,
+        int[] limits,
         string[] terms,
-        byte[][]? termBytes,
-        int limit,
-        int workers,
         SearchConstraints? constraints,
         CancellationToken cancellation)
     {
-        long[] bounds = ChunkBounds(indexPath, header, workers);
-        var parts = new List<SearchResult>[workers];
+        byte[][]? termBytes = AsciiTerms(terms);
+        var best = new List<SearchResult>[indexPaths.Length];
+        var chunks = new List<ScanChunk>();
+        long bytes = 0;
 
-        var options = new ParallelOptions { CancellationToken = cancellation };
-
-        Parallel.For(0, workers, options, worker =>
+        for (int volume = 0; volume < indexPaths.Length; volume++)
         {
-            long start = bounds[worker];
-            long end = bounds[worker + 1];
-
-            if (start >= end)
-            {
-                parts[worker] = new List<SearchResult>();
-                return;
-            }
-
-            // Each worker opens its own handle. Reads on one synchronous handle
-            // are serialized by the file object, and opening the handle for
-            // overlapped I/O instead makes RandomAccess fault under NativeAOT.
-            using SafeFileHandle handle = IndexFile.OpenHandle(indexPath);
-            parts[worker] = ScanRange(handle, start, end, terms, termBytes, limit, constraints, cancellation);
-        });
-
-        var merged = new List<SearchResult>(limit);
-
-        foreach (List<SearchResult> part in parts)
-        {
-            foreach (SearchResult candidate in part)
-            {
-                EntryScorer.Insert(merged, candidate.Score, candidate.Entry.Path, candidate.Entry.IsDirectory, limit);
-            }
+            using SafeFileHandle handle = IndexFile.OpenHandle(indexPaths[volume]);
+            IndexHeader header = IndexFile.ReadHeader(handle);
+            AddChunks(chunks, volume, handle, header);
+            bytes += header.RecordsLength;
+            best[volume] = [];
         }
 
-        EntryScorer.FillPositions(merged, terms);
-        return merged;
+        int workers = Math.Min(WorkCount(bytes), chunks.Count);
+        int next = -1;
+
+        if (workers <= 1)
+        {
+            Work();
+        }
+        else
+        {
+            Parallel.For(0, workers, new ParallelOptions { CancellationToken = cancellation }, _ => Work());
+        }
+
+        return best;
+
+        void Work()
+        {
+            // Each worker opens its own handles. Reads on one synchronous handle
+            // are serialized by the file object, and opening the handle for
+            // overlapped I/O instead makes RandomAccess fault under NativeAOT.
+            var handles = new SafeFileHandle?[indexPaths.Length];
+            var tops = new TopBuffer[indexPaths.Length];
+            char[] pathBuffer = ArrayPool<char>.Shared.Rent(MaxPathChars);
+
+            try
+            {
+                for (int volume = 0; volume < indexPaths.Length; volume++)
+                {
+                    handles[volume] = IndexFile.OpenHandle(indexPaths[volume]);
+                    tops[volume] = new TopBuffer(limits[volume]);
+                }
+
+                for (int i = Interlocked.Increment(ref next); i < chunks.Count; i = Interlocked.Increment(ref next))
+                {
+                    ScanChunk chunk = chunks[i];
+                    ScanRange(handles[chunk.Volume]!, chunk.Start, chunk.End, terms, termBytes, tops[chunk.Volume], pathBuffer, constraints, cancellation);
+                }
+            }
+            finally
+            {
+                ArrayPool<char>.Shared.Return(pathBuffer);
+
+                foreach (SafeFileHandle? handle in handles)
+                {
+                    handle?.Dispose();
+                }
+            }
+
+            lock (best)
+            {
+                for (int volume = 0; volume < tops.Length; volume++)
+                {
+                    foreach (SearchResult row in tops[volume].Rows)
+                    {
+                        // Rows come best first, so the rest cannot enter either.
+                        if (EntryScorer.Insert(best[volume], row.Score, row.Entry.Path, row.Entry.IsDirectory, limits[volume]) < 0)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
     }
 
+    private readonly record struct ScanChunk(int Volume, long Start, long End);
+
     /// <summary>
-    /// Splits the record area into one range per worker, each starting on a record.
-    /// The split is computed once so adjacent workers agree on every boundary: a
-    /// record belongs to exactly one range.
+    /// Cuts the record area into chunks that each start on a record. The cuts are
+    /// computed once, before any worker starts, so a record belongs to exactly
+    /// one chunk.
     /// </summary>
-    private static long[] ChunkBounds(string indexPath, IndexHeader header, int workers)
+    private static void AddChunks(List<ScanChunk> chunks, int volume, SafeFileHandle handle, IndexHeader header)
     {
         long first = header.RecordsOffset;
         long end = header.RecordsOffset + header.RecordsLength;
-        long chunk = (header.RecordsLength + workers - 1) / workers;
-        var bounds = new long[workers + 1];
-        bounds[0] = first;
-        bounds[workers] = end;
+        long start = first;
 
-        using SafeFileHandle handle = IndexFile.OpenHandle(indexPath);
-
-        for (int i = 1; i < workers; i++)
+        for (long target = first + ScanChunkBytes; start < end; target += ScanChunkBytes)
         {
-            long target = Math.Min(end, first + (i * chunk));
-            bounds[i] = Math.Max(bounds[i - 1], RecordStartAtOrAfter(handle, first, end, target));
-        }
+            long stop = target >= end ? end : RecordStartAtOrAfter(handle, first, end, target);
 
-        return bounds;
+            if (stop > start)
+            {
+                chunks.Add(new ScanChunk(volume, start, stop));
+                start = stop;
+            }
+        }
     }
 
     /// <summary>
@@ -334,75 +401,65 @@ public static class IndexSearchSource
         return results;
     }
 
-    private static List<SearchResult> ScanRange(
+    private static void ScanRange(
         SafeFileHandle handle,
         long start,
         long end,
         string[] terms,
         byte[][]? termBytes,
-        int limit,
-        SearchConstraints? constraints = null,
-        CancellationToken cancellation = default)
+        TopBuffer top,
+        char[] pathBuffer,
+        SearchConstraints? constraints,
+        CancellationToken cancellation)
     {
-        var top = new TopBuffer(limit);
-        char[] pathBuffer = ArrayPool<char>.Shared.Rent(MaxPathChars);
+        cancellation.ThrowIfCancellationRequested();
 
-        try
+        using var reader = new RecordReader(handle, start, end);
+
+        int sinceCheck = 0;
+
+        while (reader.TryNext(out byte flags, out ReadOnlySpan<byte> pathBytes))
         {
-            using var reader = new RecordReader(handle, start, end);
-
-            int sinceCheck = 0;
-
-            while (reader.TryNext(out byte flags, out ReadOnlySpan<byte> pathBytes))
+            // A newer keystroke supersedes this query; stop within a few
+            // thousand rows instead of finishing a scan nobody will see.
+            if (++sinceCheck == 4096)
             {
-                // A newer keystroke supersedes this query; stop within a few
-                // thousand rows instead of finishing a scan nobody will see.
-                if (++sinceCheck == 4096)
+                sinceCheck = 0;
+                cancellation.ThrowIfCancellationRequested();
+            }
+
+            bool isAscii = (flags & IndexFile.AsciiPathFlag) != 0;
+
+            if (constraints is not null && !constraints.Accepts(pathBytes, IsDirectory(flags)))
+            {
+                continue;
+            }
+
+            int score;
+
+            if (termBytes is not null && isAscii)
+            {
+                if (!EntryScorer.TryScore(pathBytes, termBytes, out score, top.Floor))
                 {
-                    sinceCheck = 0;
-                    cancellation.ThrowIfCancellationRequested();
+                    continue;
                 }
-
-                bool isAscii = (flags & IndexFile.AsciiPathFlag) != 0;
-
-                if (constraints is not null && !constraints.Accepts(pathBytes, IsDirectory(flags)))
+            }
+            else
+            {
+                if (pathBytes.Length > MaxPathChars * 3)
                 {
                     continue;
                 }
 
-                int score;
-
-                if (termBytes is not null && isAscii)
+                int pathLength = Decode(pathBytes, pathBuffer);
+                if (!EntryScorer.TryScore(pathBuffer.AsSpan(0, pathLength), terms, out score, top.Floor))
                 {
-                    if (!EntryScorer.TryScore(pathBytes, termBytes, out score))
-                    {
-                        continue;
-                    }
+                    continue;
                 }
-                else
-                {
-                    if (pathBytes.Length > MaxPathChars * 3)
-                    {
-                        continue;
-                    }
-
-                    int pathLength = Decode(pathBytes, pathBuffer);
-                    if (!EntryScorer.TryScore(pathBuffer.AsSpan(0, pathLength), terms, out score))
-                    {
-                        continue;
-                    }
-                }
-
-                top.Offer(score, pathBytes, isAscii, IsDirectory(flags));
             }
-        }
-        finally
-        {
-            ArrayPool<char>.Shared.Return(pathBuffer);
-        }
 
-        EntryScorer.FillPositions(top.Rows, terms);
-        return top.Rows;
+            top.Offer(score, pathBytes, isAscii, IsDirectory(flags));
+        }
     }
 
     private static byte[][]? AsciiTerms(string[] terms)
@@ -465,6 +522,9 @@ internal sealed class TopBuffer
     }
 
     internal List<SearchResult> Rows => _rows;
+
+    /// <summary>A row scoring below this cannot enter the list.</summary>
+    internal int Floor => _rows.Count == _limit ? _rows[^1].Score : int.MinValue;
 
     internal void Offer(int score, ReadOnlySpan<byte> path, bool isAscii, bool isDirectory)
     {

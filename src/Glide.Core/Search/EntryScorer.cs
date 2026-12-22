@@ -18,7 +18,13 @@ internal static class EntryScorer
     /// </summary>
     internal const int StrongPerCharacter = 10;
 
-    internal static bool TryScore(ReadOnlySpan<char> path, string[] terms, out int score)
+    /// <summary>
+    /// Scores a path, or returns false when it does not match or is excluded.
+    /// A match that cannot reach <paramref name="floor"/> also returns false,
+    /// before the exclusion and priority checks: they search the whole path and
+    /// cost more than the matching.
+    /// </summary>
+    internal static bool TryScore(ReadOnlySpan<char> path, string[] terms, out int score, int floor = int.MinValue)
     {
         ReadOnlySpan<char> name = NameOf(path);
         int total = 0;
@@ -46,6 +52,12 @@ internal static class EntryScorer
             strong = false;
         }
 
+        if (Highest(total, strong) < floor)
+        {
+            score = 0;
+            return false;
+        }
+
         // Exclusion is checked only for rows that matched every term: it is a
         // substring search, and running it on every row of a million-row
         // index cost more than the matching itself.
@@ -65,7 +77,7 @@ internal static class EntryScorer
     }
 
     /// <summary>Same rules as the char overload, evaluated on ASCII bytes.</summary>
-    internal static bool TryScore(ReadOnlySpan<byte> path, byte[][] terms, out int score)
+    internal static bool TryScore(ReadOnlySpan<byte> path, byte[][] terms, out int score, int floor = int.MinValue)
     {
         ReadOnlySpan<byte> name = NameOfBytes(path);
         int total = 0;
@@ -93,6 +105,12 @@ internal static class EntryScorer
             strong = false;
         }
 
+        if (Highest(total, strong) < floor)
+        {
+            score = 0;
+            return false;
+        }
+
         // Exclusion is checked only for rows that matched every term: it is a
         // substring search, and running it on every row of a million-row
         // index cost more than the matching itself.
@@ -109,6 +127,12 @@ internal static class EntryScorer
 
         score = total;
         return true;
+    }
+
+    /// <summary>The best score a match can reach: only a strong one can be boosted.</summary>
+    private static int Highest(int total, bool strong)
+    {
+        return strong ? total + PriorityEvaluator.HighPriorityBoost : total;
     }
 
     internal static ReadOnlySpan<byte> NameOfBytes(ReadOnlySpan<byte> path)
