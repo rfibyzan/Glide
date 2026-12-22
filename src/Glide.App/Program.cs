@@ -334,6 +334,13 @@ internal static class Program
         string indexPath = GetValue(args, "--index-bench")
             ?? throw new ArgumentException("--index-bench requires an index path");
 
+        // A folder measures what the window runs: every volume, merged.
+        string[] indexPaths = IndexLocator.Resolve(indexPath);
+        if (indexPaths.Length == 0)
+        {
+            throw new ArgumentException($"no index files at {indexPath}");
+        }
+
         string query = GetValue(args, "--query") ?? "glide";
         int iterations = GetInteger(args, "--iterations", 50);
         int warmup = GetInteger(args, "--warmup", 5);
@@ -351,13 +358,13 @@ internal static class Program
         {
             for (int i = 0; i < warmup; i++)
             {
-                _ = IndexSearchSource.Search(indexPath, query, ResultLimit);
+                _ = IndexSearchSource.SearchMany(indexPaths, query, ResultLimit);
             }
 
             for (int i = 0; i < iterations; i++)
             {
                 long start = Stopwatch.GetTimestamp();
-                results = IndexSearchSource.Search(indexPath, query, ResultLimit).Count;
+                results = IndexSearchSource.SearchMany(indexPaths, query, ResultLimit).Count;
                 long end = Stopwatch.GetTimestamp();
                 samples[i] = (end - start) * 1000.0 / Stopwatch.Frequency;
             }
@@ -381,7 +388,7 @@ internal static class Program
 
         double Median(double[] sorted) => repeats == 1 ? sorted[0] : Percentile(sorted, 0.50);
 
-        Console.WriteLine($"index entries: {IndexSearchSource.Count(indexPath)}");
+        Console.WriteLine($"index entries: {indexPaths.Sum(IndexSearchSource.Count)}");
         Console.WriteLine($"query: {query}");
         Console.WriteLine($"results: {results}");
         Console.WriteLine($"repeats: {repeats}");

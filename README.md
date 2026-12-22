@@ -158,7 +158,7 @@ glide --scan <folder>            index a folder instead of the user profile
 glide --max-entries <n>          cap the scanned entries (default 75000)
 glide --snapshot <file>          load a path-per-line snapshot instead of scanning
 glide --snapshot <file> --bench  measure query latency on the snapshot
-glide --index-bench <index>      measure query latency on an index file
+glide --index-bench <path>       measure query latency on an index file, or on a folder of them
 ```
 
 Without arguments the launcher picks up `index-*.gidx` files from
