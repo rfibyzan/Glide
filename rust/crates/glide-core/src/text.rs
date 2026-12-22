@@ -44,24 +44,15 @@ pub fn fold(text: &str) -> String {
 }
 
 pub fn eq_ignore_case(a: &str, b: &str) -> bool {
-    a.chars()
-        .map(|c| mapped_char(&TO_UPPER, c))
-        .eq(b.chars().map(|c| mapped_char(&TO_UPPER, c)))
+    a.chars().map(|c| mapped_char(&TO_UPPER, c)).eq(b.chars().map(|c| mapped_char(&TO_UPPER, c)))
 }
 
 pub fn starts_with_ignore_case(text: &[u16], prefix: &[u16]) -> bool {
-    text.len() >= prefix.len()
-        && text
-            .iter()
-            .zip(prefix)
-            .all(|(&a, &b)| a == b || to_upper(a) == to_upper(b))
+    text.len() >= prefix.len() && text.iter().zip(prefix).all(|(&a, &b)| a == b || to_upper(a) == to_upper(b))
 }
 
 pub fn contains_ignore_case(text: &[u16], pattern: &[u16]) -> bool {
-    pattern.is_empty()
-        || text
-            .windows(pattern.len())
-            .any(|window| starts_with_ignore_case(window, pattern))
+    pattern.is_empty() || text.windows(pattern.len()).any(|window| starts_with_ignore_case(window, pattern))
 }
 
 /// Orders by UTF-16 unit, which differs from byte order for characters outside
@@ -75,11 +66,7 @@ pub fn compare(a: &str, b: &str) -> Ordering {
 }
 
 pub fn utf16_len(text: &str) -> usize {
-    if text.is_ascii() {
-        text.len()
-    } else {
-        text.encode_utf16().count()
-    }
+    if text.is_ascii() { text.len() } else { text.encode_utf16().count() }
 }
 
 /// The part after the last separator.
@@ -92,9 +79,7 @@ fn mapped_char(table: &[(u32, u32)], c: char) -> char {
 }
 
 fn mapped(table: &[(u32, u32)], code: u32) -> u32 {
-    table
-        .binary_search_by_key(&code, |&(from, _)| from)
-        .map_or(code, |at| table[at].1)
+    table.binary_search_by_key(&code, |&(from, _)| from).map_or(code, |at| table[at].1)
 }
 
 fn contains(ranges: &[(u16, u16)], unit: u16) -> bool {

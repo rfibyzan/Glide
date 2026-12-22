@@ -2,5 +2,11 @@
 //! paths against a query. A port of the C# engine that must rank identically;
 //! `tests/Glide.Parity` holds it to that.
 
+pub mod constraints;
+pub mod intent;
+pub mod matcher;
+pub mod priority;
+pub mod query;
+pub mod settings;
 pub mod text;
 mod text_tables;
