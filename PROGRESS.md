@@ -8,7 +8,7 @@ Snapshot taken 2026-10-30, after v0.5.0.
 | Remote | `https://github.com/rfibyzan/Glide.git`, branch `main` |
 | HEAD | `b95a321` plus the v0.5.0 working tree |
 | Tests | 122/122 passing (`dotnet test Glide.sln -c Release`) |
-| Build | .NET 8, NativeAOT, single 64-bit process, no WPF/WebView2 |
+| Build | .NET 10, NativeAOT, single 64-bit process, no WPF/WebView2 |
 
 Goal: a Listary-shaped launcher that stays under **50 MB** idle. Reference point
 on this machine: Listary 6.3.5.94 idles at 426 MB working set, 389 MB of it in a

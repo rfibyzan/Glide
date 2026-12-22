@@ -160,3 +160,25 @@ Three real-desktop bugs came out of this round:
 3. The notice was painted at the same offset as the first result row, so it
    covered a row. It has its own row now, and mouse hit-testing subtracts it.
 
+
+## .NET 10
+
+The same source built for .NET 8 and .NET 10, measured on a copy of the real C:
+index (1,392,258 entries, 162 MB) with `--index-bench`. Each figure is the median
+p50 of three alternating rounds:
+
+| Query | .NET 8 | .NET 10 |
+|---|---:|---:|
+| `report` | 78.8 ms | 71.0 ms |
+| `glide` | 63.2 ms | 55.7 ms |
+| `r` | 109.3 ms | 96.1 ms |
+| `zzzzzz` (no match) | 23.2 ms | 22.3 ms |
+
+Real paths average 116 bytes against 50 in the synthetic index above, so these
+are well over the 1M figures in the v0.4.0 table. Eight test queries printed the
+same rows and scores in the same order from both builds.
+
+The project file used to set `IlcOptimizationPreference`, a name the compiler
+ignores. The working name is `OptimizationPreference`, and on .NET 10 neither
+value is worth setting: `Speed` was no faster than the default and made the
+executable 0.23 MB larger, `Size` saved 0.55 MB and cost about 4% on `r`.

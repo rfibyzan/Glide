@@ -115,3 +115,10 @@ here without an elevated shell.
 
 For comparison, Listary on the same machine: 222.9 MB working set and 362.8 MB
 private in `Listary.exe` alone (`docs/listary-analysis.md`).
+
+## .NET 10
+
+| Case | .NET 8 | .NET 10 |
+|---|---:|---:|
+| Idle, no window (`measure-memory.ps1`, 5 s), p95 | 9.8 MB | 8.3 MB |
+| After the UI smoke run, 100k index | 24.0 MB | 23.8 MB |

@@ -5,7 +5,7 @@
        service process reads the USN journal; the launcher never loads it. -->
   <PropertyGroup>
     <OutputType>Library</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>Glide.Service</RootNamespace>
     <AssemblyName>Glide.Service</AssemblyName>
     <IsAotCompatible>true</IsAotCompatible>
