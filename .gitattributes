@@ -6,3 +6,7 @@
 *.bat text eol=crlf
 *.md text eol=lf
 *.yml text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+Cargo.lock text eol=lf
+rust/parity/** -text
