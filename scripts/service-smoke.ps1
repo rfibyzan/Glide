@@ -1,12 +1,14 @@
 # Installs a build as the index service, checks that it follows the disk,
-# comes back after a crash and stops cleanly, and removes it again.
+# comes back after a crash and stops cleanly, and removes it again. With -From,
+# another build is the service first, and has to hand over to this one.
 #
 # For machines without Glide, such as the ones CI runs on: it refuses to run
 # where the service exists. Needs an elevated prompt.
-param([Parameter(Mandatory)][string]$Exe)
+param([Parameter(Mandatory)][string]$Exe, [string]$From)
 
 $ErrorActionPreference = "Stop"
 $Exe = (Resolve-Path $Exe).Path
+if ($From) { $From = (Resolve-Path $From).Path }
 $index = "$env:ProgramData\Glide\index-$($env:SystemDrive[0])".ToLowerInvariant() + ".gidx"
 $log = "$env:ProgramData\Glide\service.log"
 
@@ -29,6 +31,15 @@ function Test-Found([string]$Name) {
 
 function Get-Host { Get-CimInstance Win32_Service -Filter "Name='GlideIndex'" }
 
+function Install-Service([string]$Program) {
+    & $Program --service-install | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "$Program was not installed as the service." }
+
+    $service = Get-Host
+    if ($service.PathName -ne "`"$Program`" --service") { throw "The service runs $($service.PathName)." }
+    if ($service.State -notin "Running", "Start Pending") { throw "The service is $($service.State)." }
+}
+
 $folder = "$env:SystemDrive\glide-smoke-$PID"
 $rootFile = "$env:SystemDrive\glide-smoke-root-$PID.txt"
 
@@ -36,10 +47,19 @@ try {
     New-Item -ItemType Directory $folder | Out-Null
     Set-Content $rootFile ""
 
-    & $Exe --service-install | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "The service was not installed." }
+    if ($From) {
+        Install-Service $From
+        Wait-For "the first index, from the other build" 240 { Test-Path $index }
+        $old = (Get-Item $index).LastWriteTimeUtc
 
-    Wait-For "the first index" 240 { Test-Path $index }
+        Install-Service $Exe
+        if (-not (Test-Path $index)) { throw "The index was gone after the change of service." }
+        Wait-For "the first index after the change" 240 { (Get-Item $index).LastWriteTimeUtc -gt $old }
+    } else {
+        Install-Service $Exe
+        Wait-For "the first index" 240 { Test-Path $index }
+    }
+
     if (-not (Test-Found (Split-Path -Leaf $rootFile))) { throw "A file in the root is not in the index." }
 
     Set-Content "$folder\zq-created-$PID.txt" ""
