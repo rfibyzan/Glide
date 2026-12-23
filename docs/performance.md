@@ -78,6 +78,20 @@ painted.
 The working set is this small because both give their memory back when they hide, so
 private memory says more.
 
+The Options window costs memory only while it is open. Same machine and indexes, all ten
+pages visited, 95th percentile of 15 samples:
+
+| | C# | Rust |
+|---|---:|---:|
+| Private memory, hidden, Options never opened | 6.2 MB | 4.1 MB |
+| Private memory, Options open | 6.6 MB | 4.7 MB |
+| Private memory, 4 seconds after closing it | 6.6 MB | 4.7 MB |
+| Working set, 4 seconds after closing it | 1.2 MB | 3.2 MB |
+| Private memory, opened and closed three times | 6.6 MB | 4.8 MB |
+
+About half a megabyte stays after the first time and does not grow with the next ones, in
+both versions. The number of GDI objects, 81, is the same after one and three openings.
+
 The first list with a shortcut (`.lnk`) in it takes about 630 ms in both versions.
 Nearly all of that is one call to Windows for the icon: it loads the icon extensions
 installed on the PC, here one from Adobe among them. A shortcut in the history avoids

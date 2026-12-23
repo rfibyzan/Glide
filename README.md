@@ -18,11 +18,15 @@ files, so you can switch by starting the other one. Only one runs at a time.
 |---|---|---|
 | Launcher, tray icon, Explorer and dialog bars, Quick Switch | yes | yes |
 | Index service | yes | yes |
-| Options window | yes | not yet: "Settings" opens `settings.json` in its editor |
-| Program file | 4.1 MB | 1.2 MB |
-| Private memory, hidden after start | 6.1 MB | 4.0 MB |
+| Options window | yes | yes |
+| Program file | 4.1 MB | 1.3 MB |
+| Private memory, hidden after start | 6.2 MB | 4.1 MB |
 
-The other measurements are in `docs/performance.md`.
+The other measurements are in `docs/performance.md`. What the two do differently on
+purpose is in `PROGRESS.md`.
+
+"Start Glide when Windows starts" is one entry for both: it starts the version whose
+Options window was last used with OK or Apply.
 
 ## Status
 
@@ -148,7 +152,7 @@ to the settings, in `%APPDATA%\Glide`.
 - A missing or malformed file is logged to stderr and replaced by the defaults;
   it never blocks startup.
 - Everything below can also be changed in the Options window (tray icon → Settings, or type `settings`). OK and Apply take effect at once: the shortcut is re-registered, and if another program owns it the window says so and keeps the old one.
-- `hotkey.pressAgainHides`, `hotkey.disableInFullScreen`, `hideWhenLosingFocus`, `openFolderWith` (`path`, `arguments` with `%1`) and `customCommands` (`title`, `target`, `arguments`) follow Listary's options of the same purpose. "Start Glide when Windows starts" is the `Glide` value under `HKCUSoftwareMicrosoftWindowsCurrentVersionRun`.
+- `hotkey.pressAgainHides`, `hotkey.disableInFullScreen`, `hideWhenLosingFocus`, `openFolderWith` (`path`, `arguments` with `%1`) and `customCommands` (`title`, `target`, `arguments`) follow Listary's options of the same purpose. "Start Glide when Windows starts" is the `Glide` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 - `showTrayIcon` (default `true`): click the icon to search, right-click for Settings and Exit.
 - `integration.explorerTypeToSearch` (default `true`): type in Explorer or a file dialog to search.
 - `integration.quickSwitchHotkey` (default `Ctrl+G`) and
@@ -227,7 +231,12 @@ Either program can be the index service, and `--service-install` of one takes ov
 from the other. Copy `glide-rs.exe` out of `rust\target` first: a running service
 locks its file, and the next build could not replace it.
 
-Requires the .NET 10 SDK. NativeAOT publishing needs the MSVC build tools on the
+A release has both programs. Set the new number in `Directory.Build.props` and
+`rust\Cargo.toml`, then push a tag such as `v0.8.0`: `.github/workflows/release.yml`
+tests and builds both versions and puts them, with their checksums, in a draft release
+on GitHub. Nothing is public until that draft is published by hand.
+
+The C# version requires the .NET 10 SDK. NativeAOT publishing needs the MSVC build tools on the
 machine that publishes. With Visual Studio 18, its `vcvarsall.bat` calls
 `vswhere.exe` from `PATH`; if the link step fails with "vswhere.exe is not
 recognized", add `%ProgramFiles(x86)%\Microsoft Visual Studio\Installer` to `PATH`.

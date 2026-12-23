@@ -34,12 +34,12 @@
 
 ## Tasks
 
-- [ ] 1. The launcher remembers where each window was last moved, and saves settings it is given
-- [ ] 2. `preview.rs`, with unit tests for the grips, snapping, resizing and aligning
-- [ ] 3. `controls.rs`, `form.rs`, `pages.rs`, `scene.rs`, and the window
-- [ ] 4. A test that builds and draws every page
-- [ ] 5. Proof, on renamed copies of both versions:
+- [x] 1. The launcher remembers where each window was last moved, and saves settings it is given
+- [x] 2. `preview.rs`, with unit tests for the grips, snapping, resizing and aligning
+- [x] 3. `controls.rs`, `form.rs`, `pages.rs`, `scene.rs`, and the window
+- [x] 4. A test that builds and draws every page
+- [x] 5. Proof, on renamed copies of both versions:
   - the ten pages pixel by pixel, in both themes, and the states a click makes
   - the same clicks, drags and texts in both, then the same `settings.json`
   - idle memory before and after opening the window
-- [ ] 6. A release workflow that builds both versions; README, PROGRESS, docs/performance.md
+- [x] 6. A release workflow that builds both versions; README, PROGRESS, docs/performance.md

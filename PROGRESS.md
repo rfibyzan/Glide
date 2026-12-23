@@ -25,8 +25,8 @@ and both share the index and the settings.
 |---|---|
 | 1. Search engine (`rust/`, program `glide-rs`) | Done: same results as C#, see `docs/performance.md` |
 | 2. Index service (`rust/crates/glide-service`) | Done, and in daily use since 2026-12-23: `artifacts\service\glide-rs.exe`. The way back is `artifacts\publish\glide.exe --service-install`, elevated |
-| 3. Launcher (`rust/crates/glide-launcher`) | Done on branch `rust/launcher`: the same picture and behavior as C#, see below. Not in daily use yet |
-| 4. Options window | Open. Both versions stay, see the design |
+| 3. Launcher (`rust/crates/glide-launcher`) | Done: the same picture and behavior as C#, see below. Not in daily use yet |
+| 4. Options window, releases with both versions | Done on branch `rust/options`, see below. No release has been made with it yet |
 
 - `tests/Glide.Parity` runs the C# engine and writes the cases the Rust tests
   replay. After changing a ranking or query rule in C#, run
@@ -51,10 +51,24 @@ and both share the index and the settings.
   Switch, menus, tray icon, clipboard, Properties, Exit; a settings change in Rust only.
   `Open in Terminal` was only compared by reading the code. Nothing was tried at a
   scale other than 100%, on a second monitor, or on a PC without the service.
-- The launcher differs from C# on purpose in four things. A sum shows only its own row.
-  "Settings" opens `settings.json` until stage 4. The tray icon has no drawn fallback.
-  And `--no-index` and `--scan` are kept to: C# goes back to the installed index with
-  its next search.
+- The launcher differs from C# on purpose in three things. A sum shows only its own row.
+  The tray icon has no drawn fallback. And `--no-index` and `--scan` are kept to: C# goes
+  back to the installed index with its next search.
+- The Options window was compared the same way: 78 pictures in each theme, of every page,
+  the hover states, typing, lists, accents, and dragging, resizing and aligning on all
+  three tabs of the Window page. All are the same but the About page, which shows the
+  memory in use. After the same steps both wrote the same `settings.json`, byte for byte.
+  A second script used both with real keys: recording a shortcut, one that is taken, the
+  menus, OK, Cancel, the cross, starting with Windows, keeping a moved window's spot.
+- Options differs from C# on purpose in two things. When `settings.json` cannot be
+  written, it says so; C# says "saved". And a file edited by hand while Glide runs is read
+  again before the window opens; C# undoes the edit with its next Apply.
+- In both versions the "Middle" button on the Window page never lights up for the Explorer
+  bar and the dialog bar: the spot is half a pixel off the middle of the picture.
+- Until 2026-12-23 the first list could show without some icons when the window opened in
+  the first moments after Glide started: the shell answers a second thread without an icon
+  while it gets ready for the first. Both versions now wait for the first icon of the
+  warm-up. Seen only in Rust; the C# version did the same, so it has the same fix.
 - C# selects a word on a double click only in its code: the window class lacks
   `CS_DBLCLKS`, so Windows never reports one. The Rust version leaves it out.
 
