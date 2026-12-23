@@ -1,5 +1,6 @@
-//! Glide's search engine and index service from a terminal, with the commands
-//! and diagnostics of `glide.exe`.
+//! Glide in one executable: the launcher, the index service, and commands for a
+//! terminal. The same as `glide.exe`, which is the version in C#.
+#![windows_subsystem = "windows"]
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -11,18 +12,32 @@ use glide_core::path_list::PathList;
 use glide_core::priority::Priorities;
 use glide_core::settings::{FileSearch, Settings};
 use glide_core::{folders, intent, recent};
+use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 
 const USAGE: &str = "\
 glide-rs --search <query>        search the installed indexes as the window does
 glide-rs --index-info <index>
-glide-rs --index-bench <index file or folder> [--query <text>] [--iterations <n>] [--warmup <n>] [--repeats <n>] [--budget-ms <n>]";
+glide-rs --index-bench <index file or folder> [--query <text>] [--iterations <n>] [--warmup <n>] [--repeats <n>] [--budget-ms <n>]
+glide-rs --explorer-tabs         the folders open in Explorer, as Glide sees them
+glide-rs --dialog-probe          the dialogs on screen, and which of them Glide can use";
+
+/// What prints something, besides the commands for the service.
+const PRINTING: [&str; 8] =
+    ["--search", "--index-info", "--index-bench", "--explorer-tabs", "--dialog-probe", "--help", "-h", "/?"];
 
 const RESULT_LIMIT: usize = 50;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> ExitCode {
-    let args = Args(std::env::args().skip(1).collect());
+    let args = Args(std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect());
+    let is_for_service = args.0.first().is_some_and(|arg| arg.starts_with("--service-"));
+
+    if is_for_service || PRINTING.iter().any(|name| args.has(name)) {
+        // A program with windows has no terminal of its own.
+        // SAFETY: at worst there is none to use.
+        let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    }
 
     if let Some(code) = glide_service::run(&args.0) {
         return code;
@@ -34,9 +49,17 @@ fn main() -> ExitCode {
         run_info(Path::new(index))
     } else if let Some(index) = args.value("--index-bench") {
         run_bench(Path::new(index), &args)
+    } else if args.has("--explorer-tabs") {
+        print!("{}", glide_launcher::explorer_tabs());
+        Ok(ExitCode::SUCCESS)
+    } else if args.has("--dialog-probe") {
+        print!("{}", glide_launcher::dialogs());
+        Ok(ExitCode::SUCCESS)
+    } else if ["--help", "-h", "/?"].iter().any(|name| args.has(name)) {
+        println!("{}\n\n{USAGE}\n\n{}", glide_launcher::USAGE, glide_service::USAGE);
+        Ok(ExitCode::SUCCESS)
     } else {
-        println!("{USAGE}\n\n{}", glide_service::USAGE);
-        return if args.0.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(2) };
+        glide_launcher::run(&args.0).map(|()| ExitCode::SUCCESS)
     };
 
     outcome.unwrap_or_else(|error| {
@@ -48,6 +71,10 @@ fn main() -> ExitCode {
 struct Args(Vec<String>);
 
 impl Args {
+    fn has(&self, name: &str) -> bool {
+        self.0.iter().any(|arg| arg == name)
+    }
+
     fn value(&self, name: &str) -> Option<&str> {
         let at = self.0.iter().position(|arg| arg == name)?;
         self.0.get(at + 1).map(String::as_str)

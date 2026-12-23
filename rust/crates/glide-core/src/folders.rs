@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{
-    FOLDERID_ProgramData, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+    FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_ProgramData, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT,
+    SHGetKnownFolderPath,
 };
 use windows::core::GUID;
 
@@ -32,6 +33,16 @@ pub fn installed_indexes() -> Vec<PathBuf> {
 /// A file of the user's, such as `settings.json`.
 pub fn user_file(name: &str) -> Option<PathBuf> {
     Some(known(&FOLDERID_RoamingAppData)?.join("Glide").join(name))
+}
+
+/// A file of the user's that stays on this machine, such as a log.
+pub fn local_file(name: &str) -> Option<PathBuf> {
+    Some(known(&FOLDERID_LocalAppData)?.join("Glide").join(name))
+}
+
+/// The user's own folder, such as `C:\Users\Ana`.
+pub fn profile() -> Option<PathBuf> {
+    known(&FOLDERID_Profile)
 }
 
 fn known(id: &GUID) -> Option<PathBuf> {

@@ -120,15 +120,19 @@ fn web(query: &str, web_searches: &[WebSearch]) -> Option<Intent> {
     }
 
     let search = web_searches.iter().find(|search| text::eq_ignore_case(&search.keyword, keyword))?;
+    Some(on_the_web(search, terms))
+}
 
-    Some(Intent {
+/// A search for `terms` with the given web search.
+pub fn on_the_web(search: &WebSearch, terms: &str) -> Intent {
+    Intent {
         kind: Kind::Web,
         text: terms.to_owned(),
         constraints: None,
         filter_name: Some(search.name.clone()),
         web_url: Some(search.url.replace("{query}", &escape(terms))),
         folder: None,
-    })
+    }
 }
 
 /// Percent-encodes everything but letters, digits and `-._~`.
