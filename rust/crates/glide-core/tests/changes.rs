@@ -141,3 +141,24 @@ fn a_folder_is_looked_up_once() {
     assert_eq!(lookups, 1);
     assert_eq!(recorder.changes().len(), 1);
 }
+
+#[test]
+fn a_removal_explains_only_records_read_with_it_or_just_before() {
+    let mut recorder = Recorder::default();
+    let lost = |recorder: &mut Recorder| {
+        let record = Record { id: 1, parent: 7, attributes: 0, reason: FILE_CREATE, name: &[b'a', 0] };
+        recorder.apply(&record, |_| None);
+        recorder.end_batch();
+    };
+
+    lost(&mut recorder);
+    apply(&mut recorder, 7, "folder 7", FILE_DELETE, DIRECTORY);
+    recorder.end_batch();
+    recorder.end_batch();
+    assert!(!recorder.needs_rebuild());
+
+    // Record 7 was used again, for a folder that nothing accounts for.
+    lost(&mut recorder);
+    recorder.end_batch();
+    assert!(recorder.needs_rebuild());
+}

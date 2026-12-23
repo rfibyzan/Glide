@@ -170,7 +170,7 @@ internal static class ServiceCases
         ];
 
         ulong[] ids = [.. folders.Keys, 60, 61, 62];
-        ulong[] quiet = [40, 41, 42];
+        ulong[] quiet = [40, 41, 60];
         var filter = new ChangeFilter([.. quiet]);
         Dictionary<ulong, string> found = [];
         var recorder = new IndexDeltaRecorder(id => found.GetValueOrDefault(id));
@@ -226,7 +226,9 @@ internal static class ServiceCases
 
             if (reset)
             {
+                // As after a rebuild, which also finds the quiet folders again.
                 recorder.Reset();
+                filter = new ChangeFilter([.. quiet]);
             }
         }
 

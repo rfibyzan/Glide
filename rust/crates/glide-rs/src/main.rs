@@ -1,4 +1,5 @@
-//! Glide's search engine from a terminal, with the diagnostics of `glide.exe`.
+//! Glide's search engine and index service from a terminal, with the commands
+//! and diagnostics of `glide.exe`.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -22,6 +23,10 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn main() -> ExitCode {
     let args = Args(std::env::args().skip(1).collect());
 
+    if let Some(code) = glide_service::run(&args.0) {
+        return code;
+    }
+
     let outcome = if let Some(query) = args.value("--search") {
         run_search(query)
     } else if let Some(index) = args.value("--index-info") {
@@ -29,7 +34,7 @@ fn main() -> ExitCode {
     } else if let Some(index) = args.value("--index-bench") {
         run_bench(Path::new(index), &args)
     } else {
-        println!("{USAGE}");
+        println!("{USAGE}\n\n{}", glide_service::USAGE);
         return if args.0.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(2) };
     };
 

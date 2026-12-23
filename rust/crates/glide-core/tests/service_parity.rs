@@ -102,7 +102,7 @@ fn the_same_changes_make_the_same_delta() {
     let mut elements: Vec<serde_json::Value> = cases("changes.json");
     let volume: Volume = serde_json::from_value(elements.remove(0)).unwrap();
     let file = std::env::temp_dir().join(format!("glide-service-parity-{}.delta", std::process::id()));
-    let mut filter = ChangeFilter::new(volume.quiet);
+    let mut filter = ChangeFilter::new(volume.quiet.clone());
     let mut recorder = Recorder::default();
 
     for (at, batch) in elements.into_iter().enumerate() {
@@ -139,6 +139,7 @@ fn the_same_changes_make_the_same_delta() {
 
         if batch.reset {
             recorder.reset();
+            filter = ChangeFilter::new(volume.quiet.clone());
         }
     }
 

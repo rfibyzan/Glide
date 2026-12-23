@@ -10,13 +10,18 @@ use windows::core::GUID;
 
 use crate::index::file;
 
+/// Where the service keeps the index files.
+pub fn index_folder() -> Option<PathBuf> {
+    Some(known(&FOLDERID_ProgramData)?.join("Glide"))
+}
+
 /// The index files the service wrote, one per volume, by name.
 pub fn installed_indexes() -> Vec<PathBuf> {
-    let Some(folder) = known(&FOLDERID_ProgramData) else {
+    let Some(folder) = index_folder() else {
         return Vec::new();
     };
 
-    let mut indexes = file::resolve(&folder.join("Glide"));
+    let mut indexes = file::resolve(&folder);
     indexes.retain(|index| {
         let name = index.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
         name.starts_with("index-")

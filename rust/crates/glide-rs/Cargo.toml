@@ -8,3 +8,4 @@ publish.workspace = true
 
 [dependencies]
 glide-core = { path = "../glide-core" }
+glide-service = { path = "../glide-service" }
