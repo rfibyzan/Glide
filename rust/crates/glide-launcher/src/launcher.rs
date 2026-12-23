@@ -131,7 +131,7 @@ pub(crate) struct Launcher {
     hotkey: Cell<Option<Shortcut>>,
     quick_switch: Cell<Option<Shortcut>>,
     is_quick_switch_live: Cell<bool>,
-    tray: RefCell<Option<Tray>>,
+    tray: RefCell<Option<Rc<Tray>>>,
     foreground_watch: RefCell<Option<Watch>>,
     dialog_watch: RefCell<Vec<Watch>>,
 }
@@ -289,6 +289,10 @@ impl Launcher {
         self.notice.borrow().clone()
     }
 
+    fn tray(&self) -> Option<Rc<Tray>> {
+        self.tray.borrow().clone()
+    }
+
     /// The most rows a list can have.
     pub(crate) fn max_results(&self) -> i32 {
         self.settings.borrow().max_results.clamp(1, MOST_ROWS)
@@ -363,7 +367,7 @@ impl Launcher {
             WM_SETTINGCHANGE => {
                 self.apply_theme();
 
-                if let Some(tray) = &*self.tray.borrow() {
+                if let Some(tray) = self.tray() {
                     tray.refresh();
                 }
             }
@@ -371,7 +375,7 @@ impl Launcher {
 
             // Explorer started anew and lost every icon.
             _ if message == self.taskbar_created => {
-                if let Some(tray) = &*self.tray.borrow() {
+                if let Some(tray) = self.tray() {
                     tray.show();
                 }
             }
@@ -524,7 +528,7 @@ impl Launcher {
         if !settings.show_tray_icon {
             self.tray.take();
         } else if self.tray.borrow().is_none() {
-            self.tray.replace(Some(Tray::new(self.window)));
+            self.tray.replace(Some(Rc::new(Tray::new(self.window))));
         }
 
         hooks::catch_typing(self.window, wanted.explorer_type_to_search, wanted.dialog_type_to_search);

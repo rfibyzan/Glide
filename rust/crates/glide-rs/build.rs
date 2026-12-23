@@ -55,7 +55,7 @@ fn add_icon(resources: &mut Vec<u8>, file: &[u8]) {
     let count = u16::from_le_bytes([file[4], file[5]]);
     let mut directory = file[..HEADER].to_vec();
 
-    for (number, entry) in (1..=count).zip(file[HEADER..].chunks_exact(ENTRY)) {
+    for (number, entry) in (1..=count).zip(file[HEADER..].as_chunks::<ENTRY>().0) {
         let field = |at: usize| u32::from_le_bytes(entry[at..at + 4].try_into().expect("4 bytes")) as usize;
         let (size, start) = (field(8), field(12));
         add(resources, RT_ICON, number, &file[start..start + size]);
