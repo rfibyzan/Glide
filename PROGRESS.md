@@ -25,7 +25,7 @@ and both share the index and the settings.
 |---|---|
 | 1. Search engine (`rust/`, program `glide-rs`) | Done: same results as C#, see `docs/performance.md` |
 | 2. Index service (`rust/crates/glide-service`) | Done, and in daily use since 2026-12-23: `artifacts\service\glide-rs.exe`. The way back is `artifacts\publish\glide.exe --service-install`, elevated |
-| 3. Launcher | Under way: its logic is ported (settings, lists, sums, commands, folders, shortcuts, placement, text box). Next are the window, tray and hooks, with the look of today |
+| 3. Launcher (`rust/crates/glide-launcher`) | Done on branch `rust/launcher`: the same picture and behavior as C#, see below. Not in daily use yet |
 | 4. Options window | Open. Both versions stay, see the design |
 
 - `tests/Glide.Parity` runs the C# engine and writes the cases the Rust tests
@@ -41,8 +41,22 @@ and both share the index and the settings.
 - Two things differ from the C# service on purpose. The folder scan for a volume whose
   journal reads as empty is not ported: such a volume has no files. And a stop during a
   rebuild ends the rebuild at once.
-- Not ported yet: the C# launcher remembers for 15 seconds whether a network folder
-  exists. Stage 3 needs it, because the launcher reads the query on every keystroke.
+- The launcher was compared with C# on 2026-12-23, on copies of both versions with
+  their own mutex, window class and settings folder. The pictures are the same pixel by
+  pixel: 24 launcher and 10 bar scenes in each theme, 3 with the notice row, and 24 on
+  the real indexes. Now and then Windows gives a process an icon that is off by one
+  step of brightness; two runs of the C# version differ in the same way.
+- The same script used both versions with real keys and a real mouse: shortcut, focus,
+  moving, dragging a file out, the Explorer bar, the bar under file dialogs, Quick
+  Switch, menus, tray icon, clipboard, Properties, Exit; a settings change in Rust only.
+  `Open in Terminal` was only compared by reading the code. Nothing was tried at a
+  scale other than 100%, on a second monitor, or on a PC without the service.
+- The launcher differs from C# on purpose in four things. A sum shows only its own row.
+  "Settings" opens `settings.json` until stage 4. The tray icon has no drawn fallback.
+  And `--no-index` and `--scan` are kept to: C# goes back to the installed index with
+  its next search.
+- C# selects a word on a double click only in its code: the window class lacks
+  `CS_DBLCLKS`, so Windows never reports one. The Rust version leaves it out.
 
 ---
 

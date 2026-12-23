@@ -59,6 +59,30 @@ and a deleted folder tree after about 2 seconds each. A stop in the middle of a
 rebuild left the old index in place and no unfinished file. On a CI runner such a stop
 took 0.3 s, and 6.4 s with the C# service, which finishes the rebuild first.
 
+## The Rust launcher against the C# one
+
+Both launchers with the real C: and D: indexes (1.9 million paths) and the same
+settings, side by side on 2026-12-23, Ryzen 7 4800H. Memory is the 95th percentile of
+15 samples in 3 seconds; times are the median of 12, up to the moment the window has
+painted.
+
+| | C# | Rust |
+|---|---:|---:|
+| Working set, hidden after start | 3.3 MB | 3.2 MB |
+| Private memory, hidden after start | 6.1 MB | 4.0 MB |
+| Private memory, hidden after 12 searches | 12.9 MB | 10.7 MB |
+| Shortcut to window | 8.9 ms | 9.5 ms |
+| One letter to its list, no changes waiting | 48 ms | 41 ms |
+| One letter to its list, changes waiting | 174 ms | 42 ms |
+
+The working set is this small because both give their memory back when they hide, so
+private memory says more.
+
+The first list with a shortcut (`.lnk`) in it takes about 630 ms in both versions.
+Nearly all of that is one call to Windows for the icon: it loads the icon extensions
+installed on the PC, here one from Adobe among them. A shortcut in the history avoids
+the wait, because the icons of recent files are loaded at the start.
+
 ## The C# engine
 
 The numbers below come from the published native-AOT binary on this machine,
