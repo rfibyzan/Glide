@@ -4,7 +4,10 @@ param(
     [int]$BudgetMB = 50,
     [int]$Seconds = 5,
     [int]$SampleMs = 200,
-    [int]$Duration = 0
+    [int]$Duration = 0,
+    # Wait for a window of this class before measuring, and fail without one: a
+    # program that never got going uses little memory too.
+    [string]$WindowClass = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,9 +22,33 @@ if ([string]::IsNullOrWhiteSpace($AppArgs)) {
 
 $process = Start-Process -FilePath $Exe -ArgumentList $AppArgs -PassThru
 $samples = New-Object System.Collections.Generic.List[double]
-$stopAt = if ($Duration -gt 0) { (Get-Date).AddSeconds($Duration) } else { [datetime]::MaxValue }
 
 try {
+    if ($WindowClass) {
+        Add-Type -Namespace Glide -Name Windows -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string name, string title);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+'@
+        $waited = [Diagnostics.Stopwatch]::StartNew()
+        $owner = [uint32]0
+
+        while ($owner -ne $process.Id) {
+            if ($process.HasExited) { throw "The program ended with code $($process.ExitCode) before it had a window" }
+            if ($waited.Elapsed.TotalSeconds -gt 30) {
+                $process.Refresh()
+                throw "No $WindowClass window after 30 s: $($process.Threads.Count) threads, $($process.TotalProcessorTime.TotalMilliseconds) ms of processor time"
+            }
+
+            Start-Sleep -Milliseconds 50
+            $window = [Glide.Windows]::FindWindowW($WindowClass, [NullString]::Value)
+            [void][Glide.Windows]::GetWindowThreadProcessId($window, [ref]$owner)
+        }
+
+        Write-Output "Window after $($waited.ElapsedMilliseconds) ms"
+    }
+
+    $stopAt = if ($Duration -gt 0) { (Get-Date).AddSeconds($Duration) } else { [datetime]::MaxValue }
+
     while (-not $process.HasExited -and (Get-Date) -lt $stopAt) {
         $process.Refresh()
         $samples.Add($process.WorkingSet64 / 1MB)
