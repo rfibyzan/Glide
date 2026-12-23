@@ -40,6 +40,10 @@ pub fn lower(text: &str) -> String {
 
 /// The form two strings share when they differ only in case.
 pub fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_uppercase();
+    }
+
     text.chars().map(|c| mapped_char(&TO_UPPER, c)).collect()
 }
 

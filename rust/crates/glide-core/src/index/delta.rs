@@ -22,7 +22,6 @@ pub struct IndexDelta {
     changes: HashMap<String, (usize, Change)>,
     added: Vec<(String, bool)>,
     trees: Vec<String>,
-    removed: usize,
 }
 
 #[derive(PartialEq)]
@@ -58,7 +57,6 @@ impl IndexDelta {
         added.sort_unstable_by_key(|&(at, ..)| at);
 
         Self {
-            removed: changes.len() - added.len(),
             added: added.into_iter().map(|(_, path, is_directory)| (path, is_directory)).collect(),
             trees: changes
                 .iter()
@@ -71,16 +69,6 @@ impl IndexDelta {
 
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
-    }
-
-    /// Paths and folders that went away.
-    pub fn removed_count(&self) -> usize {
-        self.removed
-    }
-
-    /// Folders deleted whole; each can hide any number of index rows.
-    pub fn removed_tree_count(&self) -> usize {
-        self.trees.len()
     }
 
     /// What exists now, oldest change first, with whether it is a folder.

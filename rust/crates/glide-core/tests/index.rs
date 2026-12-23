@@ -173,7 +173,7 @@ fn parallel_scan_of_several_volumes_ranks_like_a_plain_one() {
 #[test]
 fn a_delta_that_hides_the_best_rows_does_not_shorten_the_list() {
     let folder = Folder::new();
-    let mut all: Vec<String> = (0..15_000).map(|i| format!(r"C:\gone\report{i}")).collect();
+    let mut all: Vec<String> = (0..20_000).map(|i| format!(r"C:\gone\report{i}")).collect();
     all.extend((0..60).map(|i| format!(r"C:\kept\a-longer-report-name-{i:02}.txt")));
     let index = folder.index("index-c.gidx", &all);
 

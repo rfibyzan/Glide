@@ -6,10 +6,11 @@ use std::fs::File;
 use std::io;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
-use super::delta;
+use super::delta::{self, IndexDelta};
 use super::file::{self, ASCII_PATH_FLAG, DIRECTORY_FLAG};
 use super::reader::{self, RecordReader};
 use crate::constraints::Constraints;
@@ -22,10 +23,6 @@ pub const SCAN_CHUNK_BYTES: u64 = 1024 * 1024;
 const PARALLEL_THRESHOLD_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_WORKERS: usize = 8;
 const ROWS_PER_CANCEL_CHECK: u32 = 4096;
-
-const MAX_DELTA_OVERFETCH: usize = 1000;
-const ROWS_PER_DELETED_FOLDER: usize = 50;
-const MAX_REFETCH: usize = 16_000;
 
 /// Attempts at a scan whose files the service replaces meanwhile.
 const MAX_ATTEMPTS: u32 = 4;
@@ -56,6 +53,7 @@ impl std::error::Error for SearchError {}
 
 /// Everything about a query but the files it runs over.
 struct Scan<'a> {
+    limit: usize,
     terms: &'a Terms,
     constraints: Option<&'a Constraints>,
     priorities: &'a Priorities,
@@ -89,50 +87,18 @@ pub fn search(
         .map(|index| (index.as_path(), delta::load_for(index)))
         .collect();
 
-    // The delta hides rows the index still has, so more are fetched than shown.
-    // A deleted folder can hide many and counts for more than one.
-    let wanted: Vec<_> = volumes
-        .iter()
-        .map(|(index, delta)| {
-            let hidden = delta.removed_count() + delta.removed_tree_count() * ROWS_PER_DELETED_FOLDER;
-            (*index, limit + hidden.min(MAX_DELTA_OVERFETCH))
-        })
-        .collect();
+    let scan = Scan { limit, terms: &terms, constraints, priorities, cancel };
+    let mut top = scan.volumes(&volumes)?;
 
-    let scan = Scan { terms: &terms, constraints, priorities, cancel };
-    let scanned = scan.volumes(&wanted)?;
-    let mut merged = TopList::new(limit);
-
-    for (((index, delta), (_, fetch)), mut rows) in volumes.iter().zip(wanted).zip(scanned) {
-        let mut fetch = fetch;
-
-        // Too much was hidden and the index has more: a folder deleted with
-        // thousands of matches in it must not leave the list short.
-        while fetch < MAX_REFETCH
-            && rows.len() == fetch
-            && rows.iter().filter(|row| !delta.hides(&row.path)).take(limit).count() < limit
+    for (path, is_directory) in volumes.iter().flat_map(|(_, delta)| delta.added()) {
+        if constraints.is_none_or(|rules| rules.accepts(path, *is_directory))
+            && let Some(score) = terms.score(path, priorities, top.floor())
         {
-            fetch = (fetch * 4).min(MAX_REFETCH);
-            rows = scan.volumes(&[(*index, fetch)])?.remove(0);
-        }
-
-        for row in rows.iter().filter(|row| !delta.hides(&row.path)) {
-            // Best first: once one is turned away, so is the rest.
-            if !merged.offer(row.score, &row.path, row.is_directory) {
-                break;
-            }
-        }
-
-        for (path, is_directory) in delta.added() {
-            if constraints.is_none_or(|rules| rules.accepts(path, *is_directory))
-                && let Some(score) = terms.score(path, priorities, merged.floor())
-            {
-                merged.offer(score, path, *is_directory);
-            }
+            top.offer(score, path, *is_directory);
         }
     }
 
-    let mut rows = merged.into_rows();
+    let mut rows = top.into_rows();
 
     for row in &mut rows {
         row.positions = terms.highlight(&row.path);
@@ -198,7 +164,7 @@ struct Plan<'a> {
 
 struct Volume<'a> {
     path: &'a Path,
-    limit: usize,
+    delta: &'a IndexDelta,
     identity: Identity,
 }
 
@@ -217,16 +183,16 @@ struct Chunk {
 }
 
 impl<'a> Plan<'a> {
-    fn new(wanted: &[(&'a Path, usize)]) -> io::Result<Self> {
+    fn new(wanted: &'a [(&'a Path, Arc<IndexDelta>)]) -> io::Result<Self> {
         let mut plan = Self { volumes: Vec::with_capacity(wanted.len()), chunks: Vec::new(), bytes: 0 };
 
-        for (volume, &(path, limit)) in wanted.iter().enumerate() {
+        for (volume, (path, delta)) in wanted.iter().enumerate() {
             let file = file::open(path)?;
             let header = file::read_header(&file)?;
             let cuts = reader::cut(&file, header, SCAN_CHUNK_BYTES)?;
 
             plan.chunks.extend(cuts.into_iter().map(|(start, end)| Chunk { volume, start, end }));
-            plan.volumes.push(Volume { path, limit, identity: identity(&file)? });
+            plan.volumes.push(Volume { path, delta, identity: identity(&file)? });
             plan.bytes += header.records_length;
         }
 
@@ -235,13 +201,13 @@ impl<'a> Plan<'a> {
 }
 
 impl Scan<'_> {
-    /// The best rows of each index, given how many are wanted. The files are cut
-    /// into chunks the workers take in turn, so a small volume does not wait for
-    /// a large one.
-    fn volumes(&self, wanted: &[(&Path, usize)]) -> Result<Vec<Vec<SearchResult>>, SearchError> {
+    /// The best rows of all the indexes, without those a delta hides. The files
+    /// are cut into chunks the workers take in turn, so a small volume does not
+    /// wait for a large one.
+    fn volumes(&self, wanted: &[(&Path, Arc<IndexDelta>)]) -> Result<TopList, SearchError> {
         for _ in 0..MAX_ATTEMPTS {
-            if let Some(rows) = self.run(&Plan::new(wanted)?)? {
-                return Ok(rows);
+            if let Some(top) = self.run(&Plan::new(wanted)?)? {
+                return Ok(top);
             }
         }
 
@@ -250,7 +216,7 @@ impl Scan<'_> {
 
     /// `None` when the service replaced a file after the plan was made: the
     /// chunks do not fit the new one.
-    fn run(&self, plan: &Plan) -> Result<Option<Vec<Vec<SearchResult>>>, SearchError> {
+    fn run(&self, plan: &Plan) -> Result<Option<TopList>, SearchError> {
         let Plan { volumes, chunks, bytes } = plan;
         let cpus = thread::available_parallelism().map_or(1, usize::from);
         let workers =
@@ -265,23 +231,22 @@ impl Scan<'_> {
             parts
         });
 
-        let mut best: Vec<_> = volumes.iter().map(|volume| TopList::new(volume.limit)).collect();
+        let mut best = TopList::new(self.limit);
 
         for part in parts {
-            let Some(lists) = part? else {
+            let Some(top) = part? else {
                 return Ok(None);
             };
 
-            for (best, list) in best.iter_mut().zip(lists) {
-                for row in list.into_rows() {
-                    if !best.offer(row.score, &row.path, row.is_directory) {
-                        break;
-                    }
+            for row in top.into_rows() {
+                // Best first: once one is turned away, so is the rest.
+                if !best.offer(row.score, &row.path, row.is_directory) {
+                    break;
                 }
             }
         }
 
-        Ok(Some(best.into_iter().map(TopList::into_rows).collect()))
+        Ok(Some(best))
     }
 
     fn work(
@@ -289,7 +254,7 @@ impl Scan<'_> {
         volumes: &[Volume],
         chunks: &[Chunk],
         next: &AtomicUsize,
-    ) -> Result<Option<Vec<TopList>>, SearchError> {
+    ) -> Result<Option<TopList>, SearchError> {
         // Windows runs reads on one handle one after the other, so each worker
         // opens its own.
         let mut files = Vec::with_capacity(volumes.len());
@@ -304,21 +269,23 @@ impl Scan<'_> {
             files.push(file);
         }
 
-        let mut lists: Vec<_> = volumes.iter().map(|volume| TopList::new(volume.limit)).collect();
+        let mut top = TopList::new(self.limit);
         let mut reader = RecordReader::new();
         let mut units = Vec::new();
 
         while let Some(chunk) = chunks.get(next.fetch_add(1, Ordering::Relaxed)) {
             reader.seek(chunk.start, chunk.end);
-            self.chunk(&files[chunk.volume], &mut reader, &mut units, &mut lists[chunk.volume])?;
+            let hidden = volumes[chunk.volume].delta;
+            self.chunk(&files[chunk.volume], hidden, &mut reader, &mut units, &mut top)?;
         }
 
-        Ok(Some(lists))
+        Ok(Some(top))
     }
 
     fn chunk(
         &self,
         file: &File,
+        hidden: &IndexDelta,
         reader: &mut RecordReader,
         units: &mut Vec<u16>,
         top: &mut TopList,
@@ -351,8 +318,16 @@ impl Scan<'_> {
                 self.terms.score_units(units, self.priorities, top.floor())
             };
 
-            if let Some(score) = score {
-                top.offer_bytes(score, record.path, is_ascii, is_directory);
+            let Some(score) = score.filter(|&score| !(is_ascii && top.turns_away(score, record.path))) else {
+                continue;
+            };
+
+            // Few rows get this far, so only they become strings and are looked
+            // up among the deleted ones.
+            let path = String::from_utf8_lossy(record.path);
+
+            if !hidden.hides(&path) {
+                top.offer(score, &path, is_directory);
             }
         }
 
@@ -376,6 +351,7 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
         };
         let scan = Scan {
+            limit: 5,
             terms: &Terms::new("report"),
             constraints: None,
             priorities: &Priorities::new(&FileSearch::default()),
@@ -383,12 +359,13 @@ mod tests {
         };
 
         write(r"C:\report");
-        let plan = Plan::new(&[(&path, 5)]).unwrap();
-        assert_eq!(scan.run(&plan).unwrap().unwrap()[0].len(), 1);
+        let wanted = [(path.as_path(), Arc::default())];
+        let plan = Plan::new(&wanted).unwrap();
+        assert_eq!(scan.run(&plan).unwrap().unwrap().into_rows().len(), 1);
 
         write(r"C:\another report");
         assert!(scan.run(&plan).unwrap().is_none());
-        assert_eq!(scan.volumes(&[(&path, 5)]).unwrap()[0][0].path, r"C:\another report");
+        assert_eq!(scan.volumes(&wanted).unwrap().into_rows()[0].path, r"C:\another report");
         std::fs::remove_file(&path).unwrap();
     }
 }

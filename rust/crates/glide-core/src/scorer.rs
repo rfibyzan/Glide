@@ -160,16 +160,6 @@ impl TopList {
         }
     }
 
-    /// Offers a row straight from the index. The path becomes a string only
-    /// when it enters the list.
-    pub(crate) fn offer_bytes(&mut self, score: i32, path: &[u8], is_ascii: bool, is_directory: bool) {
-        if is_ascii && self.turns_away(score, path) {
-            return;
-        }
-
-        self.offer(score, &String::from_utf8_lossy(path), is_directory);
-    }
-
     /// Returns false when the row does not enter the list.
     pub(crate) fn offer(&mut self, score: i32, path: &str, is_directory: bool) -> bool {
         let name_len = text::utf16_len(text::name_of(path));
@@ -194,7 +184,8 @@ impl TopList {
         self.rows
     }
 
-    fn turns_away(&self, score: i32, path: &[u8]) -> bool {
+    /// Whether an ASCII path cannot enter the list, told without making a string.
+    pub(crate) fn turns_away(&self, score: i32, path: &[u8]) -> bool {
         let Some(last) = self.rows.last().filter(|_| self.rows.len() == self.limit) else {
             return false;
         };
@@ -225,10 +216,14 @@ mod tests {
         let mut top = TopList::new(3);
 
         for (score, path) in [(5, r"C:\bbb"), (9, r"C:\long"), (5, r"C:\aaa"), (5, r"C:\zz"), (1, r"C:\q")] {
-            top.offer_bytes(score, path.as_bytes(), true, false);
+            top.offer(score, path, false);
         }
 
         assert_eq!(top.floor(), 5);
+        assert!(
+            top.turns_away(5, br"C:\bbb") && top.turns_away(5, br"C:\aaa") && top.turns_away(4, br"C:\a")
+        );
+        assert!(!top.turns_away(5, br"C:\aa0") && !top.turns_away(6, br"C:\zzzz"));
         assert!(!top.offer(5, r"C:\aaa", false));
         let paths: Vec<_> = top.into_rows().into_iter().map(|row| row.path).collect();
         assert_eq!(paths, [r"C:\long", r"C:\zz", r"C:\aaa"]);
