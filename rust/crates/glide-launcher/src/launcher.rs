@@ -44,7 +44,7 @@ use crate::dialog::{self, FileDialog, NameToRestore};
 use crate::explorer::{self, Selection};
 use crate::gdi::{self, Picture};
 use crate::hooks::{self, Watch};
-use crate::icons::{self, Icons};
+use crate::icons::Icons;
 use crate::input::Pointer;
 use crate::layout::{Mode, Place};
 use crate::rows::Row;
@@ -153,7 +153,7 @@ pub(crate) fn run(start: Start) -> crate::Result<()> {
         launcher.theme().palette.style(window);
         launcher.register_hotkey(hotkey);
         launcher.apply_integration();
-        icons::warm_up(launcher.history.borrow().items());
+        launcher.icons.warm_up(launcher.history.borrow().items());
 
         if show_settings {
             launcher.show_settings();
