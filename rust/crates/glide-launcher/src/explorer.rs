@@ -18,7 +18,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GetTopWindow, GetWindow};
 use windows::core::{BSTR, HSTRING, Interface, PWSTR, Result};
 
-use crate::dialog;
+use crate::{dialog, log};
 
 const MOST_WINDOWS: i32 = 64;
 
@@ -89,9 +89,19 @@ pub(crate) fn navigate(frame: HWND, folder: &str) -> Option<IWebBrowser2> {
     }
 
     let tab = tabs().into_iter().find(|tab| tab.frame == frame && tab.is_active)?;
-    // SAFETY: the address outlives the call; the rest is left out.
-    unsafe { tab.browser.Navigate2(&VARIANT::from(folder), None, None, None, None) }.ok()?;
-    Some(tab.browser)
+    // On its way to Explorer, a pointer to nothing is an error. An empty value
+    // stands for one that is left out.
+    let empty = VARIANT::default();
+    let left_out = Some(&raw const empty);
+
+    // SAFETY: the values outlive the call.
+    match unsafe { tab.browser.Navigate2(&VARIANT::from(folder), left_out, left_out, left_out, left_out) } {
+        Ok(()) => Some(tab.browser),
+        Err(error) => {
+            log::write(format_args!("Explorer did not go to {folder}: {error}"));
+            None
+        }
+    }
 }
 
 /// A file to select once its folder is shown: Explorer goes there in its own
