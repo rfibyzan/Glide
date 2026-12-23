@@ -5,6 +5,7 @@ using System.Text.Json;
 using Glide.Core;
 using Glide.Core.Search;
 using Glide.Core.Settings;
+using Glide.Core.Snapshot;
 using Glide.Core.Text;
 
 namespace Glide.Parity;
@@ -99,7 +100,10 @@ internal static class LauncherCases
             Section(text, "settings", SettingsFiles, file => new { file, saved = Resave(scratch, file) });
             Section(text, "lists", ListSteps, steps => new { steps, saved = Replay(scratch, steps) });
             text.WriteLine($"\"names\": {Json(FolderNames)},");
-            Section(text, "folder", Listings(scratch), listing => listing, last: true);
+            Section(text, "folder", Listings(scratch), listing => listing);
+            string[] lines = Lines(random);
+            text.WriteLine($"\"lines\": {Json(lines)},");
+            Section(text, "store", StoreQueries, query => Found(lines, query.Query, query.Limit), last: true);
             text.WriteLine("}");
         }
         finally
@@ -293,6 +297,32 @@ internal static class LauncherCases
             rows = FolderBrowser.List(folder, query.Filter, query.Limit)
                 .Select(row => new object[] { Path.GetRelativePath(folder, row.Entry.Path), row.Score, row.Entry.IsDirectory, row.NamePositions }),
         });
+    }
+
+    private static readonly (string Query, int Limit)[] StoreQueries =
+        [("", 6), ("report", 12), ("REPORT 2", 100), ("rep área", 20), ("área", 20), ("photos img", 20), ("d budget", 5), ("写", 20), ("zzz", 20), ("report", 0), ("c:", 4)];
+
+    /// <summary>A list of paths as a snapshot file holds it, with the lines a reader has to skip.</summary>
+    private static string[] Lines(Random random)
+    {
+        string[] folders = [@"C:\Projects\Report 2025", @"D:\Photos\Área", @"D:\Work\budget", @"C:\写真", "E:/mixed/slashes"];
+        string[] names = ["report", "Report final", "IMG_0412", "budget 2", "Área notes", "readme", "写真 1", "r e p o r t"];
+        string[] ends = [".txt", ".pdf", ".jpg", "", @"\", "/"];
+        IEnumerable<string> paths = Enumerable.Range(0, 200).Select(i =>
+            $@"{folders[random.Next(folders.Length)]}\{names[random.Next(names.Length)]}{(random.Next(3) == 0 ? "" : $" {i}")}{ends[random.Next(ends.Length)]}");
+        return ["# a comment", "", "   ", @"C:\", "D:/", @"  C:\spaced out\report.txt  ", @"C:\Users\\", .. paths];
+    }
+
+    private static object Found(string[] lines, string query, int limit)
+    {
+        PriorityEvaluator.Initialize(new FileSearchPriorities());
+        return new
+        {
+            query,
+            limit,
+            rows = EntryStore.FromLines(lines).Search(query, limit)
+                .Select(row => new object[] { row.Entry.Path, row.Score, row.Entry.IsDirectory, row.NamePositions }),
+        };
     }
 
     private static void Section<T>(TextWriter text, string name, IEnumerable<T> inputs, Func<T, object> describe, bool last = false)

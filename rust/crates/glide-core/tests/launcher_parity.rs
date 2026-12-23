@@ -7,8 +7,10 @@ use std::sync::atomic::AtomicBool;
 use glide_core::editor::LineEditor;
 use glide_core::path_list::PathList;
 use glide_core::placement::{self, Rect};
-use glide_core::settings::{Placement, Settings};
+use glide_core::priority::Priorities;
+use glide_core::settings::{FileSearch, Placement, Settings};
 use glide_core::shortcut::Shortcut;
+use glide_core::store::Store;
 use glide_core::{accent, browse, calculator, commands};
 use serde::Deserialize;
 
@@ -25,6 +27,8 @@ struct Cases {
     lists: Vec<ListCase>,
     names: Vec<String>,
     folder: Vec<Listing>,
+    lines: Vec<String>,
+    store: Vec<Found>,
 }
 
 #[derive(Deserialize)]
@@ -105,6 +109,13 @@ struct Resaved {
 struct ListCase {
     steps: Vec<String>,
     saved: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Found {
+    query: String,
+    limit: usize,
+    rows: Vec<(String, i32, bool, Vec<u32>)>,
 }
 
 #[derive(Deserialize)]
@@ -310,5 +321,18 @@ fn a_folder_is_listed_the_same() {
             })
             .collect();
         assert_eq!(rows, case.rows, "{:?}, {}", case.filter, case.limit);
+    }
+}
+
+#[test]
+fn paths_in_memory_are_found_the_same() {
+    let store = Store::parse(&CASES.lines.join("\r\n"));
+    let priorities = Priorities::new(&FileSearch::default());
+
+    for case in &CASES.store {
+        let rows = store.search(&case.query, case.limit, &priorities);
+        let rows: Vec<_> =
+            rows.into_iter().map(|row| (row.path, row.score, row.is_directory, row.positions)).collect();
+        assert_eq!(rows, case.rows, "{:?}, {}", case.query, case.limit);
     }
 }

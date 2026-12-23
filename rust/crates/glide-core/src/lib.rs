@@ -24,5 +24,6 @@ mod replace;
 pub mod scorer;
 pub mod settings;
 pub mod shortcut;
+pub mod store;
 pub mod text;
 mod text_tables;
