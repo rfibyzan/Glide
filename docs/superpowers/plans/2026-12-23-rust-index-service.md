@@ -89,7 +89,7 @@
 
 ### Task 5: Proof on real volumes, CI, documents
 
-- [ ] `scripts/verify-service.ps1`: one capture of a real MFT, both builders, same bytes; then a live Rust build against it, reporting paths only one has. Run it on the owner's machine and record the time and memory.
+- [x] `scripts/verify-service.ps1`: one capture of a real MFT, both builders, same bytes; then a live Rust build against it, reporting paths only one has. Run it on the owner's machine and record the time and memory.
 - [ ] CI: the runner is elevated, so the job `service` runs `verify-service.ps1` on its own volumes and the smoke script with the C# and the Rust service. Written; not yet run.
 - [ ] Update `docs/index.md`, `docs/performance.md`, `PROGRESS.md`, `README.md`.
 - [ ] Commit. The swap on the owner's machine is a separate step that they approve and run.

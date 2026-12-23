@@ -24,7 +24,7 @@ the one in use until a stage replaces a part of it.
 | Stage | State |
 |---|---|
 | 1. Search engine (`rust/`, program `glide-rs`) | Done: same results as C#, see `docs/performance.md` |
-| 2. Index service (`rust/crates/glide-service`) | Written: same files as C# from the same records. Before it replaces the C# service it has to pass `scripts\verify-service.ps1` on real volumes |
+| 2. Index service (`rust/crates/glide-service`) | Written, and passes `scripts\verify-service.ps1` on the real volumes, see `docs/performance.md`. Not installed yet: the C# service is still the one in use |
 | 3. Launcher | Open; includes the decision on a glass background |
 | 4. Options window, removal of the C# code | Open |
 
