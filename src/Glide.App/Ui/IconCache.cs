@@ -24,7 +24,11 @@ internal sealed unsafe class IconCache : IDisposable
         ".exe", ".lnk", ".ico", ".url", ".appref-ms", ".msc", ".cpl", ".scr",
     };
 
+    /// <summary>Set unless a warm-up is still waiting for its first icon.</summary>
+    private static readonly ManualResetEventSlim FirstIconDone = new(initialState: true);
+
     private readonly Dictionary<string, IntPtr> _icons = new(StringComparer.OrdinalIgnoreCase);
+    private bool _waitedForWarmUp;
 
     /// <summary>The shell's small icon for the path; every caller draws the small size.</summary>
     public IntPtr Get(string path, bool isDirectory)
@@ -39,6 +43,14 @@ internal sealed unsafe class IconCache : IDisposable
         if (_icons.Count >= MaxIcons)
         {
             Clear();
+        }
+
+        // While the shell gets ready for one thread, it tells another that all
+        // went well and hands it no icon. The limit is for a shell that hangs.
+        if (!_waitedForWarmUp)
+        {
+            _waitedForWarmUp = true;
+            _ = FirstIconDone.Wait(TimeSpan.FromSeconds(1));
         }
 
         var info = default(ShFileInfo);
@@ -82,6 +94,8 @@ internal sealed unsafe class IconCache : IDisposable
         // share or a removed USB drive can wait for seconds.
         string[] sample = [.. paths.Where(HistoryStore.IsOnFixedDrive).Take(VisibleWarmUp)];
 
+        FirstIconDone.Reset();
+
         var thread = new Thread(() =>
         {
             int initialized = CoInitializeEx(IntPtr.Zero, CoinitApartmentThreaded);
@@ -108,6 +122,8 @@ internal sealed unsafe class IconCache : IDisposable
                     {
                         UiNative.DestroyIcon(info.Icon);
                     }
+
+                    FirstIconDone.Set();
                 }
             }
             catch (Exception ex)
@@ -117,6 +133,8 @@ internal sealed unsafe class IconCache : IDisposable
             }
             finally
             {
+                FirstIconDone.Set();
+
                 if (initialized >= 0)
                 {
                     CoUninitialize();
