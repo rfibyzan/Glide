@@ -2,19 +2,54 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::sync::atomic::AtomicBool;
 
+use glide_core::index::search;
 use glide_core::intent::{self, Intent, Kind};
-use glide_core::settings::Settings;
-use glide_core::{matcher, query, text};
+use glide_core::priority::Priorities;
+use glide_core::scorer::SearchResult;
+use glide_core::settings::{FileSearch, Settings};
+use glide_core::{matcher, query, recent, text};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
 struct Cases {
+    priorities: PriorityCase,
     folders: Vec<String>,
     terms: Vec<TermCase>,
     matcher: Vec<MatcherCase>,
     intents: Vec<IntentCase>,
+    searches: Vec<SearchCase>,
+    recent: Vec<String>,
+    boosted: Vec<BoostedCase>,
 }
+
+#[derive(Deserialize)]
+struct PriorityCase {
+    high: Vec<String>,
+    normal: Vec<String>,
+    rarely: Vec<String>,
+    excluded: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct SearchCase {
+    volumes: Vec<String>,
+    query: String,
+    limit: usize,
+    rows: Vec<Row>,
+}
+
+#[derive(Deserialize)]
+struct BoostedCase {
+    query: String,
+    scan: usize,
+    limit: usize,
+    rows: Vec<Row>,
+}
+
+/// Path, score, whether it is a folder, highlighted positions.
+type Row = (String, i32, bool, Vec<u32>);
 
 #[derive(Deserialize)]
 struct TermCase {
@@ -122,5 +157,65 @@ fn intent_cases() {
         assert_eq!(intent.web_url, case.url, "{:?}", case.query);
         assert_eq!(intent.folder, case.folder, "{:?}", case.query);
         assert_eq!(constraints, case.constraints, "{:?}", case.query);
+    }
+}
+
+fn priorities() -> Priorities {
+    Priorities::new(&FileSearch {
+        high_priority_paths: CASES.priorities.high.clone(),
+        normal_priority_paths: CASES.priorities.normal.clone(),
+        rarely_used_paths: CASES.priorities.rarely.clone(),
+        do_not_index_paths: CASES.priorities.excluded.clone(),
+    })
+}
+
+fn search(volumes: &[&str], query: &str, limit: usize) -> Vec<SearchResult> {
+    let intent = parse(query);
+    let indexes: Vec<_> = volumes.iter().map(|volume| shared(&format!("index-{volume}.gidx"))).collect();
+
+    search::search(
+        &indexes,
+        &intent.text,
+        limit,
+        intent.constraints.as_ref(),
+        &priorities(),
+        &AtomicBool::new(false),
+    )
+    .expect("the shared index")
+}
+
+fn rows(results: Vec<SearchResult>) -> Vec<Row> {
+    results.into_iter().map(|row| (row.path, row.score, row.is_directory, row.positions)).collect()
+}
+
+#[test]
+fn search_cases() {
+    assert!(CASES.searches.len() > 80);
+
+    for case in &CASES.searches {
+        let volumes: Vec<_> = case.volumes.iter().map(String::as_str).collect();
+        assert_eq!(
+            rows(search(&volumes, &case.query, case.limit)),
+            case.rows,
+            "{:?} in {volumes:?}",
+            case.query
+        );
+    }
+}
+
+#[test]
+fn recent_cases() {
+    for case in &CASES.boosted {
+        let intent = parse(&case.query);
+        let boosted = recent::apply(
+            search(&["c", "d"], &case.query, case.scan),
+            &CASES.recent,
+            &intent.text,
+            case.limit,
+            intent.constraints.as_ref(),
+            &priorities(),
+        );
+
+        assert_eq!(rows(boosted), case.rows, "{:?}", case.query);
     }
 }

@@ -19,3 +19,7 @@ windows = "0.101"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+# The tests scan indexes of tens of thousands of paths.
+[profile.dev]
+opt-level = 1

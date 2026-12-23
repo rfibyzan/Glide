@@ -3,10 +3,15 @@
 //! `tests/Glide.Parity` holds it to that.
 
 pub mod constraints;
+pub mod folders;
+pub mod history;
+pub mod index;
 pub mod intent;
 pub mod matcher;
 pub mod priority;
 pub mod query;
+pub mod recent;
+pub mod scorer;
 pub mod settings;
 pub mod text;
 mod text_tables;
