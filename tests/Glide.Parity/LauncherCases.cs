@@ -47,7 +47,7 @@ internal static class LauncherCases
         """{ "fileSearch": { "hideSystemAndHidden": false, "highPriorityPaths": ["D:\\Área <1> & 'b'", "C:\\写真\\😀"], "normalPriorityPaths": ["%userprofile%\\AppData\\Roaming\\Microsoft\\Windows", "x"], "rarelyUsedPaths": [], "rarelyUsedPatterns": ["^a+$"], "doNotIndexPaths": null } }""",
         """{ "searchFilters": [null, { "keyword": " " }, { "keyword": " log: ", "name": "Logs", "extensions": ["log"], "filesOnly": true }, { "keyword": "x::", "name": null, "extensions": null }], "webSearches": [] }""",
         """{ "webSearches": [null, { "keyword": "x", "name": "X", "url": "https://no-placeholder" }, { "keyword": " so ", "name": " ", "url": "https://so/{query}?a=1&b=\"2\"" }], "searchFilters": [] }""",
-        """{ "customCommands": [null, { "title": "", "target": "a" }, { "title": "Notes", "target": "C:\\Notes\\a.txt", "arguments": null }, { "title": "Tab\there", "target": "`x`\u007f\u0001\r\n", "arguments": "--a \"b\"" }] }""",
+        """{ "customCommands": [null, { "title": "", "target": "a" }, { "title": "Notes", "target": "C:\\Notes\\a.txt", "arguments": null }, { "title": "Tab\there", "target": "`x`\u007f\u0001\u001f\r\n", "arguments": "--a \"b\"" }] }""",
         """{ "openFolderWith": { "path": "C:\\Tools\\fm.exe", "arguments": " " }, "layout": { "launcher": { "custom": true, "x": 1.5, "y": -2, "width": 100, "rows": 50 }, "explorerBar": { "x": 0.25, "y": 1, "width": 9000, "rows": 1 }, "dialogBar": null } }""",
         """{ "layout": { "dialogBar": { "custom": true, "x": 0.3333333333333333, "y": 0.1, "width": 640, "rows": 4, "inside": true } }, "openFolderWith": { "path": null, "arguments": "/x \"%1\"" } }""",
         """{ "theme": "light", "theme": "dark" }""",

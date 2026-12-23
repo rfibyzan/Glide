@@ -25,7 +25,7 @@ the one in use until a stage replaces a part of it.
 |---|---|
 | 1. Search engine (`rust/`, program `glide-rs`) | Done: same results as C#, see `docs/performance.md` |
 | 2. Index service (`rust/crates/glide-service`) | Done, and in daily use since 2026-12-23: `artifacts\service\glide-rs.exe`. The way back is `artifacts\publish\glide.exe --service-install`, elevated |
-| 3. Launcher | Open; includes the decision on a glass background |
+| 3. Launcher | Under way: its logic is ported (settings, lists, sums, commands, folders, shortcuts, placement, text box). Next are the window, tray and hooks, and the decision on a glass background |
 | 4. Options window, removal of the C# code | Open |
 
 - `tests/Glide.Parity` runs the C# engine and writes the cases the Rust tests

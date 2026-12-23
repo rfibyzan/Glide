@@ -36,28 +36,28 @@
 
 ### Task 1: Cases, and the modules that only compute
 
-**Produces:** `calculator::answer(query: &str) -> Option<String>`; `commands::{Command { title, target, keywords, arguments }, built_in() -> Vec<Command>, matching<'a>(query: &str, commands: &'a [Command]) -> Vec<&'a Command>, SETTINGS, EXIT}`; `shortcut::{Shortcut { modifiers: u32, key: u32 }, Shortcut::parse(modifiers: &[String], key: &str) -> Option<Self>, FromStr, Display}`; `placement::{Box, place, capture, launcher, inside, input_at_bottom, below, fit_rows, clamp_x, clamp_top, clamp_bottom}`; `accent::{Accent { name, label, dark, light }, ALL, find(&str) -> &'static Accent, mix(over: u32, under: u32, amount: f64) -> u32}`; `editor::LineEditor`.
+**Produces:** `calculator::answer(query: &str) -> Option<String>`; `commands::{Command { title, target, keywords, arguments }, built_in() -> Vec<Command>, matching<'a>(query: &str, commands: &'a [Command]) -> Vec<&'a Command>, SETTINGS, EXIT}`; `shortcut::{Shortcut { modifiers: u32, key: u32 }, Shortcut::new(modifiers, key) -> Option<Self>, Shortcut::from_spec(&str) -> Option<Self>, Display}`; `placement::{Rect, place, capture, launcher, inside, input_at_bottom, below, fit_rows, clamp_x, clamp_top, clamp_bottom}`; `accent::{Accent { name, label, dark, light }, ALL, find(&str) -> &'static Accent, mix(over: u32, under: u32, amount: f64) -> u32}`; `editor::LineEditor`.
 
-- [ ] `Glide.Parity generate` writes `launcher.json` with a section per module: inputs and C#'s answers, seeded random ones for placement and the text box.
-- [ ] `launcher_parity.rs` replays each section. Fails to compile; implement; passes.
-- [ ] Tests: `half_a_pair_is_never_split_or_kept_out_of_place`, `nonsense_is_no_shortcut`.
+- [x] `Glide.Parity generate` writes `launcher.json` with a section per module: inputs and C#'s answers, seeded random ones for placement and the text box.
+- [x] `launcher_parity.rs` replays each section. Fails to compile; implement; passes.
+- [x] Tests: `half_a_pair_is_never_split_or_kept_out_of_place`, `nonsense_is_no_shortcut`.
 
 ### Task 2: Files of the user's
 
 **Produces:** `settings::Settings` with every field of `AppSettings`, `Settings::{load(&Path), load_or_create(&Path), parse(&str), save(&self, &Path) -> io::Result<()>, tidy(self) -> Self}`; `path_list::PathList::{load(&Path), items(), contains(&str), add(&str) -> io::Result<()>, remove(&str) -> io::Result<()>}` for history and bookmarks; `drives::{is_fixed(&str), is_known_missing(&str), is_known_directory(&str)}`.
 
-- [ ] Sections `settings` (file in, file out) and `lists` (steps, file out) in `launcher.json`; replayed byte for byte.
-- [ ] Tests: `a_broken_file_is_kept_beside_the_defaults`, `a_save_that_fails_leaves_the_old_file`.
+- [x] Sections `settings` (file in, file out) and `lists` (steps, file out) in `launcher.json`; replayed byte for byte.
+- [x] Tests: `a_broken_file_is_kept_beside_the_defaults`, `a_save_that_fails_leaves_the_old_file`.
 
 ### Task 3: Listing a folder
 
 **Produces:** `browse::list(folder: &str, filter: &str, limit: usize, show_hidden: bool, cancel: &AtomicBool) -> Result<Vec<SearchResult>, SearchError>`.
 
-- [ ] Section `folder`: invented names, filters and limits, with C#'s rows from a real temporary folder. The Rust test makes the same folder.
-- [ ] Tests: hidden files, a folder that is missing, a cancelled listing.
+- [x] Section `folder`: invented names, filters and limits, with C#'s rows from a real temporary folder. The Rust test makes the same folder.
+- [x] Tests: hidden files, a folder that is missing, a cancelled listing.
 
 ### Task 4: Proof
 
-- [ ] Break each module on purpose; the tests notice.
+- [x] Break each module on purpose; the tests notice.
 - [ ] CI passes unchanged: it runs the generator and fails when `rust/` differs.
-- [ ] `PROGRESS.md`; commit.
+- [x] `PROGRESS.md`; commit.
