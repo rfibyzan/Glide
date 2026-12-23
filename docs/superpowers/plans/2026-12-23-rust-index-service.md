@@ -54,11 +54,11 @@
 
 **Produces:** `usn::{Record { id, parent, attributes, reason, .. }, records(&[u8]) -> impl Iterator<Item = Record>, number(u64) -> u64, ROOT}`; `replace::Replacement::{create(&Path) -> io::Result<Self>, commit(self) -> io::Result<()>}`; `writer::IndexWriter::{create(&Path), write(&str, bool), finish(self) -> io::Result<u32>}`; `builder::build(index: &Path, root: &str, quiet_folder: Option<&str>, read: &mut dyn FnMut(&mut dyn FnMut(&[u8]) -> io::Result<()>) -> io::Result<()>) -> io::Result<Built { entries, records, directories, quiet }>`.
 
-- [ ] `Glide.Parity generate` also writes `records.bin` (blocks of records, each after its length as u32), `records.gidx` and `records.json` (counts and quiet ids): the awkward cases and a random tree from `IndexBuilderTests`.
-- [ ] `service_parity.rs::the_same_records_make_the_same_index` compares bytes, counts and quiet ids. Fails to compile; implement; passes.
-- [ ] Tests: a read that fails in either pass leaves the old index and no `.tmp`; an index held open by a reader is replaced; a name of 40,000 bytes and a path of 20,000 characters.
-- [ ] `examples/build.rs from-index` makes records from a real index and `build` turns them back: the same file. Record time and peak memory of both builders.
-- [ ] Commit.
+- [x] `Glide.Parity generate` also writes `records.bin` (blocks of records, each after its length as u32), `records.gidx` and `records.json` (counts and quiet ids): the awkward cases and a random tree from `IndexBuilderTests`.
+- [x] `service_parity.rs::the_same_records_make_the_same_index` compares bytes, counts and quiet ids. Fails to compile; implement; passes.
+- [x] Tests: a read that fails in either pass leaves the old index and no `.tmp`; an index held open by a reader is replaced; a name of 40,000 bytes and a path of 20,000 characters.
+- [x] `examples/build.rs from-index` makes records from a real index and `build` turns them back: the same file. Record time and peak memory of both builders.
+- [x] Commit.
 
 ### Task 2: Change filter, delta writing, recorder
 

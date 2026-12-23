@@ -25,6 +25,18 @@ pub struct Header {
     pub records_length: u64,
 }
 
+impl Header {
+    pub fn to_bytes(self) -> [u8; HEADER_SIZE] {
+        let mut bytes = [0; HEADER_SIZE];
+        bytes[..8].copy_from_slice(MAGIC);
+        bytes[8..12].copy_from_slice(&VERSION.to_le_bytes());
+        bytes[12..16].copy_from_slice(&self.count.to_le_bytes());
+        bytes[24..32].copy_from_slice(&self.records_offset.to_le_bytes());
+        bytes[32..].copy_from_slice(&self.records_length.to_le_bytes());
+        bytes
+    }
+}
+
 /// Opens an index for reading while leaving the service free to replace it.
 pub fn open(path: &Path) -> io::Result<File> {
     OpenOptions::new()
