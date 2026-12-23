@@ -197,13 +197,17 @@ waits 800 ms after the window appears so the first press does not race
 `RegisterHotKey`.
 
 Glide is moving to Rust in stages (see `PROGRESS.md`). The search engine and the
-index service are written; the program you install is still the C# one:
+index service are done, the launcher is still the C# one:
 
 ```
 cd rust
 cargo test
 cargo run --release -p glide-rs -- --search report
 ```
+
+Either program can be the index service, and `--service-install` of one takes over
+from the other. Copy `glide-rs.exe` out of `rust\target` first: a running service
+locks its file, and the next build could not replace it.
 
 Requires the .NET 10 SDK. NativeAOT publishing needs the MSVC build tools on the
 machine that publishes. With Visual Studio 18, its `vcvarsall.bat` calls

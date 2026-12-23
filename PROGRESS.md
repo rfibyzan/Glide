@@ -24,7 +24,7 @@ the one in use until a stage replaces a part of it.
 | Stage | State |
 |---|---|
 | 1. Search engine (`rust/`, program `glide-rs`) | Done: same results as C#, see `docs/performance.md` |
-| 2. Index service (`rust/crates/glide-service`) | Written, and passes `scripts\verify-service.ps1` on the real volumes, see `docs/performance.md`. Not installed yet: the C# service is still the one in use |
+| 2. Index service (`rust/crates/glide-service`) | Done, and in daily use since 2026-12-23: `artifacts\service\glide-rs.exe`. The way back is `artifacts\publish\glide.exe --service-install`, elevated |
 | 3. Launcher | Open; includes the decision on a glass background |
 | 4. Options window, removal of the C# code | Open |
 
@@ -254,25 +254,14 @@ not a blank window.
    returns Win32 1409 on this machine while Listary (`Listary.exe`,
    `Listary.Service.exe`, `ListaryHookHost32/64.exe`) is running. Close or rebind
    Listary, then run `glide` with no `--hotkey` and confirm the hotkey works.
-2. **Live USN enumeration and service install/uninstall.** The development shell
-   is not elevated (`admin=False`), and opening `\\.\C:` fails with Win32 error 5.
-   The USN code paths are covered by unit tests against synthetic records
-   (`tests/Glide.Core.Tests/UsnTests.cs`), never against a live journal.
-   To close this, from an elevated prompt:
-   ```
-   artifacts\publish\glide.exe --service-install
-   artifacts\publish\glide.exe --service-console   # watch one rebuild
-   ```
-   Then confirm `%ProgramData%\Glide\index-C.gidx` exists and `glide` finds it with
-   no arguments.
-3. **Real-drive index size and latency.** Benchmarks use synthetic 50-byte paths,
+2. **Real-drive index size and latency.** Benchmarks use synthetic 50-byte paths,
    but real paths average ~70 bytes, so a 1M-entry index is realistically
    70–90 MB, and 1M-path latency may rise to 30–40 ms. Re-measure with
    `glide --index-bench "%ProgramData%\Glide\index-C.gidx"` on real data.
-4. **No autostart story yet.** The service is installable but nothing creates a
+3. **No autostart story yet.** The service is installable but nothing creates a
    Start-menu shortcut, starts the launcher at logon, or restarts the service
    automatically.
-5. **The actions menu and calculator were not driven by the smoke script.**
+4. **The actions menu and calculator were not driven by the smoke script.**
    They are covered by unit tests (`CalculatorTests`, `BookmarkStoreTests`) and
    by reading the code, but no synthetic right-click or `2+3` query was posted to
    the real window.

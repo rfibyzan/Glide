@@ -51,12 +51,13 @@ Windows reading the MFT. The Rust service took 2,419 ms for D:, and the installe
 service 2,396 ms a few minutes earlier.
 
 Reading both volumes itself, the Rust program peaked at 32 MB. The installed C#
-service had peaked at 40 MB since it was started, and used 6 MB between rebuilds.
-How much the Rust service uses between rebuilds is not measured yet.
+service had peaked at 40 MB since it was started, and used 6 MB between rebuilds. The
+Rust service that replaced it peaked at 33 MB and uses 1.4 MB between rebuilds.
 
 The Rust service loop on D: found a new file, a renamed file, a file in a new folder
 and a deleted folder tree after about 2 seconds each. A stop in the middle of a
-rebuild left the old index in place and no unfinished file.
+rebuild left the old index in place and no unfinished file. On a CI runner such a stop
+took 0.3 s, and 6.4 s with the C# service, which finishes the rebuild first.
 
 ## The C# engine
 
