@@ -7,9 +7,10 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use glide_core::index::{file, search};
+use glide_core::path_list::PathList;
 use glide_core::priority::Priorities;
 use glide_core::settings::{FileSearch, Settings};
-use glide_core::{folders, history, intent, recent};
+use glide_core::{folders, intent, recent};
 
 const USAGE: &str = "\
 glide-rs --search <query>        search the installed indexes as the window does
@@ -67,7 +68,8 @@ fn run_search(query: &str) -> Result<ExitCode> {
 
     let settings =
         folders::user_file("settings.json").map_or_else(Settings::default, |path| Settings::load(&path));
-    let opened = folders::user_file("history.json").map_or_else(Vec::new, |path| history::load(&path));
+    let opened = folders::user_file("history.json").map(|path| PathList::load(&path));
+    let opened = opened.as_ref().map_or(&[][..], PathList::items);
     let priorities = Priorities::new(&settings.file_search);
     let started = Instant::now();
 
@@ -78,7 +80,7 @@ fn run_search(query: &str) -> Result<ExitCode> {
     let found =
         search::search(&indexes, &intent.text, 100, constraints, &priorities, &AtomicBool::new(false))?;
 
-    for row in recent::apply(found, &opened, &intent.text, 10, constraints, &priorities) {
+    for row in recent::apply(found, opened, &intent.text, 10, constraints, &priorities) {
         println!("  {:>6}  {}", row.score, row.path);
     }
 

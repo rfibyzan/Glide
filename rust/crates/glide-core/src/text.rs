@@ -33,6 +33,10 @@ pub fn is_lower(unit: u16) -> bool {
     contains(&LOWER_CASE, unit)
 }
 
+pub fn is_space(unit: u16) -> bool {
+    char::from_u32(unit.into()).is_some_and(char::is_whitespace)
+}
+
 /// Lower-cases a whole string, letters outside the basic plane included.
 pub fn lower(text: &str) -> String {
     text.chars().map(|c| mapped_char(&TO_LOWER, c)).collect()

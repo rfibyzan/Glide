@@ -166,6 +166,7 @@ fn priorities() -> Priorities {
         normal_priority_paths: CASES.priorities.normal.clone(),
         rarely_used_paths: CASES.priorities.rarely.clone(),
         do_not_index_paths: CASES.priorities.excluded.clone(),
+        ..FileSearch::default()
     })
 }
 

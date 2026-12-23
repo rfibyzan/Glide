@@ -7,7 +7,6 @@ mod directories;
 pub mod file;
 pub mod quiet;
 mod reader;
-mod replace;
 pub mod search;
 pub mod usn;
 mod writer;

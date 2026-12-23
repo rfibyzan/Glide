@@ -1,28 +1,88 @@
-//! The parts of `settings.json` a search needs. Reading only: the launcher
-//! still writes the file.
+//! `settings.json`. Whatever is missing, or `null`, has its default; whatever
+//! a hand edit got wrong is put right on loading.
 
-use std::io;
+use std::io::{self, ErrorKind};
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, Serializer};
+use serde_json::Value;
 
-use crate::text;
+use crate::{accent, json, text};
 
+pub const MOST_ROWS: i32 = 9;
+pub const FEWEST_ROWS: i32 = 3;
+pub const DEFAULT_LAUNCHER_WIDTH: i32 = 680;
+pub const MIN_LAUNCHER_WIDTH: i32 = 480;
+pub const MIN_BAR_WIDTH: i32 = 300;
+pub const MAX_WIDTH: i32 = 1600;
+
+// The order of the fields is their order in the file.
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Settings {
+    pub hotkey: Hotkey,
+    pub theme: Theme,
+    /// The name of one of [`accent::ALL`].
+    pub accent: String,
+    pub show_tray_icon: bool,
+    pub hide_when_losing_focus: bool,
+    pub max_results: i32,
     pub file_search: FileSearch,
+    pub integration: Integration,
     pub search_filters: Vec<SearchFilter>,
     pub web_searches: Vec<WebSearch>,
+    pub custom_commands: Vec<CustomCommand>,
+    pub open_folder_with: OpenFolderWith,
+    pub layout: Layout,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase", from = "String")]
+pub enum Theme {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Hotkey {
+    pub modifiers: Vec<String>,
+    pub key: String,
+    /// Pressing it while Glide is open hides Glide.
+    pub press_again_hides: bool,
+    pub disable_in_full_screen: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct FileSearch {
+    pub hide_system_and_hidden: bool,
     pub high_priority_paths: Vec<String>,
     pub normal_priority_paths: Vec<String>,
     pub rarely_used_paths: Vec<String>,
+    pub rarely_used_patterns: Vec<String>,
     pub do_not_index_paths: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Integration {
+    pub enable_file_dialog_integration: bool,
+    pub enable_quick_switch: bool,
+    /// Takes an open or save dialog to the folder of the last Explorer window.
+    pub quick_switch_hotkey: String,
+    pub explorer_type_to_search: bool,
+    pub dialog_type_to_search: bool,
+    /// A search bar under every open or save dialog.
+    pub dialog_search_bar: bool,
+}
+
 /// A filter typed as `keyword:`, for example `doc: budget`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct SearchFilter {
     pub keyword: String,
     pub name: String,
@@ -33,21 +93,69 @@ pub struct SearchFilter {
 
 /// A web search typed as `keyword terms`; `{query}` in the URL marks where the
 /// terms go.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct WebSearch {
     pub keyword: String,
     pub name: String,
     pub url: String,
 }
 
+/// A command of the user's, offered among the results.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CustomCommand {
+    pub title: String,
+    pub target: String,
+    pub arguments: String,
+}
+
+/// A file manager to use instead of Explorer; `%1` in its arguments is the
+/// folder. No path means Explorer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OpenFolderWith {
+    pub path: String,
+    pub arguments: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Layout {
+    pub launcher: Placement,
+    pub explorer_bar: Placement,
+    pub dialog_bar: Placement,
+}
+
+/// Where a window opens and how big it is. Sizes are pixels at 100% scaling.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Placement {
+    /// Whether `x` and `y` count, instead of Glide's own spot for the window.
+    pub custom: bool,
+    /// The spot as shares of the room around the window, so that it survives
+    /// another resolution: 0 is the left or top edge, 1 the right or bottom.
+    #[serde(serialize_with = "share")]
+    pub x: f64,
+    #[serde(serialize_with = "share")]
+    pub y: f64,
+    /// 0 for the default.
+    pub width: i32,
+    /// The most rows of a bar; 0 for as many as fit.
+    pub rows: i32,
+    /// The dialog bar only: over the dialog's list instead of under the dialog.
+    pub inside: bool,
+}
+
 impl Settings {
-    /// Reads the file. One that is missing or broken means the defaults, and is
-    /// left as it is.
+    /// Reads the file. One that is missing or broken means the defaults. A
+    /// broken one is kept as `settings.json.bad`, because the next save would
+    /// lose what a typo made unreadable.
     pub fn load(path: &Path) -> Self {
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                if error.kind() != io::ErrorKind::NotFound {
+                if error.kind() != ErrorKind::NotFound {
                     eprintln!("Glide: error loading settings, using defaults: {error}");
                 }
 
@@ -57,156 +165,222 @@ impl Settings {
 
         Self::parse(&String::from_utf8_lossy(&bytes)).unwrap_or_else(|error| {
             eprintln!("Glide: settings are not valid JSON, using defaults: {error}");
+            let mut kept = path.as_os_str().to_owned();
+            kept.push(".bad");
+
+            if let Err(error) = std::fs::copy(path, kept) {
+                eprintln!("Glide: could not keep a copy of the broken settings: {error}");
+            }
+
             Self::default()
         })
     }
 
+    /// [`Self::load`], and writes the defaults where there is no file, so that
+    /// there is something to edit.
+    pub fn load_or_create(path: &Path) -> Self {
+        let settings = Self::load(path);
+
+        if !path.exists()
+            && let Err(error) = settings.save(path)
+        {
+            eprintln!("Glide: error saving settings: {error}");
+        }
+
+        settings
+    }
+
     pub fn parse(json: &str) -> serde_json::Result<Self> {
-        let stored: Option<Stored> = serde_json::from_str(json.trim_start_matches('\u{feff}'))?;
-        Ok(stored.unwrap_or_default().into())
+        match without_nulls(serde_json::from_str(json.trim_start_matches('\u{feff}'))?) {
+            Value::Null => Ok(Self::default()),
+            value => Ok(serde_json::from_value::<Self>(value)?.tidy()),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        json::save(path, self)
+    }
+
+    /// Drops entries that cannot work and brings the rest into range. Loading
+    /// does this; values edited in a window need it before they are used.
+    pub fn tidy(mut self) -> Self {
+        // Before v0.6.1 the default listed all of Microsoft\Windows, which
+        // includes Recent and lifted every shortcut there. Only the Start Menu
+        // was meant.
+        for path in &mut self.file_search.normal_priority_paths {
+            if text::eq_ignore_case(path, r"%USERPROFILE%\AppData\Roaming\Microsoft\Windows") {
+                *path = START_MENU.to_owned();
+            }
+        }
+
+        self.accent = accent::find(&self.accent).name.to_owned();
+        self.max_results = if self.max_results <= 0 { MOST_ROWS } else { self.max_results.min(MOST_ROWS) };
+
+        self.search_filters.retain_mut(|filter| {
+            filter.keyword = filter.keyword.trim().trim_end_matches(':').to_owned();
+            or_else(&mut filter.name, &filter.keyword);
+            !filter.keyword.is_empty()
+        });
+
+        self.web_searches.retain_mut(|search| {
+            search.keyword = search.keyword.trim().to_owned();
+            or_else(&mut search.name, &search.keyword);
+            !search.keyword.is_empty() && search.url.contains("{query}")
+        });
+
+        self.custom_commands.retain(|command| !is_blank(&command.title) && !is_blank(&command.target));
+        or_else(&mut self.open_folder_with.arguments, &OpenFolderWith::default().arguments);
+
+        self.layout.launcher.tidy(MIN_LAUNCHER_WIDTH);
+        self.layout.explorer_bar.tidy(MIN_BAR_WIDTH);
+        self.layout.dialog_bar.tidy(MIN_BAR_WIDTH);
+        self
     }
 }
 
+impl Placement {
+    fn tidy(&mut self, min_width: i32) {
+        if self.width != 0 {
+            self.width = self.width.clamp(min_width, MAX_WIDTH);
+        }
+
+        if self.rows != 0 {
+            self.rows = self.rows.clamp(FEWEST_ROWS, MOST_ROWS);
+        }
+
+        for share in [&mut self.x, &mut self.y] {
+            *share = if share.is_finite() { share.clamp(0.0, 1.0) } else { 0.5 };
+        }
+    }
+}
+
+impl From<String> for Theme {
+    fn from(name: String) -> Self {
+        match &*name {
+            "dark" => Self::Dark,
+            "light" => Self::Light,
+            _ => Self::System,
+        }
+    }
+}
+
+fn is_blank(text: &str) -> bool {
+    text.trim().is_empty()
+}
+
+fn or_else(text: &mut String, default: &str) {
+    if is_blank(text) {
+        *text = default.to_owned();
+    }
+}
+
+fn without_nulls(value: Value) -> Value {
+    match value {
+        Value::Array(items) => items.into_iter().filter(|item| !item.is_null()).map(without_nulls).collect(),
+        Value::Object(fields) => fields
+            .into_iter()
+            .filter(|(_, value)| !value.is_null())
+            .map(|(name, value)| (name, without_nulls(value)))
+            .collect(),
+        other => other,
+    }
+}
+
+/// Writes 1 and not 1.0, as .NET does.
+fn share<S: Serializer>(share: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    if share.fract() == 0.0 {
+        serializer.serialize_i64(*share as i64)
+    } else {
+        serializer.serialize_f64(*share)
+    }
+}
+
+const START_MENU: &str = r"%APPDATA%\Microsoft\Windows\Start Menu";
+
 impl Default for Settings {
     fn default() -> Self {
-        Stored::default().into()
+        Self {
+            hotkey: Hotkey::default(),
+            theme: Theme::default(),
+            accent: accent::ALL[0].name.to_owned(),
+            show_tray_icon: true,
+            hide_when_losing_focus: true,
+            max_results: MOST_ROWS,
+            file_search: FileSearch::default(),
+            integration: Integration::default(),
+            search_filters: default_filters(),
+            web_searches: default_web_searches(),
+            custom_commands: Vec::new(),
+            open_folder_with: OpenFolderWith::default(),
+            layout: Layout::default(),
+        }
+    }
+}
+
+impl Default for Hotkey {
+    fn default() -> Self {
+        Self {
+            modifiers: owned(&["Ctrl", "Shift", "Alt"]),
+            key: "/".to_owned(),
+            press_again_hides: true,
+            disable_in_full_screen: true,
+        }
     }
 }
 
 impl Default for FileSearch {
     fn default() -> Self {
-        StoredFileSearch::default().into()
-    }
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-struct Stored {
-    file_search: Option<StoredFileSearch>,
-    search_filters: Option<Vec<Option<StoredFilter>>>,
-    web_searches: Option<Vec<Option<StoredWebSearch>>>,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-struct StoredFileSearch {
-    high_priority_paths: Option<Vec<Option<String>>>,
-    normal_priority_paths: Option<Vec<Option<String>>>,
-    rarely_used_paths: Option<Vec<Option<String>>>,
-    do_not_index_paths: Option<Vec<Option<String>>>,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-struct StoredFilter {
-    keyword: Option<String>,
-    name: Option<String>,
-    extensions: Option<Vec<Option<String>>>,
-    folders_only: bool,
-    files_only: bool,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-struct StoredWebSearch {
-    keyword: Option<String>,
-    name: Option<String>,
-    url: Option<String>,
-}
-
-// A list the file does not have gets the defaults; an empty list is the user
-// turning the feature off and stays empty.
-impl From<Stored> for Settings {
-    fn from(stored: Stored) -> Self {
         Self {
-            file_search: stored.file_search.unwrap_or_default().into(),
-            search_filters: stored.search_filters.map_or_else(default_filters, |filters| {
-                filters.into_iter().flatten().filter_map(filter).collect()
-            }),
-            web_searches: stored.web_searches.map_or_else(default_web_searches, |searches| {
-                searches.into_iter().flatten().filter_map(web_search).collect()
-            }),
-        }
-    }
-}
-
-impl From<StoredFileSearch> for FileSearch {
-    fn from(stored: StoredFileSearch) -> Self {
-        // Before v0.6.1 the default listed all of Microsoft\Windows, which
-        // includes Recent and lifted every shortcut there. Only the Start Menu
-        // was meant.
-        const OLD_START_MENU: &str = r"%USERPROFILE%\AppData\Roaming\Microsoft\Windows";
-        const START_MENU: &str = r"%APPDATA%\Microsoft\Windows\Start Menu";
-
-        let mut normal = paths(
-            stored.normal_priority_paths,
-            &[
+            hide_system_and_hidden: true,
+            high_priority_paths: Vec::new(),
+            normal_priority_paths: owned(&[
                 r"%USERPROFILE%\AppData\Roaming\Microsoft\Internet Explorer",
                 START_MENU,
                 r"%ProgramData%\Microsoft\Windows\Start Menu",
-            ],
-        );
-
-        for path in &mut normal {
-            if text::eq_ignore_case(path, OLD_START_MENU) {
-                *path = START_MENU.to_owned();
-            }
-        }
-
-        Self {
-            high_priority_paths: paths(stored.high_priority_paths, &[]),
-            normal_priority_paths: normal,
-            rarely_used_paths: paths(
-                stored.rarely_used_paths,
-                &[
-                    r"%SystemDrive%\Windows.old",
-                    r"%SystemDrive%\$WINDOWS.~BT",
-                    r"%SystemDrive%\$Windows.~WS",
-                    r"%ProgramData%",
-                    r"%SystemRoot%",
-                    r"%USERPROFILE%\AppData",
-                    r"%ProgramW6432%",
-                    r"%ProgramFiles(x86)%",
-                ],
-            ),
-            do_not_index_paths: paths(
-                stored.do_not_index_paths,
-                &[r"\$Recycle.Bin", r"\System Volume Information"],
-            ),
+            ]),
+            rarely_used_paths: owned(&[
+                r"%SystemDrive%\Windows.old",
+                r"%SystemDrive%\$WINDOWS.~BT",
+                r"%SystemDrive%\$Windows.~WS",
+                r"%ProgramData%",
+                r"%SystemRoot%",
+                r"%USERPROFILE%\AppData",
+                r"%ProgramW6432%",
+                r"%ProgramFiles(x86)%",
+            ]),
+            rarely_used_patterns: owned(&[r"^\.", "^~", r"^[\.]+$", "^node_modules$", r"^\$"]),
+            do_not_index_paths: owned(&[r"\$Recycle.Bin", r"\System Volume Information"]),
         }
     }
 }
 
-fn paths(stored: Option<Vec<Option<String>>>, defaults: &[&str]) -> Vec<String> {
-    stored.map_or_else(|| owned(defaults), |paths| paths.into_iter().flatten().collect())
+impl Default for Integration {
+    fn default() -> Self {
+        Self {
+            enable_file_dialog_integration: true,
+            enable_quick_switch: true,
+            quick_switch_hotkey: "Ctrl+G".to_owned(),
+            explorer_type_to_search: true,
+            dialog_type_to_search: true,
+            dialog_search_bar: true,
+        }
+    }
+}
+
+impl Default for OpenFolderWith {
+    fn default() -> Self {
+        Self { path: String::new(), arguments: "\"%1\"".to_owned() }
+    }
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Self { custom: false, x: 0.5, y: 0.5, width: 0, rows: 0, inside: false }
+    }
 }
 
 fn owned(items: &[&str]) -> Vec<String> {
     items.iter().map(|&item| item.to_owned()).collect()
-}
-
-fn filter(stored: StoredFilter) -> Option<SearchFilter> {
-    let keyword = stored.keyword.filter(|keyword| !keyword.trim().is_empty())?;
-    let keyword = keyword.trim().trim_end_matches(':').to_owned();
-
-    Some(SearchFilter {
-        name: stored.name.unwrap_or_else(|| keyword.clone()),
-        keyword,
-        extensions: stored.extensions.unwrap_or_default().into_iter().flatten().collect(),
-        folders_only: stored.folders_only,
-        files_only: stored.files_only,
-    })
-}
-
-fn web_search(stored: StoredWebSearch) -> Option<WebSearch> {
-    let keyword = stored.keyword.filter(|keyword| !keyword.trim().is_empty())?;
-    let keyword = keyword.trim().to_owned();
-
-    Some(WebSearch {
-        url: stored.url.filter(|url| url.contains("{query}"))?,
-        name: stored.name.filter(|name| !name.trim().is_empty()).unwrap_or_else(|| keyword.clone()),
-        keyword,
-    })
 }
 
 fn default_filters() -> Vec<SearchFilter> {
@@ -265,58 +439,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_file_from_before_a_list_existed_gets_the_defaults() {
-        let settings = Settings::parse(r#"{ "theme": "dark", "maxResults": 5 }"#).unwrap();
-
-        assert_eq!(settings.search_filters, default_filters());
-        assert_eq!(settings.web_searches, default_web_searches());
-        assert_eq!(settings.file_search.rarely_used_paths.len(), 8);
-    }
-
-    #[test]
     fn null_means_default_and_an_empty_list_means_off() {
         let settings = Settings::parse(
-            "\u{feff}{ \"searchFilters\": [], \"webSearches\": null, \"fileSearch\": { \"doNotIndexPaths\": [], \"normalPriorityPaths\": null } }",
+            r#"{ "maxResults": null, "showTrayIcon": null, "searchFilters": [], "webSearches": null,
+                 "fileSearch": { "doNotIndexPaths": [], "normalPriorityPaths": null, "rarelyUsedPaths": ["a", null] } }"#,
         )
         .unwrap();
 
+        assert!(settings.show_tray_icon && settings.max_results == 9);
         assert!(settings.search_filters.is_empty());
         assert_eq!(settings.web_searches, default_web_searches());
         assert!(settings.file_search.do_not_index_paths.is_empty());
         assert_eq!(settings.file_search.normal_priority_paths.len(), 3);
-        assert!(Settings::parse("null").is_ok());
+        assert_eq!(settings.file_search.rarely_used_paths, ["a"]);
     }
 
     #[test]
-    fn unusable_entries_are_dropped_and_the_rest_tidied() {
-        let settings = Settings::parse(
-            r#"{
-                "searchFilters": [null, { "keyword": " " }, { "keyword": " log: ", "extensions": ["log", null] }],
-                "webSearches": [{ "keyword": "x", "url": "https://no-placeholder" }, { "keyword": " so ", "name": "", "url": "https://so/{query}" }],
-                "fileSearch": { "normalPriorityPaths": ["%userprofile%\\AppData\\Roaming\\Microsoft\\Windows"] }
-            }"#,
-        )
-        .unwrap();
-
-        assert_eq!(settings.search_filters.len(), 1);
-        assert_eq!(settings.search_filters[0].keyword, "log");
-        assert_eq!(settings.search_filters[0].name, "log");
-        assert_eq!(settings.search_filters[0].extensions, ["log"]);
-        assert_eq!(settings.web_searches.len(), 1);
-        assert_eq!(settings.web_searches[0].name, "so");
-        assert_eq!(settings.file_search.normal_priority_paths, [r"%APPDATA%\Microsoft\Windows\Start Menu"]);
+    fn a_filter_without_a_name_goes_by_its_keyword() {
+        let settings = Settings::parse(r#"{ "searchFilters": [{ "keyword": " log: " }] }"#).unwrap();
+        assert_eq!((&*settings.search_filters[0].keyword, &*settings.search_filters[0].name), ("log", "log"));
     }
 
     #[test]
-    fn a_broken_file_means_defaults_and_is_left_alone() {
-        let path = std::env::temp_dir().join(format!("glide-settings-{}.json", std::process::id()));
-        std::fs::write(&path, "{ \"theme\": ").unwrap();
+    fn a_missing_file_is_created_and_a_failed_save_leaves_the_old_one() {
+        let folder = std::env::temp_dir().join(format!("glide-settings-{}", std::process::id()));
+        let file = folder.join("settings.json");
 
-        let settings = Settings::load(&path);
+        assert_eq!(Settings::load_or_create(&file), Settings::default());
+        let saved = std::fs::read(&file).unwrap();
 
-        assert_eq!(settings.search_filters, default_filters());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ \"theme\": ");
-        std::fs::remove_file(&path).unwrap();
-        assert_eq!(Settings::load(&path).search_filters, default_filters());
+        // A folder in the way of the temporary file.
+        std::fs::create_dir(folder.join("settings.json.tmp")).unwrap();
+        let changed = Settings { theme: Theme::Dark, ..Settings::default() };
+        assert!(changed.save(&file).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), saved);
+
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

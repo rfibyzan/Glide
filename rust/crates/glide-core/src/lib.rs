@@ -1,17 +1,28 @@
-//! Glide's search engine: reads the index files the service writes and ranks
-//! paths against a query. A port of the C# engine that must rank identically;
-//! `tests/Glide.Parity` holds it to that.
+//! Everything Glide works out without a window or a service: the index files,
+//! the search over them, and the launcher's logic and settings. A port of
+//! `Glide.Core` that must give the same answers; `tests/Glide.Parity` holds it
+//! to that.
 
+pub mod accent;
+pub mod browse;
+pub mod calculator;
+pub mod commands;
 pub mod constraints;
+pub mod drives;
+pub mod editor;
 pub mod folders;
-pub mod history;
 pub mod index;
 pub mod intent;
+mod json;
 pub mod matcher;
+pub mod path_list;
+pub mod placement;
 pub mod priority;
 pub mod query;
 pub mod recent;
+mod replace;
 pub mod scorer;
 pub mod settings;
+pub mod shortcut;
 pub mod text;
 mod text_tables;

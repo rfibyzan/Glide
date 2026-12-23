@@ -6,8 +6,8 @@ use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 
 use super::delta::HEADER;
-use super::replace::Replacement;
 use super::usn::{self, Record};
+use crate::replace::Replacement;
 use crate::text;
 
 const BUFFER_SIZE: usize = 16 * 1024;

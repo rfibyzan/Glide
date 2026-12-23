@@ -11,6 +11,7 @@ switch (args)
         LetterTables.Write(Path.Combine(root, "rust", "crates", "glide-core", "src", "text_tables.rs"));
         SharedCases.Write(Path.Combine(root, "rust", "parity"));
         ServiceCases.Write(Path.Combine(root, "rust", "parity", "service"));
+        LauncherCases.Write(Path.Combine(root, "rust", "parity", "launcher.json"));
         return 0;
 
     case ["dump", string indexFolder, string queryFile, string output]:

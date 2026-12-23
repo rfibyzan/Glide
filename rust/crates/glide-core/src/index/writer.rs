@@ -4,7 +4,7 @@ use std::io::{self, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use super::file::{ASCII_PATH_FLAG, DIRECTORY_FLAG, HEADER_SIZE, Header};
-use super::replace::Replacement;
+use crate::replace::Replacement;
 
 const BUFFER_SIZE: usize = 1 << 20;
 
