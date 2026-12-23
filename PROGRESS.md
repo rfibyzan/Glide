@@ -18,15 +18,15 @@ WPF UI process.
 
 ## Moving to Rust
 
-Design: `docs/superpowers/specs/2026-12-23-rust-port-design.md`. The C# version stays
-the one in use until a stage replaces a part of it.
+Design: `docs/superpowers/specs/2026-12-23-rust-port-design.md`. The C# version stays,
+and both share the index and the settings.
 
 | Stage | State |
 |---|---|
 | 1. Search engine (`rust/`, program `glide-rs`) | Done: same results as C#, see `docs/performance.md` |
 | 2. Index service (`rust/crates/glide-service`) | Done, and in daily use since 2026-12-23: `artifacts\service\glide-rs.exe`. The way back is `artifacts\publish\glide.exe --service-install`, elevated |
-| 3. Launcher | Under way: its logic is ported (settings, lists, sums, commands, folders, shortcuts, placement, text box). Next are the window, tray and hooks, and the decision on a glass background |
-| 4. Options window, removal of the C# code | Open |
+| 3. Launcher | Under way: its logic is ported (settings, lists, sums, commands, folders, shortcuts, placement, text box). Next are the window, tray and hooks, with the look of today |
+| 4. Options window | Open. Both versions stay, see the design |
 
 - `tests/Glide.Parity` runs the C# engine and writes the cases the Rust tests
   replay. After changing a ranking or query rule in C#, run
