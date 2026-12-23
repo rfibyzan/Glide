@@ -35,6 +35,29 @@ and needs no spares.
 `scripts\compare-engines.ps1` checks that both return the same first 100 rows,
 scores and highlights: 48 queries, 4,219 rows, no difference.
 
+## The Rust index service against the C# one
+
+`scripts\verify-service.ps1` on 2026-12-23, Ryzen 7 4800H. Both builders got the
+same saved records of the real volumes, and wrote the same file byte for byte:
+
+| Volume | Entries | C# | Rust | C# peak | Rust peak |
+|---|---:|---:|---:|---:|---:|
+| C: | 1,345,686 | 1,050 ms | 690 ms | 60 MB | 27 MB |
+| D: | 529,020 | 464 ms | 185 ms | 43 MB | 11 MB |
+
+This is only the part between reading and writing, and C# ran on the JIT here, not
+as the native service. A rebuild does not get faster by much: most of its time is
+Windows reading the MFT. The Rust service took 2,419 ms for D:, and the installed C#
+service 2,396 ms a few minutes earlier.
+
+Reading both volumes itself, the Rust program peaked at 32 MB. The installed C#
+service had peaked at 40 MB since it was started, and used 6 MB between rebuilds.
+How much the Rust service uses between rebuilds is not measured yet.
+
+The Rust service loop on D: found a new file, a renamed file, a file in a new folder
+and a deleted folder tree after about 2 seconds each. A stop in the middle of a
+rebuild left the old index in place and no unfinished file.
+
 ## The C# engine
 
 The numbers below come from the published native-AOT binary on this machine,

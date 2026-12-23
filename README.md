@@ -196,8 +196,8 @@ app was started with. Pick a combination that is free on the machine; the script
 waits 800 ms after the window appears so the first press does not race
 `RegisterHotKey`.
 
-Glide is moving to Rust in stages (see `PROGRESS.md`). The search engine is done
-and runs from a terminal; the program you install is still the C# one:
+Glide is moving to Rust in stages (see `PROGRESS.md`). The search engine and the
+index service are written; the program you install is still the C# one:
 
 ```
 cd rust

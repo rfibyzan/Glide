@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/glide-core", "crates/glide-rs"]
+members = ["crates/glide-core", "crates/glide-rs", "crates/glide-service"]
 
 [workspace.package]
 version = "0.7.0"

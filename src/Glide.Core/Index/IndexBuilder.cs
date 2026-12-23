@@ -13,10 +13,14 @@ namespace Glide.Core.Index;
 /// 2. Every record is read again and written straight to the file. A path is
 ///    put together from the parent links when it is written; no file name or
 ///    path becomes a string.
-/// The output is byte for byte what the string-based resolver produced.
+/// The output is byte for byte what the string-based resolver produced, plus
+/// the files in the volume's root, which it left out.
 /// </summary>
 public static class IndexBuilder
 {
+    /// <summary>Records before this one are NTFS's own files, such as <c>$MFT</c>. They are in the root.</summary>
+    private const ulong FirstUserRecord = 16;
+
     public static IndexBuildResult Build(
         string volume,
         string indexPath,
@@ -119,9 +123,9 @@ public static class IndexBuilder
             writer.WriteUtf8(utf8, isDirectory: true);
         }
 
-        // Pass 2: files, each under a directory written above. Records come in
-        // MFT order, where files of one folder often sit together, so the
-        // last parent's path is kept.
+        // Pass 2: files, each in the root or under a directory written above.
+        // Records come in MFT order, where files of one folder often sit
+        // together, so the last parent's path is kept.
         var parentPath = new PathBuilder();
         int lastParent = -1;
         char[] name = new char[512];
@@ -133,16 +137,31 @@ public static class IndexBuilder
                 return;
             }
 
-            int parent = directories.Find(record.ParentId & UsnPathResolver.MftRecordMask);
-            if (parent < 0 || !directories.IsWritten(parent))
+            ReadOnlySpan<byte> folder;
+            if (UsnPathResolver.IsRoot(record.ParentId))
             {
-                return;
-            }
+                if ((record.FileId & UsnPathResolver.MftRecordMask) < FirstUserRecord)
+                {
+                    return;
+                }
 
-            if (parent != lastParent)
+                folder = directories.Root;
+            }
+            else
             {
-                directories.TryBuildPath(parent, parentPath);
-                lastParent = parent;
+                int parent = directories.Find(record.ParentId & UsnPathResolver.MftRecordMask);
+                if (parent < 0 || !directories.IsWritten(parent))
+                {
+                    return;
+                }
+
+                if (parent != lastParent)
+                {
+                    directories.TryBuildPath(parent, parentPath);
+                    lastParent = parent;
+                }
+
+                folder = parentPath.Bytes;
             }
 
             int chars = Encoding.Unicode.GetMaxCharCount(record.NameUtf16.Length);
@@ -152,7 +171,7 @@ public static class IndexBuilder
             }
 
             int length = Encoding.Unicode.GetChars(record.NameUtf16, name);
-            writer.WriteCombined(parentPath.Bytes, name.AsSpan(0, length), isDirectory: false, skip);
+            writer.WriteCombined(folder, name.AsSpan(0, length), isDirectory: false, skip);
         });
 
         return (writer.Finish(), enumerated, resolved, quiet);
@@ -232,6 +251,9 @@ internal sealed class DirectoryTable
     }
 
     public int Count { get; private set; }
+
+    /// <summary>The path of the volume's root, which is not a row.</summary>
+    public ReadOnlySpan<byte> Root => _root;
 
     public ulong IdAt(int index) => RowAt(index).Id;
 

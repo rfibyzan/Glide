@@ -8,8 +8,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- The index builder's two passes run over synthetic journal records in tests. -->
+    <!-- The index builder's two passes run over synthetic journal records in tests and in the cases shared with the Rust port. -->
     <InternalsVisibleTo Include="Glide.Core.Tests" />
+    <InternalsVisibleTo Include="Glide.Parity" />
   </ItemGroup>
 
 </Project>

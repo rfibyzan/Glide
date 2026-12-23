@@ -33,6 +33,8 @@ public sealed class IndexBuilderTests : IDisposable
             Record(12, 11 | Seq(9), "Documents", Dir),
             Record(30, 12, "report.md"),
             Record(31, 5, "pagefile.sys"),                             // a file in the root
+            Record(0, 5, "$MFT"),                                      // NTFS's own files are there too
+            Record(8 | Seq(8), 5 | Seq(5), "$BadClus"),
             Record(13, 5, "$Recycle.Bin", Dir),
             Record(14, 13, "S-1-5-21", Dir),
             Record(32, 14, "deleted.txt"),
@@ -68,6 +70,17 @@ public sealed class IndexBuilderTests : IDisposable
         records.AddRange(Chain(start: 1000, length: 600, parent: 12));
 
         AssertSameAsTheStringResolver(records);
+    }
+
+    [Fact]
+    public void FilesInTheRootAreInTheIndex()
+    {
+        string index = Path.Combine(_directory, "root.gidx");
+        List<byte[]> records = [Record(40, 5, "video.mp4"), Record(10, 5, "docs", Dir), Record(41, 10, "a.txt"), Record(42, 5 | Seq(5), "swapfile.sys"), Record(1, 5, "$MFTMirr")];
+
+        IndexBuilder.Write((_, visitor) => Enumerate(records, visitor), Root, index, skip: null, onEnumerated: null, IndexDirectory);
+
+        Assert.Equal([@"C:\docs", @"C:\docs\a.txt", @"C:\swapfile.sys", @"C:\video.mp4"], IndexSearchSource.SearchMany([index], "", 10).Select(row => row.Entry.Path).Order());
     }
 
     [Theory]
@@ -132,7 +145,7 @@ public sealed class IndexBuilderTests : IDisposable
         Assert.True(enumerated > 0);
     }
 
-    /// <summary>The builder as it was before it stopped making strings.</summary>
+    /// <summary>The builder as it was before it stopped making strings, but for files in the root, which it left out.</summary>
     private static (int Written, int Resolved, HashSet<ulong> Quiet) BuildTheOldWay(List<byte[]> records, string indexPath)
     {
         var entries = new List<UsnEntry>();
@@ -173,6 +186,16 @@ public sealed class IndexBuilderTests : IDisposable
         {
             if (entry.IsDirectory || UsnPathResolver.IsRoot(entry.FileId))
             {
+                continue;
+            }
+
+            if (UsnPathResolver.IsRoot(entry.ParentId))
+            {
+                if ((entry.FileId & UsnPathResolver.MftRecordMask) >= 16)
+                {
+                    writer.WriteCombined(Root, entry.Name, isDirectory: false);
+                }
+
                 continue;
             }
 
