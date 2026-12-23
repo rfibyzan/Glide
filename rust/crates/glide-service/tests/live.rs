@@ -12,23 +12,20 @@ use glide_service::log::Log;
 use glide_service::stop::Stop;
 use glide_service::{volume, worker};
 
-/// A folder on the volume that holds the build. Not the temporary folder,
-/// whose changes the service does not follow.
-struct Folder(PathBuf);
+/// A folder for one test, and the volume its service follows. It is on the volume
+/// that holds the build, and not the temporary folder, which is a quiet one.
+struct Folder(PathBuf, char);
 
 impl Folder {
     fn new(name: &str) -> Self {
         let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
         std::fs::create_dir_all(path.join("index")).unwrap();
-        Self(path)
-    }
-
-    fn letter(&self) -> char {
-        self.0.to_str().unwrap().chars().next().unwrap().to_ascii_uppercase()
+        let letter = path.to_str().unwrap().chars().next().unwrap().to_ascii_uppercase();
+        Self(path, letter)
     }
 
     fn index(&self) -> PathBuf {
-        worker::index_path(&self.0.join("index"), self.letter())
+        worker::index_path(&self.0.join("index"), self.1)
     }
 
     fn unfinished(&self) -> bool {
@@ -53,12 +50,12 @@ impl Folder {
         }
 
         volume::enable_backup_privilege();
-        volume::Volume::open(self.letter()).expect("run this from an elevated prompt");
+        volume::Volume::open(self.1).expect("run this from an elevated prompt");
         let stop = Stop::new();
         let folder = self.0.join("index");
 
         std::thread::scope(|scope| {
-            scope.spawn(|| worker::run(&[self.letter()], &folder, &Log::new(&folder), &stop).unwrap());
+            scope.spawn(|| worker::run(&[self.1], &folder, &Log::new(&folder), &stop).unwrap());
             let _stop = StopAtEnd(&stop);
             check(&stop);
         });
@@ -126,7 +123,10 @@ fn changes_on_a_volume_are_found_within_seconds() {
 #[test]
 #[ignore = "reads a whole volume, which needs an elevated prompt"]
 fn a_stop_during_a_rebuild_is_quick_and_leaves_nothing_half_done() {
-    let folder = Folder::new("stop");
+    // The system volume: a small one is indexed before anybody can stop it.
+    let system = std::env::var("SystemDrive").unwrap().chars().next().unwrap();
+    let mut folder = Folder::new("stop");
+    folder.1 = system;
     std::fs::write(folder.index(), "the old index").unwrap();
     let mut asked = None;
 
