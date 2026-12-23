@@ -60,6 +60,8 @@ internal static class ServiceCases
             RecordFile.Record(12, 11 | Seq(9), "Documents", Dir),
             RecordFile.Record(30, 12, "report.md"),
             RecordFile.Record(31, 5, "pagefile.sys"),
+            RecordFile.Record(0, 5, "$MFT"),
+            RecordFile.Record(8 | Seq(8), 5 | Seq(5), "$BadClus"),
             RecordFile.Record(18, 5, "ProgramData", Dir),
             RecordFile.Record(19, 18, "GLIDE", Dir),
             RecordFile.Record(34, 19, "index-c.gidx"),

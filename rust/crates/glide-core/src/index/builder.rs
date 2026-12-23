@@ -11,6 +11,9 @@ use super::quiet::{FolderRules, Kind};
 use super::usn;
 use super::writer::IndexWriter;
 
+/// Records before this one are NTFS's own files, such as `$MFT`, in the root.
+const FIRST_USER_RECORD: u64 = 16;
+
 /// Takes one block of records.
 pub type Block<'a> = &'a mut dyn FnMut(&[u8]) -> io::Result<()>;
 
@@ -72,7 +75,8 @@ pub fn build(
         }
     }
 
-    // Files of one folder often follow each other, so its path is kept.
+    // Files of one folder often follow each other, so its path is kept. The
+    // root is no row, and is `None` here.
     let mut kept = None;
     let mut file = String::new();
 
@@ -82,14 +86,24 @@ pub fn build(
                 continue;
             }
 
-            let Some(row) = directories.find(usn::number(record.parent)).filter(|&row| written[row]) else {
-                continue;
+            let parent = match usn::number(record.parent) {
+                usn::ROOT if usn::number(record.id) < FIRST_USER_RECORD => continue,
+                usn::ROOT => None,
+                number => match directories.find(number) {
+                    Some(row) if written[row] => Some(row),
+                    _ => continue,
+                },
             };
 
-            if kept != Some(row) {
-                directories.path(row, root.len(), &mut folder, &mut chain);
-                folder.push('\\');
-                kept = Some(row);
+            if kept != Some(parent) {
+                kept = Some(parent);
+
+                if let Some(row) = parent {
+                    directories.path(row, root.len(), &mut folder, &mut chain);
+                    folder.push('\\');
+                } else {
+                    folder.truncate(root.len());
+                }
             }
 
             file.clear();
