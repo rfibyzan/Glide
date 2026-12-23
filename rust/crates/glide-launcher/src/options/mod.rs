@@ -1,0 +1,992 @@
+//! The Options window: a list of pages on the left, and OK, Cancel and Apply
+//! at the bottom. It edits a copy of the settings, which the launcher takes
+//! over on Apply without starting anew.
+//!
+//! It is painted like the launcher. The text boxes are Windows' own, because
+//! typing, selecting and input methods are not worth doing again. The window
+//! exists only while it is open.
+
+mod auto_start;
+mod controls;
+mod form;
+mod pages;
+mod preview;
+mod scene;
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Once;
+
+use glide_core::placement::Rect;
+use glide_core::settings::Settings;
+use glide_core::shortcut::Shortcut;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, HBRUSH, HDC, InvalidateRect, PAINTSTRUCT, ScreenToClient,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{SetWindowTheme, WM_MOUSELEAVE};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE,
+    TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
+    VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS,
+    ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN, GetClientRect, GetWindowTextLengthW,
+    GetWindowTextW, HICON, HTCAPTION, HTCLIENT, IDC_ARROW, IDC_SIZEALL, IDC_SIZENS, IDC_SIZEWE, IMAGE_ICON,
+    LR_DEFAULTCOLOR, LoadCursorW, LoadImageW, RegisterClassExW, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
+    SWP_FRAMECHANGED, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetWindowPos, ShowWindow,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
+    WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCALCSIZE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SETFONT, WM_SYSCHAR, WM_SYSKEYDOWN, WNDCLASSEXW,
+    WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP,
+    WS_VISIBLE, WS_VSCROLL,
+};
+use windows::core::{HSTRING, PCWSTR, w};
+
+use self::controls::{Control, Kind, Painter};
+use self::form::Form;
+use self::pages::{Draft, PAGES, Page, Slot};
+use self::preview::{Drag, Grip, Preview};
+use crate::gdi::{self, Brush, Canvas, Fit, Font, Picture};
+use crate::input::is_held;
+use crate::launcher::{self, point};
+use crate::layout::{pointer_position, work_area};
+use crate::theme::{Faces, NORMAL, Palette, SEMIBOLD, Theme, glyph};
+
+const CLASS: PCWSTR = w!("Glide.Options");
+
+// Pixels at 100% scaling.
+const SIZE: (i32, i32) = (800, 580);
+const TITLE: i32 = 40;
+const TITLE_BUTTON: i32 = 46;
+const SIDEBAR: i32 = 196;
+const PAGE_ROW: i32 = 38;
+const FOOTER: i32 = 60;
+const PADDING: i32 = 28;
+
+const WARNING: u32 = 0xF87171;
+const CLOSE_RED: u32 = 0xC42B1C;
+
+/// What is under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Target {
+    Close,
+    Minimize,
+    Page(usize),
+    Control(usize),
+}
+
+struct Status {
+    text: String,
+    is_error: bool,
+}
+
+struct Fonts {
+    title: Font,
+    section: Font,
+    body: Font,
+    small: Font,
+    glyph: Font,
+    glyph_small: Font,
+}
+
+impl Fonts {
+    fn new(dpi: i32) -> Self {
+        let faces = Faces::new(dpi);
+
+        Self {
+            title: faces.display(15.0, SEMIBOLD),
+            section: faces.text(10.5, SEMIBOLD),
+            body: faces.text(10.0, NORMAL),
+            small: faces.text(9.0, NORMAL),
+            glyph: faces.icons(11.0),
+            glyph_small: faces.icons(8.0),
+        }
+    }
+}
+
+/// As with the launcher, its state is in cells and nothing stays borrowed
+/// during a call that lets Windows send messages.
+struct Options {
+    window: HWND,
+    dpi: i32,
+    fonts: Fonts,
+    logo: HICON,
+    theme: RefCell<Rc<Theme>>,
+    picture: RefCell<Picture>,
+
+    draft: RefCell<Draft>,
+    page: Cell<Page>,
+    controls: RefCell<Rc<[Control]>>,
+    /// Windows' text boxes among the controls.
+    boxes: RefCell<Vec<(HWND, Slot)>>,
+    /// The one with the keyboard.
+    focused_box: Cell<HWND>,
+
+    hover: Cell<Option<Target>>,
+    is_pointer_watched: Cell<bool>,
+    /// The window in the picture, while it is being dragged.
+    drag: Cell<Option<Drag>>,
+    /// The control that waits for a shortcut.
+    recording: Cell<Option<usize>>,
+    status: RefCell<Option<Status>>,
+}
+
+thread_local!(static OPTIONS: RefCell<Option<Rc<Options>>> = const { RefCell::new(None) });
+
+/// Opens the window, or brings the one that is open to the front.
+pub(crate) fn show(settings: &Settings) {
+    let open = OPTIONS.with_borrow(Clone::clone);
+
+    let (options, how) = if let Some(options) = open {
+        (options, SW_RESTORE)
+    } else {
+        let window = match create_window() {
+            Ok(window) => window,
+            Err(error) => {
+                crate::log::write(format_args!("the Options window could not be opened: {error}"));
+                return;
+            }
+        };
+        // SAFETY: the window exists.
+        let dpi = match unsafe { GetDpiForWindow(window) } {
+            dpi @ 72.. => dpi as i32,
+            _ => 96,
+        };
+        let options = Rc::new(Options::new(window, dpi, settings.clone()));
+        OPTIONS.set(Some(options.clone()));
+        options.theme().palette.style(window);
+        options.place();
+        options.build();
+        (options, SW_SHOW)
+    };
+
+    // SAFETY: the window belongs to this thread.
+    unsafe {
+        let _ = ShowWindow(options.window, how);
+        let _ = SetForegroundWindow(options.window);
+    }
+}
+
+fn create_window() -> windows::core::Result<HWND> {
+    static REGISTER: Once = Once::new();
+
+    // SAFETY: the class outlives the window, and its procedure stays in place.
+    unsafe {
+        let instance = GetModuleHandleW(None)?.into();
+
+        // Should this fail, there is no such class to make a window of.
+        REGISTER.call_once(|| {
+            RegisterClassExW(&WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(window_proc),
+                hInstance: instance,
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                hIcon: logo(32),
+                hIconSm: logo(16),
+                lpszClassName: CLASS,
+                ..Default::default()
+            });
+        });
+
+        // With a caption the window keeps its shadow and its place in the
+        // taskbar. WM_NCCALCSIZE then takes the caption away again.
+        let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+        let title = w!("Glide Options");
+        CreateWindowExW(
+            WS_EX_APPWINDOW,
+            CLASS,
+            title,
+            style,
+            0,
+            0,
+            100,
+            100,
+            None,
+            None,
+            Some(instance),
+            None,
+        )
+    }
+}
+
+/// The icon of the program. A test has none.
+fn logo(size: i32) -> HICON {
+    const NUMBER: usize = 32512;
+
+    // SAFETY: a small number in place of a name is the number of a resource.
+    let icon = unsafe {
+        GetModuleHandleW(None).and_then(|module| {
+            let name = PCWSTR(NUMBER as *const u16);
+            LoadImageW(Some(module.into()), name, IMAGE_ICON, size, size, LR_DEFAULTCOLOR)
+        })
+    };
+    icon.map(|icon| HICON(icon.0)).unwrap_or_default()
+}
+
+extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let options = OPTIONS.try_with(|options| options.borrow().clone()).ok().flatten();
+
+    options
+        .filter(|options| options.window == window)
+        .and_then(|options| options.handle(message, wparam, lparam))
+        // SAFETY: passes on what came in.
+        .unwrap_or_else(|| unsafe { DefWindowProcW(window, message, wparam, lparam) })
+}
+
+impl Drop for Options {
+    fn drop(&mut self) {
+        if !self.logo.is_invalid() {
+            // SAFETY: made by `new`, and no longer drawn.
+            let _ = unsafe { DestroyIcon(self.logo) };
+        }
+    }
+}
+
+impl Options {
+    fn new(window: HWND, dpi: i32, settings: Settings) -> Self {
+        Self {
+            window,
+            dpi,
+            fonts: Fonts::new(dpi),
+            logo: logo(gdi::scale(16, dpi)),
+            theme: RefCell::new(Rc::new(Theme::new(Palette::of(&settings)))),
+            picture: RefCell::default(),
+            draft: RefCell::new(Draft::new(settings)),
+            page: Cell::new(Page::General),
+            controls: RefCell::new(Rc::new([])),
+            boxes: RefCell::default(),
+            focused_box: Cell::default(),
+            hover: Cell::new(None),
+            is_pointer_watched: Cell::new(false),
+            drag: Cell::new(None),
+            recording: Cell::new(None),
+            status: RefCell::default(),
+        }
+    }
+
+    /// In the middle of the screen with the pointer.
+    fn place(&self) {
+        let screen = work_area(None);
+        let (width, height) = (self.scale(SIZE.0), self.scale(SIZE.1));
+        let left = screen.left + (screen.width() - width) / 2;
+        let top = screen.top + (screen.height() - height) / 2;
+        let flags = SWP_NOZORDER | SWP_FRAMECHANGED;
+        // SAFETY: the window belongs to this thread.
+        let _ = unsafe { SetWindowPos(self.window, None, left, top, width, height, flags) };
+    }
+
+    fn scale(&self, pixels: i32) -> i32 {
+        gdi::scale(pixels, self.dpi)
+    }
+
+    fn theme(&self) -> Rc<Theme> {
+        self.theme.borrow().clone()
+    }
+
+    fn controls(&self) -> Rc<[Control]> {
+        self.controls.borrow().clone()
+    }
+
+    fn size(&self) -> (i32, i32) {
+        let mut area = Default::default();
+        // SAFETY: the window belongs to this thread.
+        let _ = unsafe { GetClientRect(self.window, &mut area) };
+        (area.right, area.bottom)
+    }
+
+    fn redraw(&self) {
+        // SAFETY: as above.
+        let _ = unsafe { InvalidateRect(Some(self.window), None, false) };
+    }
+
+    fn close(&self) {
+        // SAFETY: as above.
+        let _ = unsafe { DestroyWindow(self.window) };
+    }
+
+    /// Nothing means that Windows is to do what it usually does.
+    fn handle(&self, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        match message {
+            // All of the window is ours to paint, the title bar too.
+            WM_NCCALCSIZE if wparam.0 != 0 => {}
+            WM_NCHITTEST => return Some(LRESULT(self.hit_test(point(lparam)) as isize)),
+            WM_PAINT => self.paint(),
+            WM_ERASEBKGND => return Some(LRESULT(1)),
+
+            WM_MOUSEMOVE => self.on_mouse_move(point(lparam)),
+            WM_MOUSELEAVE => {
+                self.is_pointer_watched.set(false);
+                self.set_hover(None);
+            }
+            WM_LBUTTONDOWN => self.on_press(point(lparam)),
+            WM_LBUTTONUP => {
+                if self.drag.take().is_some() {
+                    // SAFETY: gives back what `on_press` took.
+                    let _ = unsafe { ReleaseCapture() };
+                    self.redraw();
+                } else {
+                    self.on_click(point(lparam));
+                }
+            }
+            WM_CAPTURECHANGED if HWND(lparam.0 as *mut _) != self.window => {
+                if self.drag.take().is_some() {
+                    self.redraw();
+                }
+            }
+            WM_SETCURSOR if lparam.0 as u32 & 0xFFFF == HTCLIENT && self.show_grip() => {
+                return Some(LRESULT(1));
+            }
+            // It may be on another screen now, which the picture shows.
+            WM_EXITSIZEMOVE if self.page.get() == Page::Window => self.build(),
+
+            WM_KEYDOWN | WM_SYSKEYDOWN if self.recording.get().is_some() => self.record(wparam.0 as u16),
+            WM_CHAR | WM_SYSCHAR if self.recording.get().is_some() => {}
+            WM_COMMAND => self.on_box((wparam.0 >> 16) as u32 & 0xFFFF, HWND(lparam.0 as *mut _)),
+            WM_CTLCOLOREDIT => {
+                let theme = self.theme();
+                Canvas(HDC(wparam.0 as *mut _)).box_colors(theme.palette.ink, theme.palette.background);
+                let HBRUSH(brush) = theme.background.0;
+                return Some(LRESULT(brush as isize));
+            }
+
+            WM_CLOSE => self.close(),
+            // The last message, when the text boxes are gone too. Windows still
+            // has to clean up after it.
+            WM_NCDESTROY => {
+                OPTIONS.take();
+                return None;
+            }
+            _ => return None,
+        }
+
+        Some(LRESULT(0))
+    }
+
+    // Pages
+
+    /// Makes the controls of the page anew.
+    fn build(&self) {
+        for (text_box, _) in self.boxes.take() {
+            // SAFETY: the box belongs to this thread.
+            let _ = unsafe { DestroyWindow(text_box) };
+        }
+
+        self.focused_box.take();
+        self.hover.set(None);
+        self.recording.set(None);
+
+        let (width, height) = self.size();
+        let left = self.scale(SIDEBAR) + self.scale(PADDING);
+        let top = self.scale(TITLE) + self.scale(22);
+        let right = width - self.scale(PADDING);
+        let mut form = Form::new(self, left, top, right);
+        pages::fill(self.page.get(), &mut form);
+        let (mut controls, boxes) = form.finish();
+        controls.extend(self.footer(right, height));
+
+        self.controls.replace(controls.into());
+        self.boxes.replace(boxes);
+        self.redraw();
+    }
+
+    fn footer(&self, right: i32, window_height: i32) -> [Control; 3] {
+        let (width, height) = (self.scale(96), self.scale(32));
+        let footer = self.scale(FOOTER);
+        let top = window_height - footer + (footer - height) / 2;
+        let button = |place: i32, text, click, is_primary| Control {
+            area: Rect::at(right - width - place * (width + self.scale(8)), top, width, height),
+            kind: Kind::Button { text, click, is_primary, is_enabled: true },
+        };
+
+        [
+            button(
+                0,
+                "Apply",
+                |it| {
+                    it.apply();
+                },
+                false,
+            ),
+            button(1, "Cancel", Self::close, false),
+            button(
+                2,
+                "OK",
+                |it| {
+                    if it.apply() {
+                        it.close();
+                    }
+                },
+                true,
+            ),
+        ]
+    }
+
+    /// Makes one of Windows' text boxes, with the text it is to edit.
+    fn create_box(&self, area: Rect, slot: Slot) -> HWND {
+        let text = HSTRING::from(slot.read(&mut self.draft.borrow_mut()));
+        let kind = if slot.has_lines() {
+            WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32) | WS_VSCROLL
+        } else {
+            WINDOW_STYLE(ES_AUTOHSCROLL as u32)
+        };
+
+        // SAFETY: the text is copied, and the font outlives the box.
+        unsafe {
+            let text_box = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("EDIT"),
+                &text,
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | kind,
+                area.left,
+                area.top,
+                area.width(),
+                area.height(),
+                Some(self.window),
+                None,
+                None,
+                None,
+            )
+            .unwrap_or_default();
+
+            let font = WPARAM(self.fonts.body.0.0 as usize);
+            SendMessageW(text_box, WM_SETFONT, Some(font), Some(LPARAM(1)));
+            let is_dark = self.theme().palette.is_dark;
+            let theme = if is_dark { w!("DarkMode_Explorer") } else { w!("Explorer") };
+            let _ = SetWindowTheme(text_box, theme, PCWSTR::null());
+            text_box
+        }
+    }
+
+    /// One of the text boxes has something to say.
+    fn on_box(&self, what: u32, text_box: HWND) {
+        let slot = self.boxes.borrow().iter().find(|(window, _)| *window == text_box).map(|&(_, slot)| slot);
+
+        let Some(slot) = slot else {
+            return;
+        };
+
+        match what {
+            EN_CHANGE => slot.write(&mut self.draft.borrow_mut(), &text_of(text_box)),
+            EN_SETFOCUS => self.focused_box.set(text_box),
+            EN_KILLFOCUS => {
+                self.focused_box.take();
+            }
+            _ => return,
+        }
+
+        self.redraw();
+    }
+
+    /// Takes on the colors of the draft, so that they can be seen before they
+    /// are applied.
+    fn apply_theme(&self) {
+        let palette = Palette::of(&self.draft.borrow().settings);
+
+        if palette != self.theme().palette {
+            palette.style(self.window);
+            self.theme.replace(Rc::new(Theme::new(palette)));
+            self.build();
+        }
+    }
+
+    /// Has the launcher take over the draft and save it. A shortcut that
+    /// another program has is refused; the draft keeps it for another try.
+    fn apply(&self) -> bool {
+        let (settings, auto_start) = {
+            let draft = self.draft.borrow();
+            (draft.settings.clone().tidy(), draft.auto_start)
+        };
+
+        let mut answer = (None, Ok(()));
+        launcher::with(|launcher| answer = launcher.save_settings(settings));
+        let has_entry = auto_start::set(auto_start);
+
+        let error = match answer {
+            (Some(error), _) => Some(format!("{error} Pick another shortcut.")),
+            (None, Err(error)) => Some(format!("The settings are in use, but could not be saved: {error}")),
+            (None, Ok(())) if !has_entry => {
+                Some("Settings saved, but Windows refused the startup entry.".to_owned())
+            }
+            (None, Ok(())) => None,
+        };
+
+        let is_error = error.is_some();
+        let text = error.unwrap_or_else(|| "Settings saved and applied.".to_owned());
+        self.set_status(text, is_error);
+        !is_error
+    }
+
+    fn set_status(&self, text: String, is_error: bool) {
+        self.status.replace(Some(Status { text, is_error }));
+        self.redraw();
+    }
+
+    // Input
+
+    fn hit_test(&self, (x, y): (i32, i32)) -> u32 {
+        let mut at = windows::Win32::Foundation::POINT { x, y };
+        // SAFETY: the window belongs to this thread.
+        let _ = unsafe { ScreenToClient(self.window, &mut at) };
+        let is_title = (0..self.scale(TITLE)).contains(&at.y) && self.target((at.x, at.y)).is_none();
+        if is_title { HTCAPTION } else { HTCLIENT }
+    }
+
+    fn target(&self, (x, y): (i32, i32)) -> Option<Target> {
+        let title = self.scale(TITLE);
+
+        if y < title {
+            let from_right = self.size().0 - x;
+            let width = self.scale(TITLE_BUTTON);
+
+            return match () {
+                _ if y < 0 => None,
+                _ if from_right <= width => Some(Target::Close),
+                _ if from_right <= 2 * width => Some(Target::Minimize),
+                _ => None,
+            };
+        }
+
+        if x < self.scale(SIDEBAR) {
+            let page = (y - title - self.scale(12)).div_euclid(self.scale(PAGE_ROW));
+            return usize::try_from(page).ok().filter(|&page| page < PAGES.len()).map(Target::Page);
+        }
+
+        let controls = self.controls.borrow();
+        controls
+            .iter()
+            .position(|control| control.is_live() && control.area.contains((x, y)))
+            .map(Target::Control)
+    }
+
+    fn set_hover(&self, target: Option<Target>) {
+        if self.hover.replace(target) != target {
+            self.redraw();
+        }
+    }
+
+    fn on_mouse_move(&self, at: (i32, i32)) {
+        if let Some(drag) = self.drag.get() {
+            if let Some(preview) = self.preview() {
+                preview.drag(&mut self.draft.borrow_mut().settings, drag, at);
+                self.redraw();
+            }
+
+            return;
+        }
+
+        if !self.is_pointer_watched.replace(true) {
+            let mut watch = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: self.window,
+                dwHoverTime: 0,
+            };
+            // SAFETY: the structure says how big it is.
+            let _ = unsafe { TrackMouseEvent(&mut watch) };
+        }
+
+        self.set_hover(self.target(at));
+    }
+
+    /// The picture of the Window page.
+    fn preview(&self) -> Option<Preview> {
+        self.controls.borrow().iter().find_map(|control| match control.kind {
+            Kind::Preview(preview) => Some(preview),
+            _ => None,
+        })
+    }
+
+    fn on_press(&self, at: (i32, i32)) {
+        let preview = self.preview().filter(|preview| preview.frame.contains(at));
+        let drag = preview.and_then(|preview| preview.press(&self.draft.borrow().settings, at));
+
+        if drag.is_some() {
+            self.drag.set(drag);
+            // SAFETY: the window belongs to this thread.
+            unsafe { SetCapture(self.window) };
+        }
+    }
+
+    /// Shows with the pointer what a press would take hold of.
+    fn show_grip(&self) -> bool {
+        let grip = self.drag.get().map(|drag| drag.grip).or_else(|| {
+            let mut at = pointer_position();
+            // SAFETY: as above.
+            let _ = unsafe { ScreenToClient(self.window, &mut at) };
+            let at = (at.x, at.y);
+            let preview = self.preview().filter(|preview| preview.frame.contains(at))?;
+            preview.grip_at(&self.draft.borrow().settings, at)
+        });
+
+        let cursor = match grip {
+            Some(Grip::Left | Grip::Right) => IDC_SIZEWE,
+            Some(Grip::Rows) => IDC_SIZENS,
+            Some(Grip::Move) => IDC_SIZEALL,
+            None => return false,
+        };
+        // SAFETY: the cursor is one of Windows' own.
+        unsafe { SetCursor(LoadCursorW(None, cursor).ok()) };
+        true
+    }
+
+    fn on_click(&self, at: (i32, i32)) {
+        let number = match self.target(at) {
+            Some(Target::Close) => return self.close(),
+            Some(Target::Minimize) => {
+                // SAFETY: as above.
+                let _ = unsafe { ShowWindow(self.window, SW_MINIMIZE) };
+                return;
+            }
+            Some(Target::Page(page)) => {
+                self.page.set(PAGES[page].0);
+                self.status.take();
+                return self.build();
+            }
+            Some(Target::Control(number)) => Some(number),
+            None => None,
+        };
+
+        self.recording.set(None);
+        // SAFETY: as above. Takes the keyboard away from a text box.
+        let _ = unsafe { SetFocus(Some(self.window)) };
+
+        if let Some(number) = number {
+            let controls = self.controls();
+            self.click(number, &controls[number], at);
+        }
+
+        self.redraw();
+    }
+
+    /// Takes the keys that are down as the shortcut that was asked for.
+    fn record(&self, key: u16) {
+        match VIRTUAL_KEY(key) {
+            VK_ESCAPE => {
+                self.recording.set(None);
+                return self.redraw();
+            }
+            // The key itself is still to come.
+            VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN | VK_LSHIFT | VK_RSHIFT | VK_LCONTROL
+            | VK_RCONTROL | VK_LMENU | VK_RMENU => return,
+            _ => {}
+        }
+
+        let held = [
+            (is_held(VK_CONTROL), MOD_CONTROL),
+            (is_held(VK_SHIFT), MOD_SHIFT),
+            (is_held(VK_MENU), MOD_ALT),
+            (is_held(VK_LWIN) || is_held(VK_RWIN), MOD_WIN),
+        ];
+        let modifiers = held.iter().filter(|(is_held, _)| *is_held).fold(0, |all, (_, key)| all | key.0);
+        let shortcut = Shortcut { modifiers, key: key.into() };
+
+        // Only what can be read back from the settings.
+        if Shortcut::from_spec(&shortcut.to_string()) != Some(shortcut) {
+            let text = "That combination cannot be a shortcut. Hold Ctrl, Alt, Shift or Win with a letter, \
+                        digit, F-key, Space or /.";
+            return self.set_status(text.to_owned(), true);
+        }
+
+        let controls = self.controls();
+
+        if let Some(Kind::Shortcut { set, .. }) =
+            self.recording.take().and_then(|number| controls.get(number)).map(|control| &control.kind)
+        {
+            set(&mut self.draft.borrow_mut(), shortcut);
+        }
+
+        self.status.take();
+        self.redraw();
+    }
+
+    // Painting
+
+    fn paint(&self) {
+        let (width, height) = self.size();
+        let mut paint = PAINTSTRUCT::default();
+
+        // SAFETY: the window belongs to this thread, and each begin has its
+        // end.
+        let target = unsafe { BeginPaint(self.window, &mut paint) };
+        self.picture.borrow_mut().paint(target, width, height, |canvas| self.draw(canvas, width, height));
+        let _ = unsafe { EndPaint(self.window, &paint) };
+    }
+
+    fn draw(&self, canvas: Canvas, width: i32, height: i32) {
+        let theme = self.theme();
+        let colors = &theme.palette;
+        canvas.fill(Rect::at(0, 0, width, height), &theme.background);
+
+        // The page lies on a panel with one round corner; the others are past
+        // the edges of the window.
+        let edge = self.scale(1);
+        let panel = Rect {
+            left: self.scale(SIDEBAR),
+            top: self.scale(TITLE),
+            right: width + self.scale(20),
+            bottom: height + self.scale(20),
+        };
+        let inside = Rect { left: panel.left + edge, top: panel.top + edge, ..panel };
+        canvas.rounded(panel, self.scale(10), &theme.border);
+        canvas.rounded(inside, self.scale(9), &theme.surface);
+
+        self.draw_title(canvas, &theme, width);
+        self.draw_pages(canvas, &theme);
+
+        let mut draft = self.draft.borrow_mut();
+        let mut painter = Painter { it: self, theme: &theme, canvas, draft: &mut draft };
+
+        for (number, control) in self.controls.borrow().iter().enumerate() {
+            painter.draw(number, control);
+        }
+
+        let top = height - self.scale(FOOTER);
+        canvas.fill(Rect { left: panel.left, top, right: width, bottom: top + edge }, &theme.border);
+
+        if let Some(Status { text, is_error }) = &*self.status.borrow() {
+            let area = Rect {
+                left: panel.left + self.scale(PADDING),
+                top: top + self.scale(6),
+                right: width - self.scale(350),
+                bottom: height - self.scale(6),
+            };
+            canvas.font(&self.fonts.small);
+            canvas.text(text, area, Fit::Wrapped, if *is_error { WARNING } else { colors.accent });
+        }
+    }
+
+    fn draw_title(&self, canvas: Canvas, theme: &Theme, width: i32) {
+        let height = self.scale(TITLE);
+        let logo = self.scale(16);
+        canvas.icon(self.logo, self.scale(14), (height - logo) / 2, logo);
+
+        let title = Rect { left: self.scale(40), top: 0, right: width / 2, bottom: height };
+        canvas.font(&self.fonts.small);
+        canvas.text("Glide Options", title, Fit::Left, theme.palette.ink);
+
+        let button = self.scale(TITLE_BUTTON);
+        canvas.font(&self.fonts.glyph_small);
+
+        for (place, target, sign) in
+            [(1, Target::Close, glyph::CLOSE), (2, Target::Minimize, glyph::MINIMIZE)]
+        {
+            let area = Rect::at(width - place * button, 0, button, height);
+            let mut color = theme.palette.ink;
+
+            if self.hover.get() == Some(target) {
+                if target == Target::Close {
+                    canvas.fill(area, &Brush::new(CLOSE_RED));
+                    color = 0xFFFFFF;
+                } else {
+                    canvas.fill(area, &theme.selection);
+                }
+            }
+
+            canvas.text(sign, area, Fit::Center, color);
+        }
+    }
+
+    fn draw_pages(&self, canvas: Canvas, theme: &Theme) {
+        let (colors, edge) = (&theme.palette, self.scale(8));
+        let row = Rect {
+            left: edge,
+            top: self.scale(TITLE) + self.scale(12),
+            right: self.scale(SIDEBAR) - edge,
+            bottom: 0,
+        };
+
+        for (number, (page, sign, label)) in (0..).zip(PAGES) {
+            let top = row.top + number * self.scale(PAGE_ROW);
+            let row = Rect { top, bottom: top + self.scale(PAGE_ROW), ..row };
+            let is_chosen = page == self.page.get();
+
+            if is_chosen {
+                let gap = self.scale(2);
+                let back = Rect { top: row.top + gap, bottom: row.bottom - gap, ..row };
+                canvas.rounded(back, self.scale(6), &theme.selection);
+                let gap = self.scale(11);
+                let bar = Rect {
+                    left: row.left,
+                    top: row.top + gap,
+                    right: row.left + self.scale(3),
+                    bottom: row.bottom - gap,
+                };
+                canvas.rounded(bar, self.scale(2), &theme.accent);
+            }
+
+            let sign_area = Rect { left: row.left + self.scale(10), right: row.left + self.scale(32), ..row };
+            canvas.font(&self.fonts.glyph);
+            canvas.text(sign, sign_area, Fit::Center, if is_chosen { colors.accent } else { colors.dim });
+            canvas.font(&self.fonts.body);
+            let label_area = Rect { left: row.left + self.scale(42), ..row };
+            canvas.text(label, label_area, Fit::Left, if is_chosen { colors.ink } else { colors.dim });
+        }
+    }
+}
+
+fn text_of(window: HWND) -> String {
+    // SAFETY: the window belongs to this thread, and the buffer says how big it
+    // is.
+    unsafe {
+        let mut text = vec![0; GetWindowTextLengthW(window).max(0) as usize + 1];
+        let length = GetWindowTextW(window, &mut text).max(0) as usize;
+        String::from_utf16_lossy(&text[..length])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glide_core::settings::{CustomCommand, Hotkey, Theme as Choice};
+    use windows::Win32::UI::Controls::EM_REPLACESEL;
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, SetWindowLongPtrW, WS_POPUP};
+
+    use super::*;
+
+    const SCALINGS: [i32; 4] = [96, 120, 144, 192];
+
+    fn open(settings: Settings, dpi: i32) -> Rc<Options> {
+        let window = create_window().unwrap();
+        // Windows makes one with a caption no larger than the screen.
+        // SAFETY: the window belongs to this thread.
+        unsafe { SetWindowLongPtrW(window, GWL_STYLE, (WS_POPUP | WS_CLIPCHILDREN).0 as isize) };
+        let options = Rc::new(Options::new(window, dpi, settings));
+        OPTIONS.set(Some(options.clone()));
+        options.place();
+        options
+    }
+
+    fn draw(options: &Options) {
+        let (width, height) = options.size();
+        gdi::measure(options.window, |canvas| options.draw(canvas, width, height));
+    }
+
+    fn draw_page(options: &Options, page: Page) {
+        options.page.set(page);
+        options.build();
+        draw(options);
+    }
+
+    /// Settings as a hand edit could leave them.
+    fn odd() -> Settings {
+        Settings {
+            hotkey: Hotkey { modifiers: Vec::new(), key: String::new(), ..Hotkey::default() },
+            theme: Choice::Light,
+            accent: "none".to_owned(),
+            max_results: 500,
+            search_filters: Vec::new(),
+            web_searches: Vec::new(),
+            custom_commands: vec![CustomCommand::default(); 40],
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn every_page_fits_at_every_scaling() {
+        for settings in [Settings::default(), odd()] {
+            for dpi in SCALINGS {
+                let options = open(settings.clone(), dpi);
+                let (width, height) = options.size();
+                let (left, bottom) = (options.scale(SIDEBAR), height - options.scale(FOOTER));
+
+                for (page, ..) in PAGES {
+                    draw_page(&options, page);
+
+                    let controls = options.controls();
+                    let (page_controls, footer) = controls.split_last_chunk::<3>().unwrap();
+                    assert!(footer.iter().all(|control| control.area.top > bottom));
+
+                    for Control { area, kind } in page_controls {
+                        // The edge of a panel on a full page reaches the line
+                        // above the footer. What is in the panel does not.
+                        let over = if let Kind::Panel(_) = kind { options.scale(4) } else { 0 };
+                        assert!(area.left > left && area.right < width, "{page:?} at {dpi}: {area:?}");
+                        assert!(area.bottom <= bottom + over, "{page:?} at {dpi}: {area:?}");
+                    }
+                }
+
+                options.close();
+            }
+        }
+    }
+
+    /// Everything but the menus, and the buttons that save or open something.
+    #[test]
+    fn everything_can_be_clicked() {
+        const HARMLESS: [&str; 6] = ["Add", "Remove", "Move up", "Move down", "Reset", "Reset to default"];
+
+        for settings in [Settings::default(), odd()] {
+            let options = open(settings, 96);
+
+            for (page, ..) in PAGES {
+                options.page.set(page);
+                options.build();
+
+                // Clicks change what is on the page, so each looks again.
+                for round in 0..400 {
+                    let controls = options.controls();
+                    let area = controls[round % controls.len()].area;
+                    let step = round as i32 * 7;
+                    let at = (area.left + step % area.width(), area.top + step % area.height());
+
+                    // A menu would wait for the user.
+                    let is_skipped = match options.target(at) {
+                        Some(Target::Control(number)) => match controls[number].kind {
+                            Kind::Button { text, .. } => !HARMLESS.contains(&text),
+                            Kind::Choice { .. } => true,
+                            _ => false,
+                        },
+                        _ => true,
+                    };
+
+                    if !is_skipped {
+                        options.on_mouse_move(at);
+                        options.on_press(at);
+                        options.on_mouse_move((at.0 + 20, at.1 + 10));
+                        options.drag.take();
+                        options.on_click(at);
+                        draw(&options);
+                    }
+                }
+            }
+
+            options.close();
+        }
+    }
+
+    #[test]
+    fn typing_reaches_the_settings() {
+        let options = open(Settings::default(), 96);
+        let typed = |page, number: usize, text: &str| {
+            draw_page(&options, page);
+            let (text_box, _) = options.boxes.borrow()[number];
+            let text = HSTRING::from(text);
+            // SAFETY: the text outlives the call.
+            unsafe {
+                SendMessageW(text_box, EM_REPLACESEL, None, Some(LPARAM(text.as_ptr() as isize)));
+            }
+        };
+
+        typed(Page::General, 0, "app.exe ");
+        typed(Page::Priorities, 0, "C:\\First\r\n\r\n  D:\\Second \r\n");
+        typed(Page::FileSearch, 0, " new: ");
+        typed(Page::FileSearch, 2, ".ABC; x,");
+        typed(Page::WebSearch, 2, " https:");
+
+        let draft = options.draft.borrow();
+        let settings = &draft.settings;
+        let defaults = Settings::default();
+        assert_eq!(settings.open_folder_with.path, "app.exe ");
+        assert_eq!(settings.file_search.high_priority_paths[..2], ["C:\\First", "D:\\Second"]);
+        assert!(settings.search_filters[0].keyword.starts_with("new: "));
+        assert_eq!(settings.search_filters[0].extensions[..2], ["abc", "x"]);
+        assert!(settings.web_searches[0].url.starts_with("https:http"));
+        assert_eq!(settings.web_searches[1..], defaults.web_searches[1..]);
+        drop(draft);
+        options.close();
+        assert!(OPTIONS.with_borrow(Option::is_none));
+    }
+}

@@ -24,6 +24,20 @@ impl Rect {
     pub fn height(&self) -> i32 {
         self.bottom - self.top
     }
+
+    /// The rectangle without `edge` pixels on every side.
+    pub fn inset(&self, edge: i32) -> Self {
+        Self {
+            left: self.left + edge,
+            top: self.top + edge,
+            right: self.right - edge,
+            bottom: self.bottom - edge,
+        }
+    }
+
+    pub fn contains(&self, (x, y): (i32, i32)) -> bool {
+        (self.left..self.right).contains(&x) && (self.top..self.bottom).contains(&y)
+    }
 }
 
 /// A window at the shares `x` and `y` of the room around it: 0 against the

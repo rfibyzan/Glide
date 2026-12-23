@@ -2,21 +2,21 @@
 //! into before it goes on screen.
 
 use glide_core::placement::Rect;
-use windows::Win32::Foundation::{COLORREF, RECT, SIZE};
+use windows::Win32::Foundation::{COLORREF, HWND, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
-    DEFAULT_CHARSET, DEFAULT_GUI_FONT, DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
-    DT_PATH_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FONT_QUALITY,
-    FillRect, GetStockObject, GetTextExtentExPointW, GetTextExtentPoint32W, HBITMAP, HBRUSH, HDC, HFONT,
-    IntersectClipRect, NULL_PEN, OUT_DEFAULT_PRECIS, RestoreDC, RoundRect, SRCCOPY, SaveDC, SelectObject,
-    SetBkMode, SetTextColor, TRANSPARENT,
+    DEFAULT_CHARSET, DEFAULT_GUI_FONT, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
+    DT_NOPREFIX, DT_PATH_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteDC, DeleteObject,
+    DrawTextW, FONT_QUALITY, FillRect, GetDC, GetStockObject, GetTextExtentExPointW, GetTextExtentPoint32W,
+    HBITMAP, HBRUSH, HDC, HFONT, IntersectClipRect, NULL_PEN, OUT_DEFAULT_PRECIS, ReleaseDC, RestoreDC,
+    RoundRect, SRCCOPY, SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HICON};
 use windows::core::{HSTRING, PCWSTR};
 
 const CLEARTYPE: FONT_QUALITY = FONT_QUALITY(5);
 
-pub(crate) struct Brush(HBRUSH);
+pub(crate) struct Brush(pub(crate) HBRUSH);
 
 impl Brush {
     /// `color` is 0xRRGGBB.
@@ -33,7 +33,7 @@ impl Drop for Brush {
     }
 }
 
-pub(crate) struct Font(HFONT);
+pub(crate) struct Font(pub(crate) HFONT);
 
 impl Font {
     pub(crate) fn new(face: &str, height: i32, weight: i32) -> Self {
@@ -66,6 +66,11 @@ impl Drop for Font {
     }
 }
 
+/// Pixels at 100% scaling to pixels on a screen with `dpi`.
+pub(crate) fn scale(pixels: i32, dpi: i32) -> i32 {
+    (f64::from(pixels * dpi) / 96.0).round_ties_even() as i32
+}
+
 /// 0xRRGGBB to the 0x00BBGGRR of GDI.
 pub(crate) fn color_ref(color: u32) -> COLORREF {
     COLORREF(color.swap_bytes() >> 8)
@@ -87,23 +92,26 @@ pub(crate) enum Fit {
     /// From the left, cut off.
     LeftWhole,
     Center,
+    /// From the right, with "…" at the end.
     Right,
     /// From the right, with "…" in the middle of a path.
     RightPath,
+    /// On as many lines as it takes, from the top left corner.
+    Wrapped,
 }
 
 impl Fit {
     fn flags(self) -> DRAW_TEXT_FORMAT {
-        DT_VCENTER
-            | DT_SINGLELINE
-            | DT_NOPREFIX
-            | match self {
-                Self::Left => DT_LEFT | DT_END_ELLIPSIS,
-                Self::LeftWhole => DT_LEFT,
-                Self::Center => DT_CENTER,
-                Self::Right => DT_RIGHT,
-                Self::RightPath => DT_RIGHT | DT_PATH_ELLIPSIS,
-            }
+        let line = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+
+        match self {
+            Self::Left => line | DT_LEFT | DT_END_ELLIPSIS,
+            Self::LeftWhole => line | DT_LEFT,
+            Self::Center => line | DT_CENTER,
+            Self::Right => line | DT_RIGHT | DT_END_ELLIPSIS,
+            Self::RightPath => line | DT_RIGHT | DT_PATH_ELLIPSIS,
+            Self::Wrapped => DT_NOPREFIX | DT_LEFT | DT_WORDBREAK,
+        }
     }
 }
 
@@ -163,9 +171,35 @@ impl Canvas {
     }
 
     pub(crate) fn width(self, text: &[u16]) -> i32 {
+        self.size(text).0
+    }
+
+    /// The width and height of a line of text.
+    pub(crate) fn size(self, text: &[u16]) -> (i32, i32) {
         let mut size = SIZE::default();
         let _ = unsafe { GetTextExtentPoint32W(self.0, text, &mut size) };
-        size.cx
+        (size.cx, size.cy)
+    }
+
+    /// How tall the text is in the given font when its lines are this wide.
+    pub(crate) fn wrapped_height(self, font: &Font, text: &str, width: i32) -> i32 {
+        let mut area = RECT { right: width, ..Default::default() };
+
+        unsafe {
+            let old = SelectObject(self.0, font.0.into());
+            DrawTextW(self.0, &mut units(text), &mut area, Fit::Wrapped.flags() | DT_CALCRECT);
+            SelectObject(self.0, old);
+        }
+
+        area.bottom
+    }
+
+    /// The colors of a text box of Windows', which draws itself.
+    pub(crate) fn box_colors(self, ink: u32, background: u32) {
+        unsafe {
+            SetTextColor(self.0, color_ref(ink));
+            SetBkColor(self.0, color_ref(background));
+        }
     }
 
     /// How wide the first 0, 1, 2, … units of the text are.
@@ -208,6 +242,15 @@ impl Canvas {
         draw();
         let _ = unsafe { RestoreDC(self.0, saved) };
     }
+}
+
+/// Measures text as it will be in this window.
+pub(crate) fn measure<T>(window: HWND, read: impl FnOnce(Canvas) -> T) -> T {
+    // SAFETY: the context is only used until it is given back.
+    let dc = unsafe { GetDC(Some(window)) };
+    let answer = read(Canvas(dc));
+    unsafe { ReleaseDC(Some(window), dc) };
+    answer
 }
 
 pub(crate) fn units(text: &str) -> Vec<u16> {

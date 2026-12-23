@@ -18,8 +18,8 @@ use crate::gdi::{Brush, Font, color_ref};
 /// are; what lies higher is a little lighter, not outlined.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Palette {
-    is_dark: bool,
-    background: u32,
+    pub(crate) is_dark: bool,
+    pub(crate) background: u32,
     surface: u32,
     raised: u32,
     selection: u32,
@@ -149,6 +149,10 @@ pub(crate) mod glyph {
     pub(crate) const GLOBE: &str = "\u{E774}";
     pub(crate) const COMMAND: &str = "\u{E756}";
     pub(crate) const CALCULATOR: &str = "\u{E8EF}";
+    pub(crate) const CHECK: &str = "\u{E73E}";
+    pub(crate) const DOWN: &str = "\u{E70D}";
+    pub(crate) const CLOSE: &str = "\u{E8BB}";
+    pub(crate) const MINIMIZE: &str = "\u{E921}";
 }
 
 pub(crate) struct Fonts {
@@ -164,29 +168,57 @@ pub(crate) struct Fonts {
 
 impl Fonts {
     pub(crate) fn new(dpi: i32) -> Self {
-        const NORMAL: i32 = 400;
-        const SEMIBOLD: i32 = 600;
-        const WINDOWS_11: u32 = 22000;
-
-        let (display, text, icons) = if windows_build() >= WINDOWS_11 {
-            ("Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe Fluent Icons")
-        } else {
-            ("Segoe UI", "Segoe UI", "Segoe MDL2 Assets")
-        };
-        let font = |points: f64, weight, face: &str| {
-            Font::new(face, (points * f64::from(dpi) / 72.0).round_ties_even() as i32, weight)
-        };
+        let faces = Faces::new(dpi);
 
         Self {
-            query: font(13.0, NORMAL, display),
-            query_compact: font(11.0, NORMAL, text),
-            name: font(10.5, SEMIBOLD, text),
-            row: font(9.5, NORMAL, text),
-            small: font(8.5, NORMAL, text),
-            glyph: font(12.0, NORMAL, icons),
-            glyph_large: font(15.0, NORMAL, icons),
-            glyph_small: font(10.0, NORMAL, icons),
+            query: faces.display(13.0, NORMAL),
+            query_compact: faces.text(11.0, NORMAL),
+            name: faces.text(10.5, SEMIBOLD),
+            row: faces.text(9.5, NORMAL),
+            small: faces.text(8.5, NORMAL),
+            glyph: faces.icons(12.0),
+            glyph_large: faces.icons(15.0),
+            glyph_small: faces.icons(10.0),
         }
+    }
+}
+
+pub(crate) const NORMAL: i32 = 400;
+pub(crate) const SEMIBOLD: i32 = 600;
+
+/// The families of this version of Windows, for fonts of a size in points.
+pub(crate) struct Faces {
+    dpi: i32,
+    names: [&'static str; 3],
+}
+
+impl Faces {
+    pub(crate) fn new(dpi: i32) -> Self {
+        const WINDOWS_11: u32 = 22000;
+
+        let names = if windows_build() >= WINDOWS_11 {
+            ["Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe Fluent Icons"]
+        } else {
+            ["Segoe UI", "Segoe UI", "Segoe MDL2 Assets"]
+        };
+        Self { dpi, names }
+    }
+
+    pub(crate) fn display(&self, points: f64, weight: i32) -> Font {
+        self.font(0, points, weight)
+    }
+
+    pub(crate) fn text(&self, points: f64, weight: i32) -> Font {
+        self.font(1, points, weight)
+    }
+
+    pub(crate) fn icons(&self, points: f64) -> Font {
+        self.font(2, points, NORMAL)
+    }
+
+    fn font(&self, family: usize, points: f64, weight: i32) -> Font {
+        let height = (points * f64::from(self.dpi) / 72.0).round_ties_even() as i32;
+        Font::new(self.names[family], height, weight)
     }
 }
 

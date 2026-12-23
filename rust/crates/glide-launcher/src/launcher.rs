@@ -16,7 +16,7 @@ use glide_core::path_list::PathList;
 use glide_core::priority::Priorities;
 use glide_core::settings::{MOST_ROWS, Settings};
 use glide_core::shortcut::Shortcut;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
@@ -51,7 +51,7 @@ use crate::rows::Row;
 use crate::search::Searches;
 use crate::theme::{Fonts, Palette, Theme};
 use crate::tray::Tray;
-use crate::{Start, log, shell};
+use crate::{Start, log, options, shell};
 
 pub(crate) const CLASS: PCWSTR = w!("Glide.SearchWindow");
 
@@ -213,7 +213,7 @@ extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lpara
 }
 
 /// The two halves of an `lparam` with a position, which can be negative.
-fn point(lparam: LPARAM) -> (i32, i32) {
+pub(crate) fn point(lparam: LPARAM) -> (i32, i32) {
     (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32)
 }
 
@@ -442,11 +442,24 @@ impl Launcher {
 
     // Settings
 
-    /// Opens the settings. Until there is a window for them, that is the file,
-    /// in the program that edits it.
     pub(crate) fn show_settings(&self) {
         self.hide();
-        shell::open(&self.settings_file.to_string_lossy(), "", None);
+        // Otherwise Apply would undo what was edited in the file.
+        self.read_settings_again();
+        options::show(&self.settings());
+    }
+
+    /// Takes over what the Options window hands in, and saves it. The first
+    /// error is the one of the shortcut.
+    pub(crate) fn save_settings(&self, settings: Settings) -> (Option<String>, std::io::Result<()>) {
+        let error = self.apply_settings(settings);
+        let saved = self.settings().save(&self.settings_file);
+        self.settings_saved.set(saved_at(&self.settings_file));
+        (error, saved)
+    }
+
+    pub(crate) fn settings_folder(&self) -> &std::path::Path {
+        self.settings_file.parent().unwrap_or(&self.settings_file)
     }
 
     /// Takes over a file that was saved since it was last read.
@@ -466,15 +479,13 @@ impl Launcher {
     /// it cannot be used; the one before then stays.
     fn apply_settings(&self, mut settings: Settings) -> Option<String> {
         let before = self.settings();
-        let shortcut_of =
-            |settings: &Settings| Shortcut::new(&settings.hotkey.modifiers, &settings.hotkey.key);
         let live = self.hotkey.get();
         let mut error = None;
 
         // A shortcut that was already refused is not tried again when it is
         // something else that changed.
-        if let Some(wanted) = shortcut_of(&settings)
-            && (live.is_none() || (live != Some(wanted) && shortcut_of(&before) != Some(wanted)))
+        if let Some(wanted) = settings.hotkey.shortcut()
+            && (live.is_none() || (live != Some(wanted) && before.hotkey.shortcut() != Some(wanted)))
         {
             self.release_hotkey(MAIN_HOTKEY);
 
@@ -593,7 +604,7 @@ impl Launcher {
     /// is used and a notice says so: nobody can open a launcher without one.
     fn register_hotkey(&self, chosen: Option<Shortcut>) {
         let settings = self.settings();
-        let wanted = chosen.or_else(|| Shortcut::new(&settings.hotkey.modifiers, &settings.hotkey.key));
+        let wanted = chosen.or_else(|| settings.hotkey.shortcut());
         let fallback = Shortcut { modifiers: (MOD_CONTROL | MOD_ALT).0, key: VK_SPACE.0.into() };
 
         for shortcut in wanted.into_iter().chain([fallback].into_iter().filter(|&it| Some(it) != wanted)) {
@@ -607,14 +618,7 @@ impl Launcher {
             return;
         }
 
-        let name = wanted.map_or_else(
-            || {
-                [&settings.hotkey.modifiers[..], std::slice::from_ref(&settings.hotkey.key)]
-                    .concat()
-                    .join("+")
-            },
-            |wanted| wanted.to_string(),
-        );
+        let name = wanted.map_or_else(|| settings.hotkey.name(), |wanted| wanted.to_string());
         self.set_notice(match self.hotkey.get() {
             Some(live) => format!(
                 "{name} is taken by another application. Glide listens on {live} for now; \
@@ -983,13 +987,6 @@ impl Launcher {
             self.selection.replace(Some(Rc::new(selection)));
             self.set_timer(SELECT_FILE, TRY_EVERY_MS);
         }
-    }
-
-    pub(crate) fn pointer_position(&self) -> POINT {
-        let mut at = POINT::default();
-        // SAFETY: the point has a place to go.
-        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) };
-        at
     }
 }
 

@@ -13,6 +13,7 @@ use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, Glo
 use windows::Win32::System::Ole::{
     CF_UNICODETEXT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, OleInitialize,
 };
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
 use windows::Win32::UI::Shell::{
     BHID_DataObject, ILCreateFromPathW, ILFree, IShellItem, SHCreateItemFromParsingName, SHOP_FILEPATH,
@@ -42,6 +43,18 @@ pub(crate) fn open(target: &str, arguments: &str, folder: Option<&str>) -> bool 
     };
     // Up to 32 is an error; anything else means nothing.
     started.0 as usize > 32
+}
+
+/// The memory of this process in MB: all of it that is in use, and the part no
+/// other process shares.
+pub(crate) fn memory_in_use() -> (f64, f64) {
+    let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    let mut memory = PROCESS_MEMORY_COUNTERS_EX { cb: size, ..Default::default() };
+    // SAFETY: the structure says how big it is, and starts like the one the call
+    // asks for.
+    let _ = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut memory).cast(), size) };
+    let megabytes = |bytes: usize| bytes as f64 / f64::from(1 << 20);
+    (megabytes(memory.WorkingSetSize), megabytes(memory.PrivateUsage))
 }
 
 /// Opens the folder of a file in Explorer with the file selected.

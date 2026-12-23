@@ -404,8 +404,7 @@ impl Painter<'_> {
                 let (width, height, edge) = (it.scale(46), it.scale(22), it.scale(1));
                 let key = Rect::at(end - width, top + (it.row_height() - height) / 2, width, height);
                 canvas.rounded(key, it.scale(5), &self.theme.border);
-                let inside = Rect::at(key.left + edge, key.top + edge, width - 2 * edge, height - 2 * edge);
-                canvas.rounded(inside, it.scale(4), &self.theme.raised);
+                canvas.rounded(key.inset(edge), it.scale(4), &self.theme.raised);
                 canvas.text("Enter", key, Fit::Center, dim);
             }
             Hint::Digit(digit) => {

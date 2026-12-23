@@ -13,7 +13,7 @@ use windows::core::{HSTRING, PCWSTR};
 
 use crate::explorer::{self, Selection};
 use crate::launcher::Launcher;
-use crate::layout::Mode;
+use crate::layout::{Mode, pointer_position};
 use crate::rows::{self, Kind, Row};
 use crate::{dialog, log, shell};
 
@@ -276,7 +276,7 @@ impl Launcher {
 
     /// Shows a menu at the pointer and waits for the user.
     fn choose(&self, items: &[Item], place: TRACK_POPUP_MENU_FLAGS) -> Option<Action> {
-        let at = self.pointer_position();
+        let at = pointer_position();
 
         // SAFETY: the texts are copied, and the menu is destroyed after its
         // use.

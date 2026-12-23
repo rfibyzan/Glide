@@ -11,6 +11,7 @@ mod input;
 mod launcher;
 mod layout;
 mod log;
+mod options;
 mod paint;
 mod rows;
 mod search;
