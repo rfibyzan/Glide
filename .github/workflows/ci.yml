@@ -42,6 +42,8 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked --release
+      - name: The launcher's memory while hidden
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File ..\scripts\measure-memory.ps1 -Exe target\x86_64-pc-windows-msvc\release\glide-rs.exe -AppArgs "--scan crates" -WindowClass Glide.SearchWindow -Duration 5 -BudgetMB 50
 
   # The runner is elevated, so it can read volumes and install services.
   service:

@@ -18,15 +18,15 @@ WPF UI process.
 
 ## Moving to Rust
 
-Design: `docs/superpowers/specs/2026-12-23-rust-port-design.md`. The C# version stays
-the one in use until a stage replaces a part of it.
+Design: `docs/superpowers/specs/2026-12-23-rust-port-design.md`. The C# version stays,
+and both share the index and the settings.
 
 | Stage | State |
 |---|---|
 | 1. Search engine (`rust/`, program `glide-rs`) | Done: same results as C#, see `docs/performance.md` |
-| 2. Index service (`rust/crates/glide-service`) | Written, and passes `scripts\verify-service.ps1` on the real volumes, see `docs/performance.md`. Not installed yet: the C# service is still the one in use |
-| 3. Launcher | Open; includes the decision on a glass background |
-| 4. Options window, removal of the C# code | Open |
+| 2. Index service (`rust/crates/glide-service`) | Done, and in daily use since 2026-12-23: `artifacts\service\glide-rs.exe`. The way back is `artifacts\publish\glide.exe --service-install`, elevated |
+| 3. Launcher (`rust/crates/glide-launcher`) | Done on branch `rust/launcher`: the same picture and behavior as C#, see below. Not in daily use yet |
+| 4. Options window | Open. Both versions stay, see the design |
 
 - `tests/Glide.Parity` runs the C# engine and writes the cases the Rust tests
   replay. After changing a ranking or query rule in C#, run
@@ -41,8 +41,22 @@ the one in use until a stage replaces a part of it.
 - Two things differ from the C# service on purpose. The folder scan for a volume whose
   journal reads as empty is not ported: such a volume has no files. And a stop during a
   rebuild ends the rebuild at once.
-- Not ported yet: the C# launcher remembers for 15 seconds whether a network folder
-  exists. Stage 3 needs it, because the launcher reads the query on every keystroke.
+- The launcher was compared with C# on 2026-12-23, on copies of both versions with
+  their own mutex, window class and settings folder. The pictures are the same pixel by
+  pixel: 24 launcher and 10 bar scenes in each theme, 3 with the notice row, and 24 on
+  the real indexes. Now and then Windows gives a process an icon that is off by one
+  step of brightness; two runs of the C# version differ in the same way.
+- The same script used both versions with real keys and a real mouse: shortcut, focus,
+  moving, dragging a file out, the Explorer bar, the bar under file dialogs, Quick
+  Switch, menus, tray icon, clipboard, Properties, Exit; a settings change in Rust only.
+  `Open in Terminal` was only compared by reading the code. Nothing was tried at a
+  scale other than 100%, on a second monitor, or on a PC without the service.
+- The launcher differs from C# on purpose in four things. A sum shows only its own row.
+  "Settings" opens `settings.json` until stage 4. The tray icon has no drawn fallback.
+  And `--no-index` and `--scan` are kept to: C# goes back to the installed index with
+  its next search.
+- C# selects a word on a double click only in its code: the window class lacks
+  `CS_DBLCLKS`, so Windows never reports one. The Rust version leaves it out.
 
 ---
 
@@ -254,25 +268,14 @@ not a blank window.
    returns Win32 1409 on this machine while Listary (`Listary.exe`,
    `Listary.Service.exe`, `ListaryHookHost32/64.exe`) is running. Close or rebind
    Listary, then run `glide` with no `--hotkey` and confirm the hotkey works.
-2. **Live USN enumeration and service install/uninstall.** The development shell
-   is not elevated (`admin=False`), and opening `\\.\C:` fails with Win32 error 5.
-   The USN code paths are covered by unit tests against synthetic records
-   (`tests/Glide.Core.Tests/UsnTests.cs`), never against a live journal.
-   To close this, from an elevated prompt:
-   ```
-   artifacts\publish\glide.exe --service-install
-   artifacts\publish\glide.exe --service-console   # watch one rebuild
-   ```
-   Then confirm `%ProgramData%\Glide\index-C.gidx` exists and `glide` finds it with
-   no arguments.
-3. **Real-drive index size and latency.** Benchmarks use synthetic 50-byte paths,
+2. **Real-drive index size and latency.** Benchmarks use synthetic 50-byte paths,
    but real paths average ~70 bytes, so a 1M-entry index is realistically
    70–90 MB, and 1M-path latency may rise to 30–40 ms. Re-measure with
    `glide --index-bench "%ProgramData%\Glide\index-C.gidx"` on real data.
-4. **No autostart story yet.** The service is installable but nothing creates a
+3. **No autostart story yet.** The service is installable but nothing creates a
    Start-menu shortcut, starts the launcher at logon, or restarts the service
    automatically.
-5. **The actions menu and calculator were not driven by the smoke script.**
+4. **The actions menu and calculator were not driven by the smoke script.**
    They are covered by unit tests (`CalculatorTests`, `BookmarkStoreTests`) and
    by reading the code, but no synthetic right-click or `2+3` query was posted to
    the real window.

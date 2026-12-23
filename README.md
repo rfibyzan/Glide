@@ -8,6 +8,22 @@ the memory footprint of the launcher it replaces. On this machine Listary 6.3.5.
 idles at 426 MB working set, 389 MB of it in the WPF UI process. Glide targets
 under 50 MB idle as a single native-AOT process.
 
+## Two versions
+
+Glide exists in C# (`glide.exe`, .NET 10, native AOT) and in Rust (`glide-rs.exe`).
+They look and work the same, and share the settings, history, bookmarks and index
+files, so you can switch by starting the other one. Only one runs at a time.
+
+| | C# | Rust |
+|---|---|---|
+| Launcher, tray icon, Explorer and dialog bars, Quick Switch | yes | yes |
+| Index service | yes | yes |
+| Options window | yes | not yet: "Settings" opens `settings.json` in its editor |
+| Program file | 4.1 MB | 1.2 MB |
+| Private memory, hidden after start | 6.1 MB | 4.0 MB |
+
+The other measurements are in `docs/performance.md`.
+
 ## Status
 
 | Version | Scope | State |
@@ -196,14 +212,20 @@ app was started with. Pick a combination that is free on the machine; the script
 waits 800 ms after the window appears so the first press does not race
 `RegisterHotKey`.
 
-Glide is moving to Rust in stages (see `PROGRESS.md`). The search engine and the
-index service are written; the program you install is still the C# one:
+The Rust version is built with cargo, and does not need .NET:
 
 ```
 cd rust
 cargo test
-cargo run --release -p glide-rs -- --search report
+cargo build --release
 ```
+
+The program is `rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe`. Without a
+command it starts the launcher; `glide-rs --help` lists the rest.
+
+Either program can be the index service, and `--service-install` of one takes over
+from the other. Copy `glide-rs.exe` out of `rust\target` first: a running service
+locks its file, and the next build could not replace it.
 
 Requires the .NET 10 SDK. NativeAOT publishing needs the MSVC build tools on the
 machine that publishes. With Visual Studio 18, its `vcvarsall.bat` calls

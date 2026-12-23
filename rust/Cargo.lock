@@ -13,11 +13,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "glide-launcher"
+version = "0.7.0"
+dependencies = [
+ "glide-core",
+ "windows",
+]
+
+[[package]]
 name = "glide-rs"
 version = "0.7.0"
 dependencies = [
  "glide-core",
+ "glide-launcher",
  "glide-service",
+ "windows",
 ]
 
 [[package]]

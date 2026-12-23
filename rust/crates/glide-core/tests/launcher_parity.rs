@@ -1,0 +1,338 @@
+//! Replays what `tests/Glide.Parity` recorded of the C# launcher's logic.
+
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::sync::atomic::AtomicBool;
+
+use glide_core::editor::LineEditor;
+use glide_core::path_list::PathList;
+use glide_core::placement::{self, Rect};
+use glide_core::priority::Priorities;
+use glide_core::settings::{FileSearch, Placement, Settings};
+use glide_core::shortcut::Shortcut;
+use glide_core::store::Store;
+use glide_core::{accent, browse, calculator, commands};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Cases {
+    calculator: Vec<CalculatorCase>,
+    commands: Vec<CommandCase>,
+    shortcuts: Vec<ShortcutCase>,
+    accents: Vec<AccentCase>,
+    mixes: Vec<MixCase>,
+    placements: Vec<PlacementCase>,
+    editor: Vec<Vec<Edit>>,
+    settings: Vec<SettingsCase>,
+    lists: Vec<ListCase>,
+    names: Vec<String>,
+    folder: Vec<Listing>,
+    lines: Vec<String>,
+    store: Vec<Found>,
+}
+
+#[derive(Deserialize)]
+struct CalculatorCase {
+    query: String,
+    answer: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CommandCase {
+    query: String,
+    titles: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ShortcutCase {
+    spec: String,
+    modifiers: u32,
+    key: u32,
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct AccentCase {
+    name: String,
+    label: String,
+    dark: u32,
+    light: u32,
+}
+
+#[derive(Deserialize)]
+struct MixCase {
+    over: u32,
+    under: u32,
+    amount: f64,
+    mixed: u32,
+}
+
+type Sides = [i32; 4];
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlacementCase {
+    room: Sides,
+    width: i32,
+    height: i32,
+    custom: bool,
+    spot: [f64; 2],
+    gap: i32,
+    at: i32,
+    launcher: Sides,
+    inside: Sides,
+    below: Sides,
+    captured: [f64; 2],
+    input_at_bottom: bool,
+    rows: i32,
+    clamped: [i32; 3],
+}
+
+/// Key, text, number, by word, extend; then whether it changed the text, the
+/// text, caret, anchor and selected text.
+type Edit = (String, String, i64, bool, bool, bool, String, usize, usize, String);
+
+#[derive(Deserialize)]
+struct SettingsCase {
+    file: String,
+    saved: Resaved,
+}
+
+#[derive(Deserialize)]
+struct Resaved {
+    broken: bool,
+    file: String,
+}
+
+#[derive(Deserialize)]
+struct ListCase {
+    steps: Vec<String>,
+    saved: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Found {
+    query: String,
+    limit: usize,
+    rows: Vec<(String, i32, bool, Vec<u32>)>,
+}
+
+#[derive(Deserialize)]
+struct Listing {
+    filter: String,
+    limit: usize,
+    rows: Vec<(String, i32, bool, Vec<u32>)>,
+}
+
+static CASES: LazyLock<Cases> = LazyLock::new(|| {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parity/launcher.json");
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+});
+
+/// An empty folder that goes away with the test.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn the_calculator_gives_the_same_answers() {
+    for case in &CASES.calculator {
+        assert_eq!(calculator::answer(&case.query), case.answer, "{:?}", case.query);
+    }
+}
+
+#[test]
+fn a_query_finds_the_same_commands() {
+    let mut all = commands::built_in();
+    all.push(commands::Command {
+        title: "Área Notes".to_owned(),
+        target: r"C:\Notes".to_owned(),
+        ..Default::default()
+    });
+
+    for case in &CASES.commands {
+        let titles: Vec<_> = commands::matching(&case.query, &all).into_iter().map(|c| &c.title).collect();
+        assert_eq!(titles, case.titles.iter().collect::<Vec<_>>(), "{:?}", case.query);
+    }
+}
+
+#[test]
+fn shortcuts_are_read_and_named_the_same() {
+    for case in &CASES.shortcuts {
+        let shortcut = Shortcut::from_spec(&case.spec);
+        let expected = case.name.is_some().then_some(Shortcut { modifiers: case.modifiers, key: case.key });
+
+        assert_eq!(shortcut, expected, "{}", case.spec);
+        assert_eq!(shortcut.map(|shortcut| shortcut.to_string()), case.name);
+    }
+}
+
+#[test]
+fn accents_and_their_mixes_are_the_same() {
+    let names = ["teal", "BLUE", "violet", "rose", "orange", "green", "amber", "graphite", "pink", ""];
+    assert_eq!(names.len(), CASES.accents.len());
+
+    for (name, case) in names.iter().zip(&CASES.accents) {
+        let found = accent::find(name);
+        assert_eq!((found.name, found.label), (&*case.name, &*case.label));
+        assert_eq!((found.dark, found.light), (case.dark, case.light));
+    }
+
+    for case in &CASES.mixes {
+        assert_eq!(accent::mix(case.over, case.under, case.amount), case.mixed);
+    }
+}
+
+#[test]
+fn windows_go_to_the_same_place() {
+    let rect = |[left, top, right, bottom]: Sides| Rect { left, top, right, bottom };
+
+    for case in &CASES.placements {
+        let room = rect(case.room);
+        let (width, height) = (case.width, case.height);
+        let spot = Placement { custom: case.custom, x: case.spot[0], y: case.spot[1], ..Default::default() };
+        let launcher = placement::launcher(room, &spot, width, height);
+
+        assert_eq!(launcher, rect(case.launcher));
+        assert_eq!(placement::inside(room, &spot, width, height), rect(case.inside));
+        assert_eq!(placement::below(room, &spot, width, height, case.gap), rect(case.below));
+        assert_eq!(placement::capture(room, launcher), (case.captured[0], case.captured[1]));
+        assert_eq!(placement::input_at_bottom(&spot), case.input_at_bottom);
+        assert_eq!(placement::fit_rows(room.height(), height, case.gap, 3, 9), case.rows);
+        assert_eq!(placement::clamp_x(room, case.at, width), case.clamped[0]);
+        assert_eq!(placement::clamp_top(room, case.at, height), case.clamped[1]);
+        assert_eq!(placement::clamp_bottom(room, case.at, height), case.clamped[2]);
+    }
+}
+
+#[test]
+fn the_text_box_edits_the_same() {
+    for steps in &CASES.editor {
+        let mut editor = LineEditor::new(24);
+
+        for (key, piece, number, by_word, extend, changed, text, caret, anchor, selected) in steps {
+            let units: Vec<u16> = piece.encode_utf16().collect();
+            let position = usize::try_from(*number).unwrap_or(0);
+
+            let did = match &**key {
+                "insert" => editor.insert(&units),
+                "back" => editor.delete_backward(*by_word),
+                "delete" => editor.delete_forward(*by_word),
+                other => {
+                    match other {
+                        "move" if *number < 0 => editor.move_left(*by_word, *extend),
+                        "move" => editor.move_right(*by_word, *extend),
+                        "to" => editor.move_to(position, *extend),
+                        "home" => editor.move_to(0, *extend),
+                        "end" => editor.move_to(usize::MAX, *extend),
+                        "word" => editor.select_word_at(position),
+                        "set" => editor.set(&units),
+                        _ => editor.select_all(),
+                    }
+                    false
+                }
+            };
+
+            assert_eq!(did, *changed, "{key} {piece:?} {number}");
+            assert_eq!(editor.text(), *text, "{key} {piece:?} {number}");
+            assert_eq!((editor.caret(), editor.anchor()), (*caret, *anchor), "{key} {number} in {text:?}");
+            assert_eq!(editor.selected(), *selected);
+        }
+    }
+}
+
+#[test]
+fn settings_are_read_and_saved_the_same() {
+    let scratch = Scratch::new("settings");
+    let file = scratch.0.join("settings.json");
+    let kept = scratch.0.join("settings.json.bad");
+
+    for case in &CASES.settings {
+        std::fs::write(&file, &case.file).unwrap();
+        let settings = Settings::load(&file);
+        assert_eq!(std::fs::read_to_string(&kept).ok(), case.saved.broken.then(|| case.file.clone()));
+
+        settings.save(&file).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), case.saved.file, "{}", case.file);
+        assert_eq!(Settings::load(&file), settings);
+        let _ = std::fs::remove_file(&kept);
+    }
+}
+
+#[test]
+fn history_and_bookmarks_are_kept_the_same() {
+    let scratch = Scratch::new("lists");
+    let file = scratch.0.join("new folder").join("history.json");
+
+    for case in &CASES.lists {
+        let mut list = PathList::load(&file);
+        assert!(list.items().is_empty());
+
+        for step in &case.steps {
+            let path = &step[1..];
+            if step.starts_with('+') {
+                list.add(path).unwrap()
+            } else {
+                list.remove(path).unwrap()
+            }
+            assert_eq!(list.contains(&path.to_uppercase()), step.starts_with('+'));
+        }
+
+        assert_eq!(std::fs::read_to_string(&file).ok(), case.saved);
+        assert_eq!(PathList::load(&file).items(), list.items());
+        let _ = std::fs::remove_file(&file);
+    }
+}
+
+#[test]
+fn a_folder_is_listed_the_same() {
+    let scratch = Scratch::new("folder");
+
+    for name in &CASES.names {
+        match name.strip_suffix('\\') {
+            Some(folder) => std::fs::create_dir(scratch.0.join(folder)).unwrap(),
+            None => std::fs::write(scratch.0.join(name), "").unwrap(),
+        }
+    }
+
+    let folder = format!(r"{}\", scratch.0.canonicalize().unwrap().display()).replace(r"\\?\", "");
+
+    for case in &CASES.folder {
+        let rows = browse::list(&folder, &case.filter, case.limit, false, &AtomicBool::new(false)).unwrap();
+        let rows: Vec<_> = rows
+            .into_iter()
+            .map(|row| {
+                let name = row.path.strip_prefix(&folder).unwrap().to_owned();
+                (name, row.score, row.is_directory, row.positions)
+            })
+            .collect();
+        assert_eq!(rows, case.rows, "{:?}, {}", case.filter, case.limit);
+    }
+}
+
+#[test]
+fn paths_in_memory_are_found_the_same() {
+    let store = Store::parse(&CASES.lines.join("\r\n"));
+    let priorities = Priorities::new(&FileSearch::default());
+
+    for case in &CASES.store {
+        let rows = store.search(&case.query, case.limit, &priorities);
+        let rows: Vec<_> =
+            rows.into_iter().map(|row| (row.path, row.score, row.is_directory, row.positions)).collect();
+        assert_eq!(rows, case.rows, "{:?}, {}", case.query, case.limit);
+    }
+}

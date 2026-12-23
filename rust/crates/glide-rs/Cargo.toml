@@ -8,4 +8,6 @@ publish.workspace = true
 
 [dependencies]
 glide-core = { path = "../glide-core" }
+glide-launcher = { path = "../glide-launcher" }
 glide-service = { path = "../glide-service" }
+windows = { workspace = true, features = ["Win32_System_Console"] }

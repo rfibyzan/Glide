@@ -8,7 +8,8 @@ The owner has decided that Glide moves from C# to Rust, all of it, with the same
 
 ## Goals
 
-- At the end, one `glide.exe` written in Rust: launcher, Options window and index service. The C# code is removed.
+- At the end, two complete versions of Glide, one in C# and one in Rust: launcher, Options window and index service. Changed on 2026-12-23: the owner wants to keep both. Before that the C# code was to be removed.
+- Either version works with the other's service, index and settings, so changing over is starting the other program. One launcher runs at a time.
 - Same results, same files, same settings. A user who swaps the executable notices nothing but numbers.
 - Idle memory no higher than today (8.3 MB p95) and no slower search. Each stage records its measurements.
 
@@ -36,7 +37,7 @@ The service and the launcher are separate processes that share only files in `C:
 | 1 | Search engine, as a terminal program | Same rows, scores and highlights as C# on the shared cases and on the real indexes; speed and memory recorded |
 | 2 | Index service | Index files byte for byte identical to C#; delta files equal; swapped in first, C# kept as a backup |
 | 3 | Launcher: search window, shortcut, tray, Explorer and dialog bars, Quick Switch | UI smoke test passes in both themes; idle at or below 8.3 MB p95 |
-| 4 | Options window, then the C# code goes and CI and releases move to Rust | Every setting reachable; feature list checked off |
+| 4 | Options window; CI and releases build both versions | Every setting reachable; feature list checked off |
 
 Each stage gets its own plan. The owner's daily executable is replaced only after a stage passes, and a backup is always kept.
 
@@ -65,6 +66,10 @@ Matching depends on what .NET calls a letter, an upper-case letter and a lower-c
 - `Cargo.lock` is committed.
 - Rust gets its own CI job from stage 1.
 
-## Open: glass background
+## Two versions
 
-Asked by the owner on 2026-12-23; not decided. Windows 11 build 22621 and later can draw an acrylic backdrop behind a window (`DWMWA_SYSTEMBACKDROP_TYPE`). It comes from DWM, not from the language. GDI text drawing leaves no alpha, so the window would need a 32-bit back buffer and alpha-aware text. This changes the look, so it is separate from "same look": it is decided in stage 3, from a small prototype with measured memory and keystroke latency, and needs a fallback for older Windows and for transparency turned off.
+With both kept, a change to what Glide does has to be made twice, and `tests/Glide.Parity` fails until both agree. That is the price of having two; it is why fixes go to both and new features need a decision on where they go.
+
+## Not now: glass background
+
+Asked by the owner on 2026-12-23, who then chose to go on with the look of today. Windows 11 build 22621 and later can draw an acrylic backdrop behind a window (`DWMWA_SYSTEMBACKDROP_TYPE`). It comes from DWM, not from the language. GDI text drawing leaves no alpha, so the window would need a 32-bit back buffer and alpha-aware text. This changes the look, so it is separate from "same look". If it comes up again: a small prototype first, with measured memory and keystroke latency, and a fallback for older Windows and for transparency turned off.

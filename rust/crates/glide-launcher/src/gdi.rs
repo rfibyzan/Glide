@@ -1,0 +1,281 @@
+//! Drawing with GDI: brushes, fonts, text and the picture a window is painted
+//! into before it goes on screen.
+
+use glide_core::placement::Rect;
+use windows::Win32::Foundation::{COLORREF, RECT, SIZE};
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
+    DEFAULT_CHARSET, DEFAULT_GUI_FONT, DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
+    DT_PATH_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FONT_QUALITY,
+    FillRect, GetStockObject, GetTextExtentExPointW, GetTextExtentPoint32W, HBITMAP, HBRUSH, HDC, HFONT,
+    IntersectClipRect, NULL_PEN, OUT_DEFAULT_PRECIS, RestoreDC, RoundRect, SRCCOPY, SaveDC, SelectObject,
+    SetBkMode, SetTextColor, TRANSPARENT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HICON};
+use windows::core::{HSTRING, PCWSTR};
+
+const CLEARTYPE: FONT_QUALITY = FONT_QUALITY(5);
+
+pub(crate) struct Brush(HBRUSH);
+
+impl Brush {
+    /// `color` is 0xRRGGBB.
+    pub(crate) fn new(color: u32) -> Self {
+        // SAFETY: it only takes a number.
+        Self(unsafe { CreateSolidBrush(color_ref(color)) })
+    }
+}
+
+impl Drop for Brush {
+    fn drop(&mut self) {
+        // SAFETY: a brush is only selected inside the calls of `Canvas`.
+        let _ = unsafe { DeleteObject(self.0.into()) };
+    }
+}
+
+pub(crate) struct Font(HFONT);
+
+impl Font {
+    pub(crate) fn new(face: &str, height: i32, weight: i32) -> Self {
+        // SAFETY: the name outlives the call.
+        Self(unsafe {
+            CreateFontW(
+                -height,
+                0,
+                0,
+                0,
+                weight,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                CLEARTYPE,
+                0,
+                &HSTRING::from(face),
+            )
+        })
+    }
+}
+
+impl Drop for Font {
+    fn drop(&mut self) {
+        // SAFETY: `Canvas::font` lends the font to a picture for one painting.
+        let _ = unsafe { DeleteObject(self.0.into()) };
+    }
+}
+
+/// 0xRRGGBB to the 0x00BBGGRR of GDI.
+pub(crate) fn color_ref(color: u32) -> COLORREF {
+    COLORREF(color.swap_bytes() >> 8)
+}
+
+pub(crate) fn to_win(area: Rect) -> RECT {
+    RECT { left: area.left, top: area.top, right: area.right, bottom: area.bottom }
+}
+
+pub(crate) fn from_win(area: RECT) -> Rect {
+    Rect { left: area.left, top: area.top, right: area.right, bottom: area.bottom }
+}
+
+/// Where text goes in its area, and what gives way when it is too long.
+#[derive(Clone, Copy)]
+pub(crate) enum Fit {
+    /// From the left, with "…" at the end.
+    Left,
+    /// From the left, cut off.
+    LeftWhole,
+    Center,
+    Right,
+    /// From the right, with "…" in the middle of a path.
+    RightPath,
+}
+
+impl Fit {
+    fn flags(self) -> DRAW_TEXT_FORMAT {
+        DT_VCENTER
+            | DT_SINGLELINE
+            | DT_NOPREFIX
+            | match self {
+                Self::Left => DT_LEFT | DT_END_ELLIPSIS,
+                Self::LeftWhole => DT_LEFT,
+                Self::Center => DT_CENTER,
+                Self::Right => DT_RIGHT,
+                Self::RightPath => DT_RIGHT | DT_PATH_ELLIPSIS,
+            }
+    }
+}
+
+/// Something to draw on. It is only valid as long as the device context is.
+#[derive(Clone, Copy)]
+pub(crate) struct Canvas(pub(crate) HDC);
+
+// SAFETY, for every call below: the context is valid as `Canvas` demands, and
+// the text and rectangles outlive the calls that read them.
+impl Canvas {
+    pub(crate) fn fill(self, area: Rect, brush: &Brush) {
+        unsafe { FillRect(self.0, &to_win(area), brush.0) };
+    }
+
+    /// A filled rectangle with round corners and no outline.
+    pub(crate) fn rounded(self, area: Rect, radius: i32, brush: &Brush) {
+        if area.width() <= 0 || area.height() <= 0 {
+            return;
+        }
+
+        unsafe {
+            let pen = SelectObject(self.0, GetStockObject(NULL_PEN));
+            let old = SelectObject(self.0, brush.0.into());
+            // Without a pen, the right and bottom edge are left out.
+            let _ = RoundRect(
+                self.0,
+                area.left,
+                area.top,
+                area.right + 1,
+                area.bottom + 1,
+                radius * 2,
+                radius * 2,
+            );
+            SelectObject(self.0, old);
+            SelectObject(self.0, pen);
+        }
+    }
+
+    /// The font of what is drawn and measured from now on.
+    pub(crate) fn font(self, font: &Font) {
+        unsafe { SelectObject(self.0, font.0.into()) };
+    }
+
+    pub(crate) fn text(self, text: &str, area: Rect, fit: Fit, color: u32) {
+        self.units(&mut units(text), area, fit, color);
+    }
+
+    pub(crate) fn units(self, text: &mut [u16], area: Rect, fit: Fit, color: u32) {
+        if text.is_empty() || area.width() <= 0 {
+            return;
+        }
+
+        unsafe {
+            SetTextColor(self.0, color_ref(color));
+            DrawTextW(self.0, text, &mut to_win(area), fit.flags());
+        }
+    }
+
+    pub(crate) fn width(self, text: &[u16]) -> i32 {
+        let mut size = SIZE::default();
+        let _ = unsafe { GetTextExtentPoint32W(self.0, text, &mut size) };
+        size.cx
+    }
+
+    /// How wide the first 0, 1, 2, … units of the text are.
+    pub(crate) fn widths(self, text: &[u16]) -> Vec<i32> {
+        let mut widths = vec![0; text.len() + 1];
+
+        if !text.is_empty() {
+            unsafe {
+                let _ = GetTextExtentExPointW(
+                    self.0,
+                    PCWSTR(text.as_ptr()),
+                    text.len() as i32,
+                    0,
+                    None,
+                    Some(widths[1..].as_mut_ptr()),
+                    &mut SIZE::default(),
+                );
+            }
+        }
+
+        widths
+    }
+
+    /// As `widths`, in the given font, which is put back afterwards.
+    pub(crate) fn measured(self, font: &Font, text: &[u16]) -> Vec<i32> {
+        let old = unsafe { SelectObject(self.0, font.0.into()) };
+        let widths = self.widths(text);
+        unsafe { SelectObject(self.0, old) };
+        widths
+    }
+
+    pub(crate) fn icon(self, icon: HICON, left: i32, top: i32, size: i32) {
+        let _ = unsafe { DrawIconEx(self.0, left, top, icon, size, size, 0, None, DI_NORMAL) };
+    }
+
+    /// Draws with everything outside `area` left alone.
+    pub(crate) fn clipped(self, area: Rect, draw: impl FnOnce()) {
+        let saved = unsafe { SaveDC(self.0) };
+        unsafe { IntersectClipRect(self.0, area.left, area.top, area.right, area.bottom) };
+        draw();
+        let _ = unsafe { RestoreDC(self.0, saved) };
+    }
+}
+
+pub(crate) fn units(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+/// The picture of a window, drawn out of sight so that nothing flickers. It is
+/// kept from one painting to the next while the size stays the same.
+#[derive(Default)]
+pub(crate) struct Picture {
+    dc: HDC,
+    bitmap: HBITMAP,
+    size: (i32, i32),
+}
+
+impl Picture {
+    /// Draws at the given size and copies the result to `target`.
+    pub(crate) fn paint(&mut self, target: HDC, width: i32, height: i32, draw: impl FnOnce(Canvas)) {
+        if width <= 0 || height <= 0 {
+            return;
+        }
+
+        // SAFETY: `target` is the context of the window being painted. The old
+        // bitmap leaves the context before it is deleted, and so do the fonts
+        // of the caller.
+        unsafe {
+            if self.dc.is_invalid() {
+                self.dc = CreateCompatibleDC(Some(target));
+                SetBkMode(self.dc, TRANSPARENT);
+            }
+
+            if self.size != (width, height) {
+                let bitmap = CreateCompatibleBitmap(target, width, height);
+                SelectObject(self.dc, bitmap.into());
+
+                if !self.bitmap.is_invalid() {
+                    let _ = DeleteObject(self.bitmap.into());
+                }
+
+                self.bitmap = bitmap;
+                self.size = (width, height);
+            }
+
+            draw(Canvas(self.dc));
+            SelectObject(self.dc, GetStockObject(DEFAULT_GUI_FONT));
+            let _ = BitBlt(target, 0, 0, width, height, Some(self.dc), 0, 0, SRCCOPY);
+        }
+    }
+}
+
+impl Drop for Picture {
+    fn drop(&mut self) {
+        // SAFETY: a deleted context lets go of its bitmap, which nothing else uses.
+        unsafe {
+            if !self.dc.is_invalid() {
+                let _ = DeleteDC(self.dc);
+                let _ = DeleteObject(self.bitmap.into());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colors_are_turned_around_for_gdi() {
+        assert_eq!(color_ref(0x123456), COLORREF(0x563412));
+    }
+}
