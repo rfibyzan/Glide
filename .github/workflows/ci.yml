@@ -42,3 +42,30 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked --release
+
+  # The runner is elevated, so it can read volumes and install services.
+  service:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: rustup update stable --no-self-update
+      - run: rustup default stable-x86_64-pc-windows-msvc
+      # Every volume of a PC has a change journal; those of a runner may not.
+      - name: Turn on the change journals
+        shell: pwsh
+        run: |
+          foreach ($volume in (Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.FileSystemType -eq 'NTFS' -and $_.DriveLetter })) {
+            fsutil usn queryjournal "$($volume.DriveLetter):"
+            if ($LASTEXITCODE -ne 0) { fsutil usn createjournal m=33554432 a=8388608 "$($volume.DriveLetter):" }
+          }
+          exit 0
+      - name: Both builders over the same volumes, and the loop on one of them
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-service.ps1
+      - run: dotnet publish src\Glide.App\Glide.App.csproj -c Release -r win-x64 -o artifacts\publish
+      - name: The C# service, for comparison
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\service-smoke.ps1 -Exe artifacts\publish\glide.exe
+      - name: The Rust service
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\service-smoke.ps1 -Exe rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe

@@ -24,7 +24,7 @@ the one in use until a stage replaces a part of it.
 | Stage | State |
 |---|---|
 | 1. Search engine (`rust/`, program `glide-rs`) | Done: same results as C#, see `docs/performance.md` |
-| 2. Index service | Next |
+| 2. Index service (`rust/crates/glide-service`) | Written: same files as C# from the same records. Before it replaces the C# service it has to pass `scripts\verify-service.ps1` on real volumes |
 | 3. Launcher | Open; includes the decision on a glass background |
 | 4. Options window, removal of the C# code | Open |
 
@@ -33,6 +33,14 @@ the one in use until a stage replaces a part of it.
   `dotnet run --project tests\Glide.Parity -c Release -- generate .` and port the
   change; CI fails until both agree.
 - `scripts\compare-engines.ps1` compares both engines on the real index files.
+- `scripts\verify-service.ps1` compares both index builders on the real volumes and
+  runs the Rust service loop for a moment, beside the installed service. It asks for
+  administrator rights once. `scripts\service-smoke.ps1` installs a build as the
+  service, crashes it and removes it again; it is for CI and refuses to run where
+  Glide is installed.
+- Two things differ from the C# service on purpose. The folder scan for a volume whose
+  journal reads as empty is not ported: such a volume has no files. And a stop during a
+  rebuild ends the rebuild at once.
 - Not ported yet: the C# launcher remembers for 15 seconds whether a network folder
   exists. Stage 3 needs it, because the launcher reads the query on every keystroke.
 

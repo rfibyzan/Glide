@@ -46,7 +46,7 @@
 | `rust/crates/glide-service/src/` | `volume.rs`, `schedule.rs`, `worker.rs`, `log.rs`, `host.rs`, `installer.rs`, `lib.rs` (the commands) |
 | `rust/crates/glide-service/tests/live.rs` | the loop on a real volume; needs an elevated prompt |
 | `tests/Glide.Parity/` | `RecordFile.cs`, `ServiceCases.cs`; commands `capture`, `build`, `diff` |
-| `scripts/compare-builders.ps1`, `scripts/service-smoke.ps1` | both builders over one real MFT; install, change a file, search, uninstall |
+| `scripts/verify-service.ps1`, `scripts/service-smoke.ps1` | both builders over one real MFT; install, change a file, search, uninstall |
 
 ## Tasks
 
@@ -73,23 +73,23 @@
 
 **Produces:** `volume::Volume::{open(char), root(), journal() -> io::Result<Position>, read_all(&mut [u8], &Stop, visit), read_changes(&mut Position, &mut [u8], visit), path_of(u64) -> Option<String>}`; `volume::fixed_ntfs() -> Vec<char>`; `schedule::Schedule::{changed(now), due(now) -> bool, rebuilt(started, now)}`; `worker::run(folder: &Path, &Log, &Stop)`; `Stop::{request, is_requested, wait(Duration) -> bool}`.
 
-- [ ] Schedule tests with invented times: 3 quiet seconds; 15 seconds of constant change; not within a minute of the last rebuild; 6 times a slow rebuild; doubling to at most 10 minutes while rebuilds follow back to back, and back to the floor after a pause.
-- [ ] `path_of` test without elevation, with a folder's own handle as the volume hint: a deep path past 1,024 characters, a deleted folder.
-- [ ] `tests/live.rs`, ignored unless elevated: index a volume into a temporary folder; a new file, a rename, a deleted tree show up in the delta; stop ends the loop and leaves no `.tmp`.
-- [ ] Commit.
+- [x] Schedule tests with invented times: 3 quiet seconds; 15 seconds of constant change; not within a minute of the last rebuild; 6 times a slow rebuild; doubling to at most 10 minutes while rebuilds follow back to back, and back to the floor after a pause.
+- [x] `path_of` test without elevation, with a folder's own handle as the volume hint: a deep path past 1,024 characters, a deleted folder.
+- [x] `tests/live.rs`, ignored unless elevated: index a volume into a temporary folder; a new file, a rename, a deleted tree show up in the delta; stop ends the loop and leaves no `.tmp`.
+- [x] Commit.
 
 ### Task 4: Service host, installer, commands
 
 **Produces:** `glide_service::{run(args: &[String]) -> Option<ExitCode>, USAGE}`, called by `glide-rs`.
 
-- [ ] Port `ServiceHost`, `ServiceInstaller`, `TokenPrivilege`, `ServiceCommands`. A panic is logged before the process ends, so the control manager restarts the service.
-- [ ] `--service-build [folder]` writes to another folder when given one, for comparisons.
-- [ ] `scripts/service-smoke.ps1`; refuses to run where the service exists.
-- [ ] Commit.
+- [x] Port `ServiceHost`, `ServiceInstaller`, `TokenPrivilege`, `ServiceCommands`. A panic is logged before the process ends, so the control manager restarts the service.
+- [x] `--service-build [folder]` writes to another folder when given one, for comparisons.
+- [x] `scripts/service-smoke.ps1`; refuses to run where the service exists.
+- [x] Commit.
 
 ### Task 5: Proof on real volumes, CI, documents
 
-- [ ] `scripts/compare-builders.ps1`: one capture of a real MFT, both builders, `fc /b`; then a live Rust build against it, reporting paths only one has.
-- [ ] CI: the runner is elevated, so it runs `cargo test -- --include-ignored`, the comparison on its own `C:`, and the service smoke.
+- [ ] `scripts/verify-service.ps1`: one capture of a real MFT, both builders, same bytes; then a live Rust build against it, reporting paths only one has. Run it on the owner's machine and record the time and memory.
+- [ ] CI: the runner is elevated, so the job `service` runs `verify-service.ps1` on its own volumes and the smoke script with the C# and the Rust service. Written; not yet run.
 - [ ] Update `docs/index.md`, `docs/performance.md`, `PROGRESS.md`, `README.md`.
 - [ ] Commit. The swap on the owner's machine is a separate step that they approve and run.

@@ -73,7 +73,10 @@ between the enumeration and the resolution, and for files that live on a volume
 that is not mounted where the journal says it is.
 
 `$Extend`, `$Recycle.Bin`, and `System Volume Information` are skipped: normal
-users cannot open them, and they would only add noise.
+users cannot open them, and they would only add noise. The first 16 records are
+NTFS's own files, such as `$MFT`, and are left out too. Other files in the root,
+such as `C:\pagefile.sys`, are in the index; until v0.7.0 a build left them out, so
+a new file in `D:\` was found at first and lost at the next rebuild.
 
 ## Keeping it current
 
@@ -154,5 +157,5 @@ Now:
 enumeration itself is not exercised by the test suite on a normal account. What
 is tested is everything downstream: parsing synthetic `USN_RECORD_V2` buffers,
 path reconstruction from parent links, cycle and orphan handling, and the index
-round trip. The volume call itself is verified by running
-`glide --service-build` from an elevated prompt.
+round trip. The volume call itself is verified by `scripts\verify-service.ps1`, which
+asks for administrator rights, and in CI, where the runner has them.

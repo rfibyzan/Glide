@@ -53,6 +53,7 @@ impl Folder {
         }
 
         volume::enable_backup_privilege();
+        volume::Volume::open(self.letter()).expect("run this from an elevated prompt");
         let stop = Stop::new();
         let folder = self.0.join("index");
 
