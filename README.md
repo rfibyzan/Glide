@@ -196,6 +196,15 @@ app was started with. Pick a combination that is free on the machine; the script
 waits 800 ms after the window appears so the first press does not race
 `RegisterHotKey`.
 
+Glide is moving to Rust in stages (see `PROGRESS.md`). The search engine is done
+and runs from a terminal; the program you install is still the C# one:
+
+```
+cd rust
+cargo test
+cargo run --release -p glide-rs -- --search report
+```
+
 Requires the .NET 10 SDK. NativeAOT publishing needs the MSVC build tools on the
 machine that publishes. With Visual Studio 18, its `vcvarsall.bat` calls
 `vswhere.exe` from `PATH`; if the link step fails with "vswhere.exe is not

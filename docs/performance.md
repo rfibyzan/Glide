@@ -1,6 +1,43 @@
 # Performance
 
-Both numbers below come from the published native-AOT binary on this machine,
+## The Rust search engine against the C# one
+
+Both engines over the same copy of the real C: and D: indexes (1.9 million paths,
+219 MB), run in turn on 2026-12-23, Ryzen 7 4800H. Median of the runs; memory is
+the peak working set of the benchmark process.
+
+Right after an index rebuild, with no changes waiting:
+
+| Query | C# p50 | Rust p50 | C# peak | Rust peak |
+|---|---:|---:|---:|---:|
+| `report` | 52.2 ms | 42.9 ms | 28.0 MB | 9.4 MB |
+| `glide` | 46.3 ms | 38.7 ms | 28.5 MB | 9.5 MB |
+| `r` | 41.1 ms | 34.9 ms | 27.6 MB | 9.4 MB |
+| `users documents` | 58.0 ms | 47.1 ms | 28.6 MB | 9.4 MB |
+| `zzzzzz` | 33.7 ms | 30.5 ms | 28.5 MB | 9.1 MB |
+
+With the changes that were waiting that morning, about 2,700 deleted files and
+400 deleted folders:
+
+| Query | C# p50 | Rust p50 | C# peak | Rust peak |
+|---|---:|---:|---:|---:|
+| `report` | 183.3 ms | 42.7 ms | 105.3 MB | 10.5 MB |
+| `glide` | 168.6 ms | 38.9 ms | 108.3 MB | 10.5 MB |
+| `r` | 255.0 ms | 34.8 ms | 112.1 MB | 10.6 MB |
+| `users documents` | 137.9 ms | 47.1 ms | 80.6 MB | 10.5 MB |
+| `zzzzzz` | 98.0 ms | 30.6 ms | 68.0 MB | 10.3 MB |
+
+The second table is not about the language. To stay full after deleted rows are
+dropped, the C# engine asks each worker for up to 1,000 spare rows; the Rust
+engine looks a row up among the deleted ones when it is about to enter the list,
+and needs no spares.
+
+`scripts\compare-engines.ps1` checks that both return the same first 100 rows,
+scores and highlights: 48 queries, 4,219 rows, no difference.
+
+## The C# engine
+
+The numbers below come from the published native-AOT binary on this machine,
 measured by `scripts/bench-query.ps1` and `scripts/measure-memory.ps1`.
 
 ## Latency, 100k entries

@@ -19,3 +19,6 @@ coverage.*
 ## Local scratch
 *.log
 scratch/
+
+## Rust
+rust/target/

@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/glide-core", "crates/glide-rs"]
+
+[workspace.package]
+version = "0.7.0"
+edition = "2024"
+rust-version = "1.99"
+repository = "https://github.com/rfibyzan/Glide"
+publish = false
+
+[workspace.dependencies]
+memchr = "2.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows = "0.101"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+# The tests scan indexes of tens of thousands of paths.
+[profile.dev]
+opt-level = 1
