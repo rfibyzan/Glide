@@ -5,7 +5,7 @@ members = ["crates/glide-core", "crates/glide-rs"]
 [workspace.package]
 version = "0.7.0"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.99"
 repository = "https://github.com/rfibyzan/Glide"
 publish = false
 

@@ -16,6 +16,28 @@ WPF UI process.
 
 ---
 
+## Moving to Rust
+
+Design: `docs/superpowers/specs/2026-12-23-rust-port-design.md`. The C# version stays
+the one in use until a stage replaces a part of it.
+
+| Stage | State |
+|---|---|
+| 1. Search engine (`rust/`, program `glide-rs`) | Done: same results as C#, see `docs/performance.md` |
+| 2. Index service | Next |
+| 3. Launcher | Open; includes the decision on a glass background |
+| 4. Options window, removal of the C# code | Open |
+
+- `tests/Glide.Parity` runs the C# engine and writes the cases the Rust tests
+  replay. After changing a ranking or query rule in C#, run
+  `dotnet run --project tests\Glide.Parity -c Release -- generate .` and port the
+  change; CI fails until both agree.
+- `scripts\compare-engines.ps1` compares both engines on the real index files.
+- Not ported yet: the C# launcher remembers for 15 seconds whether a network folder
+  exists. Stage 3 needs it, because the launcher reads the query on every keystroke.
+
+---
+
 ## 1. What is done
 
 | Version | Scope | Evidence |

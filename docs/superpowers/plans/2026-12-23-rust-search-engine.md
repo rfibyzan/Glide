@@ -1,6 +1,6 @@
 # Rust search engine (stage 1) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** A Rust library and terminal program that search Glide's index files and return exactly what the C# engine returns.
 
@@ -50,46 +50,46 @@
 
 **Produces:** `text::{to_lower(u16) -> u16, to_upper(u16) -> u16, is_letter_or_digit(u16) -> bool, is_upper(u16) -> bool, is_lower(u16) -> bool, lower(&str) -> String, eq_ignore_case(&str, &str) -> bool, starts_with_ignore_case(&[u16], &[u16]) -> bool, compare(&str, &str) -> Ordering, utf16_len(&str) -> usize}`
 
-- [ ] Create `tests/Glide.Parity` (console, `InvariantGlobalization`, not in the test run, in `Glide.sln`), with commands `generate <repo root>` and `dump <index folder> <query file>`; add it to `InternalsVisibleTo`.
-- [ ] `generate` writes `text_tables.rs` and `rust/parity/{index-c.gidx,index-d.gidx,index-d.delta,cases.json}`. Two runs give identical bytes.
-- [ ] Rust tests: `to_lower('É') == 'é'`; `½` is not a letter or digit; `ⅷ` is neither upper nor lower; `compare` orders U+1F600 before U+FF01, as UTF-16 does.
-- [ ] Commit.
+- [x] Create `tests/Glide.Parity` (console, `InvariantGlobalization`, not in the test run, in `Glide.sln`), with commands `generate <repo root>` and `dump <index folder> <query file>`; add it to `InternalsVisibleTo`.
+- [x] `generate` writes `text_tables.rs` and `rust/parity/{index-c.gidx,index-d.gidx,index-d.delta,cases.json}`. Two runs give identical bytes.
+- [x] Rust tests: `to_lower('É') == 'é'`; `½` is not a letter or digit; `ⅷ` is neither upper nor lower; `compare` orders U+1F600 before U+FF01, as UTF-16 does.
+- [x] Commit.
 
 ### Task 2: Matcher, priorities, scoring, terms
 
 **Produces:** `matcher::{score(&[u16], &[u16]) -> Option<i32>, score_bytes(&[u8], &[u8]) -> Option<i32>, positions(&[u16], &[u16]) -> Vec<i32>}`, `priority::Priorities::new(&FileSearch) -> Priorities` with `excludes*` and `adjustment*`, `query::parse(&str) -> Vec<String>`, `scorer::Terms::new(&str)`, `scorer::try_score*(.., floor: i32) -> Option<i32>`.
 
-- [ ] `parity.rs::matcher_cases` replays pattern, candidate, score and positions, through both the byte and the UTF-16 path when both are ASCII. Run: fails to compile. Implement. Run: passes.
-- [ ] Port the assertions of `PriorityTests` and `QueryParserTests`.
-- [ ] Commit.
+- [x] `parity.rs::matcher_cases` replays pattern, candidate, score and positions, through both the byte and the UTF-16 path when both are ASCII. Run: fails to compile. Implement. Run: passes.
+- [x] Port the assertions of `PriorityTests` and `QueryParserTests`.
+- [x] Commit.
 
 ### Task 3: Settings, constraints, intent
 
 **Produces:** `settings::Settings { file_search, search_filters, web_searches }` with `load(&Path) -> Settings`, `constraints::Constraints` with `accepts_bytes` and `accepts`, `intent::parse(&str, &[SearchFilter], &[WebSearch], &dyn Fn(&str) -> bool) -> Intent`.
 
-- [ ] `parity.rs::intent_cases` replays kind, text, constraints, filter name, web URL and folder.
-- [ ] Settings tests for Review Focus 4, and that a file from before a list existed gets the defaults while an empty list stays empty.
-- [ ] Commit.
+- [x] `parity.rs::intent_cases` replays kind, text, constraints, filter name, web URL and folder.
+- [x] Settings tests for Review Focus 4, and that a file from before a list existed gets the defaults while an empty list stays empty.
+- [x] Commit.
 
 ### Task 4: Index and delta reading, search
 
 **Produces:** `index::search::{search(&[PathBuf], &str, usize, Option<&Constraints>, &Priorities, &Cancel) -> Result<Vec<SearchResult>, SearchError>, count(&Path) -> io::Result<u32>}`, `index::delta::load_for(&Path) -> Arc<IndexDelta>`.
 
-- [ ] `parity.rs::search_cases` replays rows, scores, kinds and highlights over one volume, two volumes, and with the delta.
-- [ ] `index.rs`: chunk boundaries with 64-byte records in ASCII and non-ASCII; two volumes over 2 MB each, compared with a plain scan of every row; Review Focus 1, 2 and 5; a cancelled search returns `Cancelled`.
-- [ ] Commit.
+- [x] `parity.rs::search_cases` replays rows, scores, kinds and highlights over one volume, two volumes, and with the delta.
+- [x] `index.rs`: chunk boundaries with 64-byte records in ASCII and non-ASCII; two volumes over 2 MB each, compared with a plain scan of every row; Review Focus 1, 2 and 5; a cancelled search returns `Cancelled`.
+- [x] Commit.
 
 ### Task 5: Recently opened entries
 
 **Produces:** `history::load(&Path) -> Vec<String>`, `recent::apply(Vec<SearchResult>, &[String], &str, usize, Option<&Constraints>, &Priorities) -> Vec<SearchResult>`.
 
-- [ ] `parity.rs::recent_cases` replays the boosted and added rows.
-- [ ] Commit.
+- [x] `parity.rs::recent_cases` replays the boosted and added rows.
+- [x] Commit.
 
 ### Task 6: Terminal program, real-index comparison, measurements
 
-- [ ] `glide-rs --search <query>`, `--index-bench <path> [--query --iterations --warmup --repeats --budget-ms]`, `--index-info <path>`, printing what `glide.exe` prints.
-- [ ] `scripts/compare-engines.ps1` freezes a copy of the index folder, runs both dumps over at least 30 queries, reports differing queries and exits 1 if there are any. It deletes only the copy it made.
-- [ ] Benchmark C# and Rust one after the other on the frozen copy: `report`, `glide`, `r`, `users documents`, `zzzzzz`; p50, p95, CPU time and peak working set.
-- [ ] CI: a `rust` job (fmt, clippy, tests, release build) and a step in `build` that regenerates the shared cases and fails on a difference.
-- [ ] Record the numbers in `docs/performance.md` and the stage in `PROGRESS.md`. Commit.
+- [x] `glide-rs --search <query>`, `--index-bench <path> [--query --iterations --warmup --repeats --budget-ms]`, `--index-info <path>`, printing what `glide.exe` prints.
+- [x] `scripts/compare-engines.ps1` freezes a copy of the index folder, runs both dumps over at least 30 queries, reports differing queries and exits 1 if there are any. It deletes only the copy it made.
+- [x] Benchmark C# and Rust one after the other on the frozen copy: `report`, `glide`, `r`, `users documents`, `zzzzzz`; p50, p95, CPU time and peak working set.
+- [x] CI: a `rust` job (fmt, clippy, tests, release build) and a step in `build` that regenerates the shared cases and fails on a difference.
+- [x] Record the numbers in `docs/performance.md` and the stage in `PROGRESS.md`. Commit.
