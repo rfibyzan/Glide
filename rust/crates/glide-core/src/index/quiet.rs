@@ -3,8 +3,11 @@
 //! Without the quiet ones the service would never rest: temporary files,
 //! browser caches and logs change all the time, and so does its own index.
 
+use std::collections::HashSet;
+
 use memchr::memchr_iter;
 
+use super::usn::{self, Record};
 use crate::text;
 
 const METADATA: [&str; 3] = [r"\$Recycle.Bin\", r"\System Volume Information\", r"\$Extend\"];
@@ -89,4 +92,54 @@ fn folded_folder(folder: &str) -> String {
     }
 
     folded
+}
+
+/// Decides which journal records matter. The quiet folders it starts with come
+/// from the last build; folders made inside them are quiet too.
+#[derive(Default)]
+pub struct ChangeFilter {
+    quiet: HashSet<u64>,
+}
+
+impl ChangeFilter {
+    pub fn new(quiet: HashSet<u64>) -> Self {
+        Self { quiet }
+    }
+
+    pub fn quiet_folders(&self) -> usize {
+        self.quiet.len()
+    }
+
+    /// True when the record changes something a search could return.
+    ///
+    /// NTFS gives the record number of a deleted folder to the next new file,
+    /// so a quiet folder is forgotten when it is deleted, and when its number
+    /// turns up as a new name outside the quiet folders.
+    pub fn is_relevant(&mut self, record: &Record) -> bool {
+        let number = usn::number(record.id);
+        let is_deleted = record.reason & usn::FILE_DELETE != 0;
+
+        if self.quiet.contains(&usn::number(record.parent)) {
+            if is_deleted {
+                self.quiet.remove(&number);
+            } else if record.is_directory() {
+                self.quiet.insert(number);
+            }
+
+            return false;
+        }
+
+        if !self.quiet.contains(&number) {
+            return true;
+        }
+
+        // Anything else about a quiet folder itself stays quiet.
+        let is_new_name = record.is_addition();
+
+        if is_deleted || is_new_name {
+            self.quiet.remove(&number);
+        }
+
+        is_new_name
+    }
 }

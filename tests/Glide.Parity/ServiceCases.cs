@@ -214,7 +214,7 @@ internal static class ServiceCases
 
             batches.Add(new
             {
-                lost = folders.Keys.Select(Sequenced).Where(id => !found.ContainsKey(id)),
+                lost = folders.Keys.Select(Sequenced).Where(id => !found.ContainsKey(id)).ToArray(),
                 records,
                 count = recorder.Delta.Count,
                 trees = recorder.Delta.RemovedTreeCount,

@@ -64,10 +64,10 @@
 
 **Produces:** `quiet::ChangeFilter::{new(HashSet<u64>), is_relevant(&mut self, &Record) -> bool, len()}`; `changes::Changes::{add, remove, remove_tree, len, trees, save(&mut self, &Path) -> io::Result<()>}`; `changes::Recorder::{apply(&mut self, &Record, impl FnOnce(u64) -> Option<String>) -> bool, end_batch, reset, needs_rebuild}`.
 
-- [ ] `generate` also writes `changes.json`: seeded batches of records with the folders that can be found during each, and after them what C# says: relevant or not, delta changed or not, rebuild needed or not, and the delta file's text.
-- [ ] `service_parity.rs::the_same_changes_make_the_same_delta` replays them. Fails; implement; passes.
-- [ ] Port the recorder and tree tests of `IndexDeltaTests` and the filter tests of `QueryIntentTests` that the replay does not cover: 3,000 folders deleted bottom up stay linear; a saved delta read back by `IndexDelta::parse`; an empty delta deletes the file; saving over a file a reader holds.
-- [ ] Commit.
+- [x] `generate` also writes `changes.json`: seeded batches of records with the folders that can be found during each, and after them what C# says: relevant or not, delta changed or not, rebuild needed or not, and the delta file's text.
+- [x] `service_parity.rs::the_same_changes_make_the_same_delta` replays them. Fails; implement; passes.
+- [x] Port the recorder and tree tests of `IndexDeltaTests` and the filter tests of `QueryIntentTests` that the replay does not cover: 3,000 folders deleted bottom up stay linear; a saved delta read back by `IndexDelta::parse`; an empty delta deletes the file; saving over a file a reader holds.
+- [x] Commit.
 
 ### Task 3: Volume, schedule, worker, log
 

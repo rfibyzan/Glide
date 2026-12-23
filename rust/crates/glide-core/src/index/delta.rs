@@ -14,7 +14,8 @@ use std::time::SystemTime;
 
 use crate::text;
 
-const HEADERS: [&str; 2] = ["glide-delta 2", "glide-delta 1"];
+pub(super) const HEADER: &str = "glide-delta 2";
+const PREVIOUS_HEADER: &str = "glide-delta 1";
 
 #[derive(Default)]
 pub struct IndexDelta {
@@ -35,7 +36,7 @@ impl IndexDelta {
     pub fn parse(text: &str) -> Self {
         let mut lines = text.lines();
 
-        if !lines.next().is_some_and(|header| HEADERS.contains(&header)) {
+        if !lines.next().is_some_and(|header| header == HEADER || header == PREVIOUS_HEADER) {
             return Self::default();
         }
 
