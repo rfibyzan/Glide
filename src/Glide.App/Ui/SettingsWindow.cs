@@ -715,7 +715,7 @@ internal sealed unsafe partial class SettingsWindow
         layout.Note("Registered only while an Open or Save dialog is in front, so the keys keep their meaning everywhere else.");
 
         layout.Section("In the search window");
-        layout.Note("Enter open  ·  Ctrl+Enter open folder  ·  Shift+Enter copy path  ·  Ctrl+1…8 open a top result  ·  Tab browse into a folder  ·  F2 actions  ·  Alt+arrows move the window  ·  Esc hide");
+        layout.Note("Enter open  ·  Ctrl+Enter open folder  ·  Shift+Enter copy path  ·  Ctrl+1…9 open a top result  ·  Tab browse into a folder  ·  F2 actions  ·  Alt+arrows move the window  ·  Esc hide");
     }
 
     private void BuildFileSearch(Layout layout)

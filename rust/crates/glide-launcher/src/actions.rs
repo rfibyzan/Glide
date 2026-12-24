@@ -202,7 +202,7 @@ impl Launcher {
     /// What can be done with the selected row.
     pub(crate) fn show_menu(&self) {
         let Some(row) = self.selected_row().filter(Row::is_file) else {
-            if self.choose(&[Item::Do(Action::Settings, "Settings...")], Default::default()).is_some() {
+            if self.choose(&[Item::Do(Action::Settings, "Options")], Default::default()).is_some() {
                 self.show_settings();
             }
 
@@ -225,7 +225,7 @@ impl Launcher {
             Item::Line,
             Item::Do(Action::Properties, "Properties"),
             Item::Line,
-            Item::Do(Action::Settings, "Settings..."),
+            Item::Do(Action::Settings, "Options"),
         ];
 
         match self.choose(&items, Default::default()) {
@@ -261,7 +261,7 @@ impl Launcher {
     pub(crate) fn show_tray_menu(&self) {
         let items = [
             Item::Do(Action::Show, "Open Glide"),
-            Item::Do(Action::Settings, "Settings..."),
+            Item::Do(Action::Settings, "Options"),
             Item::Line,
             Item::Do(Action::Exit, "Exit"),
         ];

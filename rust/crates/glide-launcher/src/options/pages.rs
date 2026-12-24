@@ -450,7 +450,7 @@ fn hotkey(form: &mut Form) {
 
     form.section("In the search window");
     form.note(
-        "Enter open  ·  Ctrl+Enter open folder  ·  Shift+Enter copy path  ·  Ctrl+1…8 open a top result  ·  \
+        "Enter open  ·  Ctrl+Enter open folder  ·  Shift+Enter copy path  ·  Ctrl+1…9 open a top result  ·  \
          Tab browse into a folder  ·  F2 actions  ·  Alt+arrows move the window  ·  Esc hide",
     );
 }

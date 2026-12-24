@@ -89,6 +89,8 @@ pub(crate) fn from_win(area: RECT) -> Rect {
 pub(crate) enum Fit {
     /// From the left, with "…" at the end.
     Left,
+    /// From the left, with "…" in the middle of a path.
+    LeftPath,
     /// From the left, cut off.
     LeftWhole,
     Center,
@@ -106,6 +108,7 @@ impl Fit {
 
         match self {
             Self::Left => line | DT_LEFT | DT_END_ELLIPSIS,
+            Self::LeftPath => line | DT_LEFT | DT_PATH_ELLIPSIS | DT_END_ELLIPSIS,
             Self::LeftWhole => line | DT_LEFT,
             Self::Center => line | DT_CENTER,
             Self::Right => line | DT_RIGHT | DT_END_ELLIPSIS,
@@ -315,10 +318,49 @@ impl Drop for Picture {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::Graphics::Gdi::DT_MODIFYSTRING;
+
     use super::*;
 
     #[test]
     fn colors_are_turned_around_for_gdi() {
         assert_eq!(color_ref(0x123456), COLORREF(0x563412));
+    }
+
+    /// The text as Windows draws it in so many pixels.
+    fn drawn(text: &str, width: i32, fit: Fit) -> String {
+        let font = Font::new("Segoe UI", 15, 400);
+        let mut text = units(text);
+        // Windows may write four units more than it was given.
+        text.reserve(4);
+
+        // SAFETY: the text has the room Windows asks for, and the context is
+        // deleted before the font in it.
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            SelectObject(dc, font.0.into());
+            let mut area = RECT { right: width, bottom: 20, ..Default::default() };
+            DrawTextW(dc, &mut text, &mut area, fit.flags() | DT_MODIFYSTRING);
+            let _ = DeleteDC(dc);
+        }
+
+        let end = text.iter().position(|&unit| unit == 0).unwrap_or(text.len());
+        String::from_utf16_lossy(&text[..end])
+    }
+
+    #[test]
+    fn a_long_path_is_cut_in_the_middle() {
+        let path = r"Recent  ·  D:\Projects\Client work\A folder with a rather long name\2026\Reports";
+        assert_eq!(drawn(path, 1000, Fit::LeftPath), path);
+
+        let cut = drawn(path, 300, Fit::LeftPath);
+        assert!(cut.starts_with(r"Recent  ·  D:\Projects") && cut.ends_with(r"...\Reports"), "{cut}");
+    }
+
+    #[test]
+    fn a_last_folder_wider_than_the_row_shows_that_it_is_cut() {
+        let path = format!(r"D:\{}", "wide ".repeat(40));
+        let cut = drawn(&path, 300, Fit::LeftPath);
+        assert!(cut.starts_with(r"D:\") && cut.ends_with("..."), "{cut}");
     }
 }

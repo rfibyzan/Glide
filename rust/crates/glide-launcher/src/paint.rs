@@ -141,7 +141,7 @@ impl Painter<'_> {
 
         if is_empty {
             it.place.text_scroll.set(0);
-            canvas.text("Search files and apps", line, Fit::Left, colors.placeholder);
+            canvas.text("Search files and apps", line, Fit::Left, colors.dim);
 
             if !it.is_passive.get() {
                 canvas.fill(bar(left, left + caret), &theme.accent);
@@ -212,7 +212,8 @@ impl Painter<'_> {
         if let Some(sum) = it.sum() {
             self.selection(top);
             self.glyph(glyph::CALCULATOR, top);
-            self.two_lines(top, &sum, &[], "Calculator  ·  Enter to copy", colors.accent, Hint::None);
+            let detail = ("Calculator  ·  Enter to copy", Fit::Left);
+            self.two_lines(top, &sum, &[], detail, colors.accent, Hint::None);
             return;
         }
 
@@ -258,7 +259,8 @@ impl Painter<'_> {
                 self.one_line(top, row, digit);
             } else {
                 let hint = if is_selected { Hint::Enter } else { digit };
-                self.two_lines(top, row.name(), row.lit(), &row.details(), colors.ink, hint);
+                let fit = if row.is_file() { Fit::LeftPath } else { Fit::Left };
+                self.two_lines(top, row.name(), row.lit(), (&row.details(), fit), colors.ink, hint);
             }
 
             top += height;
@@ -284,11 +286,11 @@ impl Painter<'_> {
     fn message(&self, top: i32, title: &str, detail: &str) {
         let it = self.it;
         let line = self.line(it.side_padding() + it.scale(6), top);
-        self.lines(line, title, &[], self.theme.palette.ink, detail);
+        self.lines(line, title, &[], self.theme.palette.ink, (detail, Fit::Left));
     }
 
     /// Two lines of text in the height of a row.
-    fn lines(&self, area: Rect, title: &str, lit: &[u32], color: u32, detail: &str) {
+    fn lines(&self, area: Rect, title: &str, lit: &[u32], color: u32, (detail, fit): (&str, Fit)) {
         let (it, canvas) = (self.it, self.canvas);
         let middle = area.top + it.row_height() / 2;
         canvas.font(&it.fonts.name);
@@ -296,7 +298,7 @@ impl Painter<'_> {
         self.highlighted(title, lit, first, color);
         canvas.font(&it.fonts.small);
         let second = Rect { top: middle, bottom: area.bottom - it.scale(6), ..area };
-        canvas.text(detail, second, Fit::Left, self.theme.palette.dim);
+        canvas.text(detail, second, fit, self.theme.palette.dim);
     }
 
     /// The background of the selected row.
@@ -351,7 +353,7 @@ impl Painter<'_> {
         let tile = self.tile(top);
 
         if !it.is_compact() {
-            self.canvas.rounded(tile, it.scale(7), &self.theme.raised);
+            self.canvas.rounded(tile, it.scale(8), &self.theme.raised);
         }
 
         self.canvas.font(if it.is_compact() { &it.fonts.glyph_small } else { &it.fonts.glyph });
@@ -388,7 +390,7 @@ impl Painter<'_> {
 
     /// A row of the launcher: the name above, the place below, the keys at the
     /// right.
-    fn two_lines(&self, top: i32, title: &str, lit: &[u32], detail: &str, color: u32, hint: Hint) {
+    fn two_lines(&self, top: i32, title: &str, lit: &[u32], detail: (&str, Fit), color: u32, hint: Hint) {
         let (it, canvas, dim) = (self.it, self.canvas, self.theme.palette.dim);
         let mut area = self.line(self.tile(top).right + it.scale(12), top);
         let end = area.right - it.scale(6);

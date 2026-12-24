@@ -1858,7 +1858,7 @@ internal sealed class SearchWindow
         }
 
         NativeMethods.AppendMenuW(menu, NativeMethods.MfString, (UIntPtr)OpenId, "Open Glide");
-        NativeMethods.AppendMenuW(menu, NativeMethods.MfString, (UIntPtr)SettingsId, "Settings...");
+        NativeMethods.AppendMenuW(menu, NativeMethods.MfString, (UIntPtr)SettingsId, "Options");
         NativeMethods.AppendMenuW(menu, NativeMethods.MfSeparator, UIntPtr.Zero, null);
         NativeMethods.AppendMenuW(menu, NativeMethods.MfString, (UIntPtr)ExitId, "Exit");
 
@@ -2207,7 +2207,7 @@ internal sealed class SearchWindow
             return;
         }
 
-        NativeMethods.AppendMenuW(hMenu, NativeMethods.MfString, (UIntPtr)1005, "Settings...");
+        NativeMethods.AppendMenuW(hMenu, NativeMethods.MfString, (UIntPtr)1005, "Options");
 
         NativeMethods.SetForegroundWindow(_hwnd);
         int cmd = NativeMethods.TrackPopupMenuEx(
@@ -2248,7 +2248,7 @@ internal sealed class SearchWindow
         NativeMethods.AppendMenuW(hMenu, NativeMethods.MfSeparator, UIntPtr.Zero, null);
         NativeMethods.AppendMenuW(hMenu, NativeMethods.MfString, (UIntPtr)id++, "Properties");
         NativeMethods.AppendMenuW(hMenu, NativeMethods.MfSeparator, UIntPtr.Zero, null);
-        NativeMethods.AppendMenuW(hMenu, NativeMethods.MfString, (UIntPtr)1005, "Settings...");
+        NativeMethods.AppendMenuW(hMenu, NativeMethods.MfString, (UIntPtr)1005, "Options");
 
         // Track the selected path for the menu handler
         _contextMenuPath = path;
@@ -3475,7 +3475,7 @@ internal sealed class SearchWindow
         if (_query.Length == 0)
         {
             _textScroll = 0;
-            SetColor(dc, _palette.Placeholder);
+            SetColor(dc, _palette.Dim);
             DrawText(dc, "Search files and apps", textLeft, top, textRight, bottom);
             if (!_passive)
             {
@@ -3641,7 +3641,7 @@ internal sealed class SearchWindow
         {
             PaintRowBackground(dc, width, top, selected: _selected == 0);
             PaintGlyphIcon(dc, UiNative.GlyphCalculator, top);
-            PaintTwoLines(dc, width, top, _calculatorResult, [], "Calculator  ·  Enter to copy", _palette.Accent, hint: null);
+            PaintTwoLines(dc, width, top, _calculatorResult, [], "Calculator  ·  Enter to copy", isPath: false, _palette.Accent, hint: null);
             return;
         }
 
@@ -3717,7 +3717,8 @@ internal sealed class SearchWindow
             }
 
             int[] highlight = result.Title is null ? result.NamePositions : [];
-            PaintTwoLines(dc, width, top, name, highlight, subtitle, _palette.Ink, i == _selected ? EnterHint : hint);
+            bool isPath = result.Kind is not (SearchResultKind.WebSearch or SearchResultKind.Command);
+            PaintTwoLines(dc, width, top, name, highlight, subtitle, isPath, _palette.Ink, i == _selected ? EnterHint : hint);
         }
 
         // A thin rounded scroll thumb when the list is longer than the window.
@@ -3808,7 +3809,7 @@ internal sealed class SearchWindow
 
         if (!IsCompact)
         {
-            UiNative.FillRounded(dc, IconLeft, iconTop, IconLeft + size, iconTop + size, Scale(7), _brushRaised);
+            UiNative.FillRounded(dc, IconLeft, iconTop, IconLeft + size, iconTop + size, Scale(8), _brushRaised);
         }
 
         NativeMethods.SelectObject(dc, IsCompact ? _fontGlyphSmall : _fontGlyph);
@@ -3817,7 +3818,7 @@ internal sealed class SearchWindow
     }
 
     /// <summary>Name on the first line, location on the second, shortcut hint on the right.</summary>
-    private void PaintTwoLines(IntPtr dc, int width, int top, string title, int[] highlight, string subtitle, int titleColor, string? hint)
+    private void PaintTwoLines(IntPtr dc, int width, int top, string title, int[] highlight, string subtitle, bool isPath, int titleColor, string? hint)
     {
         int left = IconLeft + IconSize + Scale(12);
         int right = width - SidePadding - (hint is null ? Scale(4) : Scale(56));
@@ -3828,7 +3829,8 @@ internal sealed class SearchWindow
 
         NativeMethods.SelectObject(dc, _fontPath);
         SetColor(dc, _palette.Dim);
-        DrawText(dc, subtitle, left, mid, right, top + RowHeight - Scale(6));
+        // A last folder wider than the row is cut at its end as well.
+        DrawText(dc, subtitle, left, mid, right, top + RowHeight - Scale(6), isPath ? PathEllipsis | NativeMethods.DtEndEllipsis : NativeMethods.DtEndEllipsis);
 
         if (hint is not null)
         {
@@ -3906,7 +3908,7 @@ internal sealed class SearchWindow
         NativeMethods.DrawTextW(dc, glyph, glyph.Length, ref rect, NativeMethods.DtCenter | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
     }
 
-    private static void DrawText(IntPtr dc, string text, int left, int top, int right, int bottom)
+    private static void DrawText(IntPtr dc, string text, int left, int top, int right, int bottom, uint ellipsis = NativeMethods.DtEndEllipsis)
     {
         if (text.Length == 0 || right <= left)
         {
@@ -3919,7 +3921,7 @@ internal sealed class SearchWindow
             text,
             text.Length,
             ref rect,
-            NativeMethods.DtLeft | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix | NativeMethods.DtEndEllipsis);
+            NativeMethods.DtLeft | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix | ellipsis);
     }
 
     private static void Fill(IntPtr dc, int left, int top, int right, int bottom, IntPtr brush)
