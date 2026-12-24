@@ -126,7 +126,7 @@ internal sealed unsafe partial class SettingsWindow
     }
 
     /// <summary>Equal segments, the chosen one raised: a tab strip.</summary>
-    private sealed class Segments(SettingsWindow owner, string[] labels, Func<int> get, Action<int> set) : Control(owner)
+    private sealed partial class Segments(SettingsWindow owner, string[] labels, Func<int> get, Action<int> set) : Control(owner)
     {
         private int Pad => Owner.Scale(3);
 
@@ -205,7 +205,7 @@ internal sealed unsafe partial class SettingsWindow
     }
 
     /// <summary>A square button with an alignment icon, lit while the window sits that way.</summary>
-    private sealed class AlignButton(SettingsWindow owner, AlignGlyph glyph, Func<bool> active, Action click) : Control(owner)
+    private sealed partial class AlignButton(SettingsWindow owner, AlignGlyph glyph, Func<bool> active, Action click) : Control(owner)
     {
         public override void Paint(IntPtr dc)
         {
@@ -271,7 +271,7 @@ internal sealed unsafe partial class SettingsWindow
     }
 
     /// <summary>A button that stays lit while its setting is on.</summary>
-    private sealed class Toggle(SettingsWindow owner, string text, Func<bool> on, Action flip) : Control(owner)
+    private sealed partial class Toggle(SettingsWindow owner, string text, Func<bool> on, Action flip) : Control(owner)
     {
         public override void Paint(IntPtr dc)
         {
@@ -299,7 +299,7 @@ internal sealed unsafe partial class SettingsWindow
     }
 
     /// <summary>A line of small text, right-aligned, read again at every paint.</summary>
-    private sealed class Readout(SettingsWindow owner, Func<string> text) : Control(owner)
+    private sealed partial class Readout(SettingsWindow owner, Func<string> text) : Control(owner)
     {
         public override bool Enabled => false;
 
@@ -320,7 +320,7 @@ internal sealed unsafe partial class SettingsWindow
     /// it sets a custom spot; its side handles set the width and the handle
     /// at the end of its list the rows.
     /// </summary>
-    private sealed class LayoutPreview(SettingsWindow owner) : Control(owner)
+    private sealed partial class LayoutPreview(SettingsWindow owner) : Control(owner)
     {
         private enum Grip
         {

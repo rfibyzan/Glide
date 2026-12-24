@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Glide.App.Automation;
 using Glide.App.Integration;
 using Glide.App.Search;
 using Glide.App.Win32;
@@ -19,7 +20,7 @@ namespace Glide.App.Ui;
 /// controls: the query line and the result rows are painted directly, which
 /// keeps the process free of a UI framework.
 /// </summary>
-internal sealed class SearchWindow
+internal sealed partial class SearchWindow : IDescribed
 {
     internal const string ClassName = "Glide.SearchWindow";
     private const uint WmApp = 0x8000;
@@ -113,6 +114,7 @@ internal sealed class SearchWindow
         _indexPaths = indexPaths;
         _maxEntries = maxEntries;
         _maxResults = Math.Clamp(maxResults, 1, VisibleRows);
+        _automation = new AutomationHost(this);
     }
 
     public static int Run(
@@ -581,6 +583,8 @@ internal sealed class SearchWindow
         _searchCancel?.Cancel();
         _searching = false;
         _results = [];
+        _list++;
+        _isOnRow = false;
         _selected = 0;
         _scrollOffset = 0;
         _copied = null;
@@ -614,6 +618,7 @@ internal sealed class SearchWindow
         _searchCancel?.Cancel();
         _searching = false;
         _filterLabel = null;
+        _isOnRow = false;
         ApplyResults([]);
     }
 
@@ -932,7 +937,14 @@ internal sealed class SearchWindow
         SearchWindow? window = s_instance;
         if (window is not null && window._hwnd == hwnd)
         {
-            return window.HandleMessage(message, wParam, lParam);
+            if (window._automation.Handle(message, wParam, lParam) is IntPtr answer)
+            {
+                return answer;
+            }
+
+            IntPtr result = window.HandleMessage(message, wParam, lParam);
+            window._automation.LookAgain(message);
+            return result;
         }
 
         return NativeMethods.DefWindowProcW(hwnd, message, wParam, lParam);
@@ -1351,7 +1363,11 @@ internal sealed class SearchWindow
     }
 
     /// <summary>The caret or selection moved but the text did not: repaint, no new search.</summary>
-    private void ShowCaretChange() => NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+    private void ShowCaretChange()
+    {
+        _isOnRow = false;
+        NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+    }
 
     private void Paste()
     {
@@ -1414,6 +1430,7 @@ internal sealed class SearchWindow
         }
 
         _selected = Math.Clamp(_selected + delta, 0, _results.Length - 1);
+        _isOnRow = true;
         _scrollOffset = ListScroll.Reveal(_scrollOffset, _selected, GetVisibleRowCount());
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
@@ -1437,6 +1454,7 @@ internal sealed class SearchWindow
         }
 
         _selected = 0;
+        _isOnRow = true;
         _scrollOffset = 0;
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
@@ -1449,6 +1467,7 @@ internal sealed class SearchWindow
         }
 
         _selected = _results.Length - 1;
+        _isOnRow = true;
         int visibleCount = GetVisibleRowCount();
         _scrollOffset = Math.Max(0, _results.Length - visibleCount);
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
@@ -1538,29 +1557,17 @@ internal sealed class SearchWindow
     }
 
     /// <summary>The caret position nearest to the pointer's x, scroll included.</summary>
-    private int TextIndexAt(IntPtr lParam)
+    private int TextIndexAt(IntPtr lParam) => TextIndexAt((short)(lParam.ToInt64() & 0xFFFF));
+
+    private int TextIndexAt(int x)
     {
         if (_query.Length == 0)
         {
             return 0;
         }
 
-        int x = (short)(lParam.ToInt64() & 0xFFFF);
         int target = x - _textLeft + _textScroll;
-
-        IntPtr dc = NativeMethods.GetDC(_hwnd);
-        int[] widths;
-        try
-        {
-            IntPtr previous = NativeMethods.SelectObject(dc, IsCompact ? _fontQueryCompact : _fontQuery);
-            widths = PrefixWidths(dc, _query);
-            NativeMethods.SelectObject(dc, previous);
-        }
-        finally
-        {
-            NativeMethods.ReleaseDC(_hwnd, dc);
-        }
-
+        int[] widths = QueryWidths();
         int best = 0;
         for (int i = 1; i < widths.Length; i++)
         {
@@ -1571,6 +1578,23 @@ internal sealed class SearchWindow
         }
 
         return best;
+    }
+
+    /// <summary>The widths of the first characters of the search text, as they are painted.</summary>
+    private int[] QueryWidths()
+    {
+        IntPtr dc = NativeMethods.GetDC(_hwnd);
+        try
+        {
+            IntPtr previous = NativeMethods.SelectObject(dc, IsCompact ? _fontQueryCompact : _fontQuery);
+            int[] widths = PrefixWidths(dc, _query);
+            NativeMethods.SelectObject(dc, previous);
+            return widths;
+        }
+        finally
+        {
+            NativeMethods.ReleaseDC(_hwnd, dc);
+        }
     }
 
     private bool IsSettingsButtonClick(IntPtr lParam)
@@ -2418,6 +2442,7 @@ internal sealed class SearchWindow
         }
 
         _calculatorResult = null;
+        _isOnRow = false;
 
         // Check if query is a calculator expression
         if (IsCalculatorQuery(_query.AsSpan()))
@@ -2637,6 +2662,7 @@ internal sealed class SearchWindow
     private void ApplyResults(SearchResult[] results)
     {
         _results = results;
+        _list++;
         _selected = 0;
         _scrollOffset = 0;
         _copied = null;
@@ -3050,6 +3076,12 @@ internal sealed class SearchWindow
 
     private int ListTop => _inputAtBottom ? ListPadding : HeaderHeight + ListPadding;
 
+    /// <summary>Whether there is something to search.</summary>
+    private bool IsReady => _store is not null || GetEffectiveIndexPaths().Length > 0;
+
+    /// <summary>What is on screen while there is not.</summary>
+    private string Progress => _indexing ? $"Indexing {_scanRoot}" : "Indexing";
+
     /// <summary>Rows painted below (or above) the search line, including messages.</summary>
     private int ContentRows()
     {
@@ -3060,7 +3092,7 @@ internal sealed class SearchWindow
 
         int rows = _notice is null ? 0 : 1;
 
-        if (_store is null && GetEffectiveIndexPaths().Length == 0)
+        if (!IsReady)
         {
             return rows + 1;
         }
@@ -3578,12 +3610,14 @@ internal sealed class SearchWindow
     /// the message states have none: there it would be a third of the window.
     /// </summary>
     private int FooterHeight =>
-        !IsCompact && _calculatorResult is null && _results.Length > 0 &&
-        (_store is not null || GetEffectiveIndexPaths().Length > 0) ? Scale(Footer) : 0;
+        !IsCompact && _calculatorResult is null && _results.Length > 0 && IsReady ? Scale(Footer) : 0;
 
     private const int Footer = 34;
 
     // The keys that are otherwise only in the README.
+    private const string SearchHint = "Search files and apps";
+    private const string NoMatches = "No matches";
+    private const string EnterToCopy = "Enter to copy";
     private const string FooterHints = "Enter  Open        Ctrl+Enter  Open folder        Tab  Browse        F2  Actions";
 
     private void PaintFooter(IntPtr dc, int width, int top)
@@ -3651,7 +3685,7 @@ internal sealed class SearchWindow
         {
             _textScroll = 0;
             SetColor(dc, _palette.Dim);
-            DrawText(dc, "Search files and apps", textLeft, top, textRight, bottom);
+            DrawText(dc, SearchHint, textLeft, top, textRight, bottom);
             if (!_passive)
             {
                 Fill(dc, textLeft, top + caretInset, textLeft + Scale(2), bottom - caretInset, _brushAccent);
@@ -3824,9 +3858,9 @@ internal sealed class SearchWindow
             top += rowHeight;
         }
 
-        if (_store is null && GetEffectiveIndexPaths().Length == 0)
+        if (!IsReady)
         {
-            string title = _indexing ? $"Indexing {_scanRoot}" : "Indexing";
+            string title = Progress;
             if (IsCompact)
             {
                 NativeMethods.SelectObject(dc, _fontPath);
@@ -3850,7 +3884,7 @@ internal sealed class SearchWindow
             {
                 if (PaintNameFirst(dc, _calculatorResult, [], top, width - pad - Scale(6), _palette.Accent) is { } place)
                 {
-                    PaintWord(dc, "Enter to copy", place, NativeMethods.DtRight | NativeMethods.DtEndEllipsis, _palette.Selection, CopiedAt(0));
+                    PaintWord(dc, EnterToCopy, place, NativeMethods.DtRight | NativeMethods.DtEndEllipsis, _palette.Selection, CopiedAt(0));
                 }
 
                 return;
@@ -3866,7 +3900,7 @@ internal sealed class SearchWindow
                 Right = width - pad - Scale(4),
                 Bottom = top + rowHeight - Scale(6),
             };
-            PaintWord(dc, "Enter to copy", rest, NativeMethods.DtEndEllipsis, _palette.Selection, CopiedAt(0));
+            PaintWord(dc, EnterToCopy, rest, NativeMethods.DtEndEllipsis, _palette.Selection, CopiedAt(0));
             return;
         }
 
@@ -3878,11 +3912,11 @@ internal sealed class SearchWindow
                 {
                     NativeMethods.SelectObject(dc, _fontPath);
                     SetColor(dc, _palette.Dim);
-                    DrawText(dc, "No matches", pad + Scale(44), top, width - pad, top + rowHeight);
+                    DrawText(dc, NoMatches, pad + Scale(44), top, width - pad, top + rowHeight);
                 }
                 else
                 {
-                    PaintMessage(dc, width, top, "No matches", @"Check the spelling, or type a folder path such as D:\Projects\ to look inside it.");
+                    PaintMessage(dc, width, top, NoMatches, @"Check the spelling, or type a folder path such as D:\Projects\ to look inside it.");
                 }
             }
 
@@ -3914,21 +3948,7 @@ internal sealed class SearchWindow
                     break;
             }
 
-            string name = result.Title ?? Path.GetFileName(entry.Path.TrimEnd('\\'));
-            if (name.Length == 0)
-            {
-                name = entry.Path;
-            }
-
-            string subtitle = result.Kind switch
-            {
-                SearchResultKind.WebSearch => entry.Path,
-                SearchResultKind.Command => "Command",
-                SearchResultKind.OpenedFolder => "Open in Explorer  ·  " + entry.Path,
-                SearchResultKind.History => "Recent  ·  " + (Path.GetDirectoryName(entry.Path) ?? entry.Path),
-                SearchResultKind.Bookmark => "Bookmark  ·  " + (Path.GetDirectoryName(entry.Path) ?? entry.Path),
-                _ => Path.GetDirectoryName(entry.Path) ?? string.Empty,
-            };
+            string name = result.Name;
 
             // Shortcuts number the rows on screen, so after scrolling Ctrl+1 is
             // the top visible row.
@@ -3943,7 +3963,7 @@ internal sealed class SearchWindow
 
             int[] highlight = result.Title is null ? result.NamePositions : [];
             bool isPath = result.Kind is not (SearchResultKind.WebSearch or SearchResultKind.Command);
-            PaintTwoLines(dc, width, top, name, highlight, subtitle, isPath, _palette.Ink, i == _selected ? EnterHint : hint, CopiedAt(i));
+            PaintTwoLines(dc, width, top, name, highlight, result.Details, isPath, _palette.Ink, i == _selected ? EnterHint : hint, CopiedAt(i));
         }
 
         // A thin rounded scroll thumb when the list is longer than the window.

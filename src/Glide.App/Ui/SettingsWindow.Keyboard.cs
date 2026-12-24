@@ -40,12 +40,20 @@ internal sealed unsafe partial class SettingsWindow
         }
 
         bool isOurs = message.Hwnd == window._hwnd || IsChild(window._hwnd, message.Hwnd);
-        return isOurs && window._recording is null && window.OnKey(
+        bool isTaken = isOurs && window._recording is null && window.OnKey(
             (int)message.WParam,
             IsHeld(NativeMethods.VkControl),
             IsHeld(NativeMethods.VkShift),
             IsHeld(NativeMethods.VkMenu),
             IsRepeat(message.LParam));
+
+        if (isTaken)
+        {
+            // The window itself does not get to see this message.
+            window._automation.LookAgain(message.Message);
+        }
+
+        return isTaken;
     }
 
     private static bool IsHeld(int key) => (GetKeyState(key) & 0x8000) != 0;
