@@ -392,17 +392,16 @@ fn window(form: &mut Form) {
     form.put(Rect { left, ..strip }, Kind::Size);
     form.note(match mode {
         Mode::Launcher => {
-            "Drag the window in the picture to place it; the side handles set the width and the bottom \
-             handle the rows. The spot is kept as a share of the screen, so it still fits at another \
-             resolution."
+            "Drag the window to place it and its edges to size it, or use the arrow keys, with Shift for \
+             the size. Its place is a share of the screen, so it still fits at another resolution."
         }
         Mode::Explorer => {
-            "The bar sits inside the Explorer window and follows it. Drag it in the picture or use the \
-             align buttons; the side handles set the width, the handle at the end of the list the rows."
+            "The bar sits inside the Explorer window and follows it. Drag it to place it and its edges to \
+             size it, or use the arrow keys, with Shift for the size."
         }
         Mode::Dialog => {
             "The bar attaches under the Open/Save dialog, or inside it over the file list, and follows it. \
-             Drag it in the picture or use the align buttons; the side handles set the width."
+             Drag it to place it and its edges to size it, or use the arrow keys, with Shift for the size."
         }
     });
 

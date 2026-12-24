@@ -904,8 +904,11 @@ internal sealed class SearchWindow
                 break;
             }
 
-            NativeMethods.TranslateMessage(ref message);
-            NativeMethods.DispatchMessageW(ref message);
+            if (!SettingsWindow.Takes(in message))
+            {
+                NativeMethods.TranslateMessage(ref message);
+                NativeMethods.DispatchMessageW(ref message);
+            }
         }
 
         DestroyResources();

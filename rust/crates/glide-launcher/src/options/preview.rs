@@ -255,15 +255,56 @@ impl Preview {
                     y - f64::from(scene.window.top)
                 };
                 let rows = (list - f64::from(scene.fixed)) / f64::from(scene.row_height);
-                let rows = rows.round_ties_even() as i32;
-
-                if self.mode == Mode::Launcher {
-                    settings.max_results = rows.clamp(1, MOST_ROWS);
-                } else {
-                    spot_mut(&mut settings.layout, self.mode).rows = rows.clamp(FEWEST_ROWS, MOST_ROWS);
-                }
+                self.set_rows(settings, rows.round_ties_even() as i32);
             }
         }
+    }
+
+    fn set_rows(&self, settings: &mut Settings, rows: i32) {
+        if self.mode == Mode::Launcher {
+            settings.max_results = rows.clamp(1, MOST_ROWS);
+        } else {
+            spot_mut(&mut settings.layout, self.mode).rows = rows.clamp(FEWEST_ROWS, MOST_ROWS);
+        }
+    }
+
+    /// Adds rows with the keyboard, or takes some away.
+    pub(crate) fn add_rows(&self, settings: &mut Settings, by: i32) {
+        let shown = self.scene(settings).rows;
+        let wanted = match self.mode {
+            Mode::Launcher => settings.max_results,
+            _ => spot(&settings.layout, self.mode).rows,
+        };
+        // Where they do not all fit, there are fewer than were asked for.
+        self.set_rows(settings, if by > 0 { shown.max(wanted) } else { shown } + by);
+    }
+
+    /// Moves the window with the keyboard, as far as the edges.
+    pub(crate) fn nudge(&self, settings: &mut Settings, x: i32, y: i32) {
+        let Scene { room, window, is_below, .. } = self.scene(settings);
+
+        // Under a dialog there is no up and down.
+        if is_below && x == 0 {
+            return;
+        }
+
+        let moved = Rect::at(window.left + x, window.top + y, window.width(), window.height());
+        let (x, y) = placement::capture(room, moved);
+        let spot = spot_mut(&mut settings.layout, self.mode);
+        spot.custom = true;
+        spot.x = x;
+
+        if !is_below {
+            spot.y = y;
+        }
+    }
+
+    /// Makes the window wider with the keyboard, by tens of pixels. The side
+    /// that is nearer to an edge stays where it is.
+    pub(crate) fn widen_by(&self, settings: &mut Settings, steps: i32) {
+        let is_right = self.shares(settings).0 <= 0.5;
+        let width = self.scene(settings).window.width() + 10 * steps;
+        self.widen(settings, is_right, width.into());
     }
 
     fn move_to(&self, settings: &mut Settings, drag: Drag, at: (i32, i32)) {
@@ -303,31 +344,43 @@ impl Preview {
         [0.0, 0.5, 1.0].into_iter().find(|target| (share - target).abs() <= reach).unwrap_or(share)
     }
 
-    /// The side follows the pointer. A window in the middle grows both ways and
-    /// stays there; otherwise the other side stays where it is.
+    fn grows_both_ways(&self, settings: &Settings) -> bool {
+        let spot = spot(&settings.layout, self.mode);
+        if spot.custom { (spot.x - 0.5).abs() < 1e-9 } else { self.mode == Mode::Launcher }
+    }
+
+    /// The side follows the pointer.
     fn resize(&self, settings: &mut Settings, is_right: bool, at: (i32, i32)) {
         let view = self.view(settings);
-        let Scene { area, room, window, is_below, .. } = view.scene;
+        let window = view.scene.window;
         let x = view.back(at).0;
-        let is_launcher = self.mode == Mode::Launcher;
-        let spot = spot_mut(&mut settings.layout, self.mode);
-        let is_centered = if spot.custom { (spot.x - 0.5).abs() < 1e-9 } else { is_launcher };
 
-        let (least, mut most) = if is_launcher {
+        let wanted = if self.grows_both_ways(settings) {
+            2.0 * (x - (f64::from(window.left) + f64::from(window.width()) / 2.0)).abs()
+        } else if is_right {
+            x - f64::from(window.left)
+        } else {
+            f64::from(window.right) - x
+        };
+        self.widen(settings, is_right, wanted);
+    }
+
+    /// Gives the window about this width. One in the middle grows both ways and
+    /// stays there; otherwise the other side stays where it is.
+    fn widen(&self, settings: &mut Settings, is_right: bool, wanted: f64) {
+        let is_centered = self.grows_both_ways(settings);
+        let Scene { area, room, window, is_below, .. } = self.scene(settings);
+        let spot = spot_mut(&mut settings.layout, self.mode);
+
+        let (least, mut most) = if self.mode == Mode::Launcher {
             (MIN_LAUNCHER_WIDTH, MAX_WIDTH.min(area.width() - 40))
         } else {
             (MIN_BAR_WIDTH, MAX_WIDTH.min(room.width()))
         };
 
-        let wanted = if is_centered {
-            2.0 * (x - (f64::from(window.left) + f64::from(window.width()) / 2.0)).abs()
-        } else if is_right {
-            most = most.min(room.right - window.left);
-            x - f64::from(window.left)
-        } else {
-            most = most.min(window.right - room.left);
-            f64::from(window.right) - x
-        };
+        if !is_centered {
+            most = most.min(if is_right { room.right - window.left } else { window.right - room.left });
+        }
 
         let width =
             ((wanted / 10.0).round_ties_even() as i32).saturating_mul(10).clamp(least, most.max(least));
@@ -530,6 +583,125 @@ mod tests {
         assert!(after.left < before.left - 30);
         assert_eq!((after.right, after.bottom), (before.right, before.bottom));
         assert!(settings.layout.explorer_bar.custom);
+    }
+
+    /// Where the window is on its screen, not in the picture.
+    fn real(preview: &Preview, settings: &Settings) -> Rect {
+        preview.scene(settings).window
+    }
+
+    #[test]
+    fn keys_move_the_window_as_far_as_the_edges() {
+        for mode in [Mode::Launcher, Mode::Explorer, Mode::Dialog] {
+            let (preview, mut settings) = preview(mode);
+            settings.layout.dialog_bar.inside = true;
+            let before = real(&preview, &settings);
+
+            // Up and to the left there is room for all three.
+            preview.nudge(&mut settings, -10, 0);
+            preview.nudge(&mut settings, 0, -10);
+            let after = real(&preview, &settings);
+            assert_eq!((after.left, after.top), (before.left - 10, before.top - 10), "{mode:?}");
+            assert_eq!((after.width(), after.height()), (before.width(), before.height()));
+
+            preview.nudge(&mut settings, 10, 0);
+            preview.nudge(&mut settings, 0, 10);
+            assert_eq!(real(&preview, &settings), before, "{mode:?}");
+
+            for _ in 0..300 {
+                preview.nudge(&mut settings, 10, 10);
+            }
+
+            assert_eq!((spot(&settings.layout, mode).x, spot(&settings.layout, mode).y), (1.0, 1.0));
+
+            for _ in 0..300 {
+                preview.nudge(&mut settings, -10, -10);
+            }
+
+            assert_eq!((spot(&settings.layout, mode).x, spot(&settings.layout, mode).y), (0.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn keys_move_a_bar_under_a_dialog_only_sideways() {
+        let (preview, mut settings) = preview(Mode::Dialog);
+        let before = real(&preview, &settings);
+        preview.nudge(&mut settings, 0, -10);
+        preview.nudge(&mut settings, 0, 10);
+        assert_eq!(settings, Settings::default());
+        preview.nudge(&mut settings, 10, 0);
+        assert_eq!(
+            real(&preview, &settings),
+            Rect::at(before.left + 10, before.top, before.width(), before.height())
+        );
+        assert!(!settings.layout.dialog_bar.inside);
+    }
+
+    #[test]
+    fn keys_set_the_width_and_the_rows_within_the_limits_of_the_mouse() {
+        for mode in [Mode::Launcher, Mode::Explorer, Mode::Dialog] {
+            let (preview, mut settings) = preview(mode);
+            let (least, fewest) =
+                if mode == Mode::Launcher { (MIN_LAUNCHER_WIDTH, 1) } else { (MIN_BAR_WIDTH, FEWEST_ROWS) };
+            let before = real(&preview, &settings);
+
+            preview.widen_by(&mut settings, 1);
+            let after = real(&preview, &settings);
+            assert!((1..=10).contains(&(after.width() - before.width())) && after.width() % 10 == 0);
+
+            for _ in 0..300 {
+                preview.widen_by(&mut settings, -1);
+            }
+
+            assert_eq!(real(&preview, &settings).width(), least, "{mode:?}");
+
+            // It takes all the room there is, also when one side is at the edge.
+            for _ in 0..300 {
+                preview.widen_by(&mut settings, 1);
+            }
+
+            let scene = preview.scene(&settings);
+            let most = scene.room.width() - if mode == Mode::Launcher { 40 } else { 0 };
+            assert_eq!(scene.window.width(), most.min(MAX_WIDTH), "{mode:?}");
+
+            for _ in 0..20 {
+                preview.add_rows(&mut settings, -1);
+            }
+
+            assert_eq!(preview.scene(&settings).rows, fewest, "{mode:?}");
+            preview.add_rows(&mut settings, 1);
+            assert_eq!(preview.scene(&settings).rows, fewest + 1, "{mode:?}");
+
+            for _ in 0..20 {
+                preview.add_rows(&mut settings, 1);
+            }
+
+            let rows =
+                if mode == Mode::Launcher { settings.max_results } else { spot(&settings.layout, mode).rows };
+            assert_eq!(rows, MOST_ROWS, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_grows_with_the_keys_as_with_the_mouse() {
+        // In the middle both ways.
+        let (preview_, mut settings) = preview(Mode::Launcher);
+        let before = real(&preview_, &settings);
+        preview_.widen_by(&mut settings, 2);
+        assert_eq!(
+            real(&preview_, &settings),
+            Rect { left: before.left - 10, right: before.right + 10, ..before }
+        );
+
+        // At the right edge to the left, and at the left edge to the right.
+        let (preview, mut settings) = preview(Mode::Explorer);
+        let before = real(&preview, &settings);
+        preview.widen_by(&mut settings, 2);
+        assert_eq!(real(&preview, &settings), Rect { left: before.left - 20, ..before });
+        preview.align(&mut settings, Side::Left);
+        let before = real(&preview, &settings);
+        preview.widen_by(&mut settings, 2);
+        assert_eq!(real(&preview, &settings), Rect { right: before.right + 20, ..before });
     }
 
     #[test]

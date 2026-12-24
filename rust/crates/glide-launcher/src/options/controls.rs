@@ -21,7 +21,7 @@ use crate::theme::{Theme, Touch, glyph};
 /// The label of a field takes this much of its row.
 pub(super) const LABEL_WIDTH: i32 = 230;
 
-const TABS: [(&str, Mode); 3] =
+pub(super) const TABS: [(&str, Mode); 3] =
     [("Search window", Mode::Launcher), ("Explorer bar", Mode::Explorer), ("Dialog bar", Mode::Dialog)];
 
 /// What a button does.
@@ -102,6 +102,11 @@ impl Control {
             _ => true,
         }
     }
+
+    /// Whether the keyboard can go here.
+    pub(super) fn is_stop(&self) -> bool {
+        self.is_live() || matches!(self.kind, Kind::TextBox { .. })
+    }
 }
 
 /// One painting of the controls.
@@ -175,7 +180,7 @@ impl Painter<'_> {
                 self.text(&fonts.body, text, area, Fit::Center, color);
             }
             Kind::Choice { label, choices, chosen, .. } => {
-                let field = self.field(label, area, 260);
+                let field = self.field(label, control);
                 let chosen = chosen(self.draft).min(choices.len() - 1);
                 let sign = it.scale(30);
                 self.boxed(field, touch);
@@ -190,7 +195,7 @@ impl Painter<'_> {
                 self.text(&fonts.glyph_small, glyph::DOWN, sign, Fit::Center, colors.dim);
             }
             Kind::Shortcut { label, name, .. } => {
-                let field = self.field(label, area, 320);
+                let field = self.field(label, control);
                 let is_waiting = it.recording.get() == Some(number);
 
                 if is_waiting {
@@ -297,17 +302,12 @@ impl Painter<'_> {
     }
 
     /// Draws the label of a row and returns the box after it.
-    fn field(&self, label: &str, area: Rect, width: i32) -> Rect {
+    fn field(&self, label: &str, Control { area, kind }: &Control) -> Rect {
         let it = self.it;
-        let left = area.left + it.scale(LABEL_WIDTH);
-        let label_area = Rect { right: left - it.scale(12), ..area };
+        let field = it.field_area(kind, *area);
+        let label_area = Rect { right: field.left - it.scale(12), ..*area };
         self.text(&it.fonts.body, label, label_area, Fit::Left, self.theme.palette.ink);
-        Rect {
-            left,
-            top: area.top + it.scale(2),
-            right: area.right.min(left + it.scale(width)),
-            bottom: area.bottom - it.scale(2),
-        }
+        field
     }
 
     /// The accents as circles, with a ring around the chosen one and its name
@@ -547,6 +547,18 @@ impl Options {
         }
     }
 
+    /// The box after the label of a choice or a shortcut.
+    pub(super) fn field_area(&self, kind: &Kind, area: Rect) -> Rect {
+        let width = if let Kind::Choice { .. } = kind { 260 } else { 320 };
+        let (left, edge) = (area.left + self.scale(LABEL_WIDTH), self.scale(2));
+        Rect {
+            left,
+            top: area.top + edge,
+            right: area.right.min(left + self.scale(width)),
+            bottom: area.bottom - edge,
+        }
+    }
+
     /// Moves the rows of a list, with the same one chosen.
     pub(super) fn scroll_list(&self, number: usize, rows: isize) {
         let controls = self.controls();
@@ -566,6 +578,19 @@ impl Options {
         (size, size + self.scale(12), area.left + self.scale(5))
     }
 
+    /// The line around all circles, as far from them as from a button.
+    pub(super) fn accents_line(&self, area: Rect) -> (Rect, i32) {
+        let (size, step, start) = self.accent_places(area);
+        let edge = self.scale(9);
+        let line = Rect {
+            left: start - edge,
+            top: area.top + (area.height() - size) / 2 - edge,
+            right: start + (accent::ALL.len() as i32 - 1) * step + size + edge,
+            bottom: area.top + (area.height() + size) / 2 + edge,
+        };
+        (line, size / 2 + edge)
+    }
+
     /// The space around the tabs, and how wide each is.
     fn tab_places(&self, area: Rect) -> (i32, i32) {
         let edge = self.scale(3);
@@ -574,6 +599,11 @@ impl Options {
 
     /// Shows a menu at a place in the window and waits for the user.
     fn menu(&self, choices: &[&str], chosen: usize, (x, y): (i32, i32)) -> Option<usize> {
+        // Nobody answers a menu in a test, which picks what comes next.
+        if cfg!(test) {
+            return Some((chosen + 1) % choices.len());
+        }
+
         let mut at = POINT { x, y };
 
         // SAFETY: the texts are copied, and the menu is destroyed after its

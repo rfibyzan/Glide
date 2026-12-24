@@ -388,23 +388,22 @@ internal sealed unsafe partial class SettingsWindow
             case WmSetCursor when (lParam.ToInt64() & 0xFFFF) == HtClient && OnSetCursor():
                 return 1;
 
-            case NativeMethods.WmKeyDown:
-            case NativeMethods.WmSysKeyDown:
-                if (OnKeyDown((uint)wParam))
+            case NativeMethods.WmKeyDown or NativeMethods.WmSysKeyDown when _recording is HotkeyField field:
+                // The one that asked for a shortcut may still be down.
+                if (!IsRepeat(lParam))
                 {
-                    return IntPtr.Zero;
+                    Record(field, (uint)wParam);
                 }
 
-                break;
+                return IntPtr.Zero;
 
-            case NativeMethods.WmChar:
-            case NativeMethods.WmSysChar:
-                if (_recording is not null)
-                {
-                    return IntPtr.Zero;
-                }
+            case NativeMethods.WmChar or NativeMethods.WmSysChar when _recording is not null:
+                return IntPtr.Zero;
 
-                break;
+            case WmSetFocus when !IsChild(_hwnd, wParam):
+                // Back from another window. A text box had it, which Windows forgets.
+                PassFocus();
+                return IntPtr.Zero;
 
             case NativeMethods.WmCommand:
                 long notification = ((long)wParam >> 16) & 0xFFFF;
@@ -415,6 +414,12 @@ internal sealed unsafe partial class SettingsWindow
                 else if (notification is EnSetFocus or EnKillFocus && _edits.ContainsKey(lParam))
                 {
                     _focusedEdit = notification == EnSetFocus ? lParam : IntPtr.Zero;
+
+                    if (Typing is TextFrame frame)
+                    {
+                        FocusClicked(frame);
+                    }
+
                     NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
                 }
 
@@ -505,6 +510,14 @@ internal sealed unsafe partial class SettingsWindow
         return true;
     }
 
+    private void Accept()
+    {
+        if (Apply())
+        {
+            Close();
+        }
+    }
+
     private void SetStatus(string text, bool isError)
     {
         _status = text;
@@ -528,16 +541,13 @@ internal sealed unsafe partial class SettingsWindow
 
     private void BuildPage()
     {
-        foreach (IntPtr edit in _edits.Keys)
-        {
-            NativeMethods.DestroyWindow(edit);
-        }
-
+        IntPtr[] oldEdits = [.. _edits.Keys];
         _edits.Clear();
         _focusedEdit = IntPtr.Zero;
         _controls.Clear();
         _hover = null;
         _recording = null;
+        LetGo();
 
         var layout = new Layout(this, ContentLeft, Scale(TitleHeight) + Scale(22), ContentRight);
 
@@ -577,6 +587,13 @@ internal sealed unsafe partial class SettingsWindow
 
         layout.EndGroup();
         BuildFooter();
+        KeepFocus();
+
+        foreach (IntPtr edit in oldEdits)
+        {
+            NativeMethods.DestroyWindow(edit);
+        }
+
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
 
@@ -680,9 +697,9 @@ internal sealed unsafe partial class SettingsWindow
 
         layout.Note(_windowTab switch
         {
-            WindowKind.ExplorerBar => "The bar sits inside the Explorer window and follows it. Drag it in the picture or use the align buttons; the side handles set the width, the handle at the end of the list the rows.",
-            WindowKind.DialogBar => "The bar attaches under the Open/Save dialog, or inside it over the file list, and follows it. Drag it in the picture or use the align buttons; the side handles set the width.",
-            _ => "Drag the window in the picture to place it; the side handles set the width and the bottom handle the rows. The spot is kept as a share of the screen, so it still fits at another resolution.",
+            WindowKind.ExplorerBar => "The bar sits inside the Explorer window and follows it. Drag it to place it and its edges to size it, or use the arrow keys, with Shift for the size.",
+            WindowKind.DialogBar => "The bar attaches under the Open/Save dialog, or inside it over the file list, and follows it. Drag it to place it and its edges to size it, or use the arrow keys, with Shift for the size.",
+            _ => "Drag the window to place it and its edges to size it, or use the arrow keys, with Shift for the size. Its place is a share of the screen, so it still fits at another resolution.",
         });
 
         (left, top, right) = layout.Reserve(Scale(28));
@@ -934,6 +951,7 @@ internal sealed unsafe partial class SettingsWindow
         layout.Button("Open index folder", () => NativeMethods.ShellExecuteW(IntPtr.Zero, "open", Glide.App.Search.IndexLocator.Directory, null, null, NativeMethods.SwShow));
     }
 
+    /// <summary>In the order of the Tab key; the last one is at the right.</summary>
     private void BuildFooter()
     {
         NativeMethods.GetClientRect(_hwnd, out NativeMethods.Rect client);
@@ -942,22 +960,15 @@ internal sealed unsafe partial class SettingsWindow
         int top = client.Height - Scale(FooterHeight) + ((Scale(FooterHeight) - height) / 2);
         int right = client.Width - Scale(ContentPad);
 
-        _controls.Add(new Button(this, "Apply", () => Apply(), primary: false) { Bounds = Rect(right - buttonWidth, top, right, top + height) });
-        right -= buttonWidth + Scale(8);
-        _controls.Add(new Button(this, "Cancel", Close, primary: false) { Bounds = Rect(right - buttonWidth, top, right, top + height) });
-        right -= buttonWidth + Scale(8);
-        _controls.Add(new Button(
-            this,
-            "OK",
-            () =>
-            {
-                if (Apply())
-                {
-                    Close();
-                }
-            },
-            primary: true)
-        { Bounds = Rect(right - buttonWidth, top, right, top + height) });
+        void Put(int fromRight, string text, Action click, bool primary)
+        {
+            int end = right - (fromRight * (buttonWidth + Scale(8)));
+            _controls.Add(new Button(this, text, click, primary) { Bounds = Rect(end - buttonWidth, top, end, top + height) });
+        }
+
+        Put(2, "OK", Accept, primary: true);
+        Put(1, "Cancel", Close, primary: false);
+        Put(0, "Apply", () => Apply(), primary: false);
     }
 
     private static string Lines(string[] values) => string.Join("\r\n", values);
@@ -1039,9 +1050,7 @@ internal sealed unsafe partial class SettingsWindow
 
         if (target.Page >= 0)
         {
-            _page = Pages[target.Page].Page;
-            _status = null;
-            BuildPage();
+            GoTo(target.Page);
             return;
         }
 
@@ -1070,43 +1079,38 @@ internal sealed unsafe partial class SettingsWindow
         return ControlAt(x, y) is Control control ? Target.Of(control, control.PartAt(x, y)) : null;
     }
 
-    /// <summary>Records a shortcut while a hotkey field is waiting for one.</summary>
-    private bool OnKeyDown(uint vk)
+    /// <summary>A key for the field that is waiting for a shortcut.</summary>
+    private void Record(HotkeyField field, uint vk)
     {
-        if (_recording is null)
-        {
-            return false;
-        }
-
         switch (vk)
         {
             case 0x1B: // Escape cancels
                 _recording = null;
                 NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
-                return true;
+                return;
 
             case 0x10 or 0x11 or 0x12 or 0x5B or 0x5C or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5:
                 // A modifier alone: keep waiting for the key.
-                return true;
+                return;
         }
 
         uint mods = 0;
-        if ((GetKeyState(0x11) & 0x8000) != 0)
+        if (IsHeld(NativeMethods.VkControl))
         {
             mods |= HotkeyModifiers.Control;
         }
 
-        if ((GetKeyState(0x10) & 0x8000) != 0)
+        if (IsHeld(NativeMethods.VkShift))
         {
             mods |= HotkeyModifiers.Shift;
         }
 
-        if ((GetKeyState(0x12) & 0x8000) != 0)
+        if (IsHeld(NativeMethods.VkMenu))
         {
             mods |= HotkeyModifiers.Alt;
         }
 
-        if ((GetKeyState(0x5B) & 0x8000) != 0 || (GetKeyState(0x5C) & 0x8000) != 0)
+        if (IsHeld(0x5B) || IsHeld(0x5C))
         {
             mods |= HotkeyModifiers.Win;
         }
@@ -1122,14 +1126,13 @@ internal sealed unsafe partial class SettingsWindow
             checkMods != mods || checkVk != vk)
         {
             SetStatus("That combination cannot be a shortcut. Hold Ctrl, Alt, Shift or Win with a letter, digit, F-key, Space or /.", isError: true);
-            return true;
+            return;
         }
 
-        _recording.Set(spec);
+        field.Set(spec);
         _recording = null;
         _status = null;
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
-        return true;
     }
 
     private Control? ControlAt(int x, int y)
@@ -1209,6 +1212,11 @@ internal sealed unsafe partial class SettingsWindow
         int footerTop = client.Height - Scale(FooterHeight);
         Fill(dc, Scale(SidebarWidth), footerTop, client.Width, footerTop + Scale(1), _brushBorder);
 
+        if (_showsFocus && FocusLine() is (NativeMethods.Rect area, int radius))
+        {
+            UiNative.DrawRing(dc, area, radius, Scale(2), _palette.Accent);
+        }
+
         if (_status is not null)
         {
             NativeMethods.SelectObject(dc, _fontSmall);
@@ -1256,37 +1264,44 @@ internal sealed unsafe partial class SettingsWindow
         DrawCentered(dc, glyph, left, 0, left + width, height);
     }
 
+    /// <summary>A page in the list on the left.</summary>
+    private NativeMethods.Rect PageArea(int number)
+    {
+        int edge = Scale(8);
+        int gap = Scale(2);
+        int height = Scale(38);
+        int top = Scale(TitleHeight) + Scale(12) + (number * height);
+        return Rect(edge, top + gap, Scale(SidebarWidth) - edge, top + height - gap);
+    }
+
     private void PaintNavigation(IntPtr dc)
     {
-        int top = Scale(TitleHeight) + Scale(12);
-        int itemHeight = Scale(38);
-
-        for (int i = 0; i < Pages.Length; i++, top += itemHeight)
+        for (int i = 0; i < Pages.Length; i++)
         {
+            NativeMethods.Rect row = PageArea(i);
             bool selected = Pages[i].Page == _page;
             Touch touch = TouchOf(Target.Of(i));
             bool lit = selected || touch != Touch.None;
-            int left = Scale(8);
-            int right = Scale(SidebarWidth) - Scale(8);
 
             if (lit)
             {
                 int ground = _palette.Shaded(selected ? _palette.Selection : _palette.Background, touch);
-                FillRoundedBox(dc, left, top + Scale(2), right, top + itemHeight - Scale(2), Scale(6), ground);
+                FillRoundedBox(dc, row.Left, row.Top, row.Right, row.Bottom, Scale(6), ground);
             }
 
             if (selected)
             {
-                UiNative.FillRounded(dc, left, top + Scale(11), left + Scale(3), top + itemHeight - Scale(11), Scale(2), _brushAccent);
+                int gap = Scale(11) - Scale(2);
+                UiNative.FillRounded(dc, row.Left, row.Top + gap, row.Left + Scale(3), row.Bottom - gap, Scale(2), _brushAccent);
             }
 
             NativeMethods.SelectObject(dc, _fontGlyph);
             SetColor(dc, selected ? _palette.Accent : _palette.Dim);
-            DrawCentered(dc, Pages[i].Glyph, left + Scale(10), top, left + Scale(32), top + itemHeight);
+            DrawCentered(dc, Pages[i].Glyph, row.Left + Scale(10), row.Top, row.Left + Scale(32), row.Bottom);
 
             NativeMethods.SelectObject(dc, _fontBody);
             SetColor(dc, lit ? _palette.Ink : _palette.Dim);
-            DrawText(dc, Pages[i].Label, left + Scale(42), top, right, top + itemHeight);
+            DrawText(dc, Pages[i].Label, row.Left + Scale(42), row.Top, row.Right, row.Bottom);
         }
     }
 
@@ -1457,6 +1472,28 @@ internal sealed unsafe partial class SettingsWindow
         public virtual void Click(int part)
         {
         }
+
+        /// <summary>Whether the keyboard can go here.</summary>
+        public virtual bool IsStop => Enabled;
+
+        /// <summary>Whether the arrows and not Tab lead from here to the other.</summary>
+        public virtual bool SharesStopWith(Control other) => false;
+
+        /// <summary>Whether it stands for those it shares a stop with.</summary>
+        public virtual bool IsChosen => false;
+
+        /// <summary>Whether Enter does here what Space does. Elsewhere it is OK.</summary>
+        public virtual bool TakesEnter => false;
+
+        /// <summary>Follows an arrow, Home, End, Page Up or Page Down. False when it means nothing here.</summary>
+        public virtual bool Lead(int key, bool isShifted) => false;
+
+        /// <summary>
+        /// The line around it while it has the keyboard, and how round its corners
+        /// are. With a gap, because it would not show on a button of its color.
+        /// </summary>
+        public virtual (NativeMethods.Rect Area, int Radius)? FocusLine() =>
+            (Around(Bounds, Owner.Scale(4), Owner.Scale(4)), Owner.Scale(9));
     }
 
     /// <summary>A rounded box with an outline, drawn as one box in another.</summary>
@@ -1472,6 +1509,10 @@ internal sealed unsafe partial class SettingsWindow
     /// </summary>
     private void Boxed(IntPtr dc, int left, int top, int right, int bottom, Touch touch) =>
         Framed(dc, left, top, right, bottom, Scale(5), Scale(1), _palette.Dim, _palette.Shaded(_palette.Background, touch));
+
+    /// <summary>The box after the label of a choice or a shortcut.</summary>
+    private NativeMethods.Rect FieldArea(NativeMethods.Rect bounds, int left, int width) =>
+        Rect(left, bounds.Top + Scale(2), Math.Min(bounds.Right, left + Scale(width)), bounds.Bottom - Scale(2));
 
     private sealed class Label(SettingsWindow owner, string text, IntPtr font, int color, bool wrap) : Control(owner)
     {
@@ -1532,6 +1573,26 @@ internal sealed unsafe partial class SettingsWindow
         {
             set(radio || !get());
         }
+
+        private bool IsRadio => radio;
+
+        public override bool SharesStopWith(Control other) => radio && other is Check { IsRadio: true };
+
+        public override bool IsChosen => radio && get();
+
+        public override bool Lead(int key, bool isShifted)
+        {
+            if (!radio || !Owner.LeadInGroup(key))
+            {
+                return false;
+            }
+
+            Owner.Focused?.Click(-1);
+            return true;
+        }
+
+        public override (NativeMethods.Rect Area, int Radius)? FocusLine() =>
+            (Around(Bounds, Owner.Scale(8), -Owner.Scale(3)), Owner.Scale(6));
     }
 
     private sealed class Button(SettingsWindow owner, string text, Action click, bool primary) : Control(owner)
@@ -1551,6 +1612,8 @@ internal sealed unsafe partial class SettingsWindow
         }
 
         public override void Click(int part) => click();
+
+        public override bool TakesEnter => true;
     }
 
     /// <summary>
@@ -1617,19 +1680,50 @@ internal sealed unsafe partial class SettingsWindow
                 set(AccentPresets.All[part].Name);
             }
         }
+
+        public override bool Lead(int key, bool isShifted)
+        {
+            string current = AccentPresets.Find(get()).Name;
+            int here = 0;
+
+            while (AccentPresets.All[here].Name != current)
+            {
+                here++;
+            }
+
+            if (Led(key, here, AccentPresets.All.Count) is not int to)
+            {
+                return false;
+            }
+
+            Click(to);
+            return true;
+        }
+
+        /// <summary>Around all circles, as far from them as from a button.</summary>
+        public override (NativeMethods.Rect Area, int Radius)? FocusLine()
+        {
+            int edge = Owner.Scale(9);
+            int top = Bounds.Top + ((Bounds.Bottom - Bounds.Top - Size) / 2);
+            int right = Left + ((AccentPresets.All.Count - 1) * Pitch) + Size;
+            return (Around(SettingsWindow.Rect(Left, top, right, top + Size), edge, edge), (Size / 2) + edge);
+        }
     }
 
     /// <summary>A label and a value box; clicking opens the choices as a menu.</summary>
     private sealed class Choice(SettingsWindow owner, string label, string[] options, Func<int> get, Action<int> set, int boxLeft) : Control(owner)
     {
+        private NativeMethods.Rect Box => Owner.FieldArea(Bounds, boxLeft, 260);
+
         public override void Paint(IntPtr dc)
         {
             NativeMethods.SelectObject(dc, Owner._fontBody);
             SetColor(dc, Owner._palette.Ink);
             DrawText(dc, label, Bounds.Left, Bounds.Top, boxLeft - Owner.Scale(12), Bounds.Bottom);
 
-            int right = Math.Min(Bounds.Right, boxLeft + Owner.Scale(260));
-            Owner.Boxed(dc, boxLeft, Bounds.Top + Owner.Scale(2), right, Bounds.Bottom - Owner.Scale(2), TouchOf());
+            NativeMethods.Rect box = Box;
+            int right = box.Right;
+            Owner.Boxed(dc, box.Left, box.Top, right, box.Bottom, TouchOf());
             int index = Math.Clamp(get(), 0, options.Length - 1);
             DrawText(dc, options[index], boxLeft + Owner.Scale(12), Bounds.Top, right - Owner.Scale(30), Bounds.Bottom);
 
@@ -1657,6 +1751,28 @@ internal sealed unsafe partial class SettingsWindow
                 Owner.BuildPage();
             }
         }
+
+        public override bool TakesEnter => true;
+
+        public override bool Lead(int key, bool isShifted)
+        {
+            int here = get();
+
+            if (Led(key, here, options.Length) is not int to)
+            {
+                return false;
+            }
+
+            if (to != here)
+            {
+                set(to);
+                Owner.BuildPage();
+            }
+
+            return true;
+        }
+
+        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Box, Owner.Scale(5));
     }
 
     /// <summary>Shows a shortcut; clicked, it waits for the next key combination.</summary>
@@ -1664,12 +1780,15 @@ internal sealed unsafe partial class SettingsWindow
     {
         public void Set(string spec) => set(spec);
 
+        private NativeMethods.Rect Box => Owner.FieldArea(Bounds, boxLeft, 320);
+
         public override void Paint(IntPtr dc)
         {
             bool recording = Owner._recording == this;
-            int right = Math.Min(Bounds.Right, boxLeft + Owner.Scale(320));
-            int top = Bounds.Top + Owner.Scale(2);
-            int bottom = Bounds.Bottom - Owner.Scale(2);
+            NativeMethods.Rect box = Box;
+            int right = box.Right;
+            int top = box.Top;
+            int bottom = box.Bottom;
 
             NativeMethods.SelectObject(dc, Owner._fontBody);
             SetColor(dc, Owner._palette.Ink);
@@ -1693,6 +1812,10 @@ internal sealed unsafe partial class SettingsWindow
         {
             Owner._recording = this;
         }
+
+        public override bool TakesEnter => true;
+
+        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Box, Owner.Scale(5));
     }
 
     /// <summary>A table with a selected row; selecting rebuilds the page to show the row's fields.</summary>
@@ -1795,6 +1918,24 @@ internal sealed unsafe partial class SettingsWindow
                 Owner.BuildPage();
             }
         }
+
+        public override bool Lead(int key, bool isShifted)
+        {
+            if (key is NativeMethods.VkLeft or NativeMethods.VkRight || Led(key, place.Chosen, count, rows) is not int row)
+            {
+                return false;
+            }
+
+            if (count > 0)
+            {
+                place.First = ListScroll.Reveal(place.First, row, rows);
+                Click(row);
+            }
+
+            return true;
+        }
+
+        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Bounds, Owner.Scale(6));
     }
 
     /// <summary>The panel behind a run of check, radio and text rows.</summary>
@@ -1824,13 +1965,21 @@ internal sealed unsafe partial class SettingsWindow
         /// <summary>The edit control drawn inside the box; its focus lights the ring.</summary>
         public IntPtr Edit { get; set; }
 
+        /// <summary>A box of several lines has its label above it.</summary>
+        public bool HasLines => boxTop > Bounds.Top;
+
         public override bool Enabled => false;
+
+        public override bool IsStop => true;
+
+        /// <summary>None, as the box draws one of its own.</summary>
+        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => null;
 
         public override void Paint(IntPtr dc)
         {
             NativeMethods.SelectObject(dc, Owner._fontBody);
             SetColor(dc, Owner._palette.Ink);
-            if (boxTop > Bounds.Top)
+            if (HasLines)
             {
                 DrawText(dc, label, Bounds.Left, Bounds.Top, Bounds.Right, boxTop);
             }

@@ -9,6 +9,7 @@
 mod auto_start;
 mod controls;
 mod form;
+mod keyboard;
 mod pages;
 mod preview;
 mod scene;
@@ -41,14 +42,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_FRAMECHANGED, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetWindowPos, ShowWindow,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
     WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SETFONT, WM_SYSCHAR, WM_SYSKEYDOWN,
-    WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_SYSMENU,
-    WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_SYSCHAR,
+    WM_SYSKEYDOWN, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_MINIMIZEBOX,
+    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
-use self::controls::{Control, Kind, Painter};
+use self::controls::{Click, Control, Kind, Painter};
 use self::form::Form;
+pub(crate) use self::keyboard::takes;
+use self::keyboard::{Focus, is_repeat};
 use self::pages::{Draft, PAGES, Page, Slot};
 use self::preview::{Drag, Grip, Preview};
 use crate::gdi::{self, Brush, Canvas, Fit, Font, Picture};
@@ -67,6 +70,9 @@ const SIDEBAR: i32 = 196;
 const PAGE_ROW: i32 = 38;
 const FOOTER: i32 = 60;
 const PADDING: i32 = 28;
+
+/// OK, Cancel and Apply, the last controls of every page.
+const FOOTER_BUTTONS: usize = 3;
 
 const CLOSE_RED: u32 = 0xC42B1C;
 
@@ -128,6 +134,9 @@ struct Options {
     /// The one with the keyboard.
     focused_box: Cell<HWND>,
 
+    focus: Cell<Focus>,
+    /// Whether a line shows where the keyboard is.
+    shows_focus: Cell<bool>,
     hover: Cell<Option<Target>>,
     /// Where the button of the mouse went down. It counts as a click when it
     /// comes up there too.
@@ -267,6 +276,8 @@ impl Options {
             controls: RefCell::new(Rc::new([])),
             boxes: RefCell::default(),
             focused_box: Cell::default(),
+            focus: Cell::new(Focus::Pages),
+            shows_focus: Cell::new(false),
             hover: Cell::new(None),
             pressed: Cell::new(None),
             is_pointer_watched: Cell::new(false),
@@ -346,8 +357,15 @@ impl Options {
             // It may be on another screen now, which the picture shows.
             WM_EXITSIZEMOVE if self.page.get() == Page::Window => self.build(),
 
-            WM_KEYDOWN | WM_SYSKEYDOWN if self.recording.get().is_some() => self.record(wparam.0 as u16),
+            // The one that asked for a shortcut may still be down.
+            WM_KEYDOWN | WM_SYSKEYDOWN if self.recording.get().is_some() => {
+                if !is_repeat(lparam) {
+                    self.record(wparam.0 as u16);
+                }
+            }
             WM_CHAR | WM_SYSCHAR if self.recording.get().is_some() => {}
+            // Back from another window. A text box had it, which Windows forgets.
+            WM_SETFOCUS if !self.is_inside(HWND(wparam.0 as *mut _)) => self.pass_focus(),
             WM_COMMAND => self.on_box((wparam.0 >> 16) as u32 & 0xFFFF, HWND(lparam.0 as *mut _)),
             WM_CTLCOLOREDIT => {
                 let theme = self.theme();
@@ -373,13 +391,11 @@ impl Options {
 
     /// Makes the controls of the page anew.
     fn build(&self) {
-        for (text_box, _) in self.boxes.take() {
-            // SAFETY: the box belongs to this thread.
-            let _ = unsafe { DestroyWindow(text_box) };
-        }
-
+        let old_boxes = self.boxes.take();
         self.focused_box.take();
         self.hover.set(None);
+        self.pressed.set(None);
+        self.drag.set(None);
         self.recording.set(None);
 
         let (width, height) = self.size();
@@ -393,10 +409,18 @@ impl Options {
 
         self.controls.replace(controls.into());
         self.boxes.replace(boxes);
+        self.keep_focus();
+
+        for (text_box, _) in old_boxes {
+            // SAFETY: the box belongs to this thread.
+            let _ = unsafe { DestroyWindow(text_box) };
+        }
+
         self.redraw();
     }
 
-    fn footer(&self, right: i32, window_height: i32) -> [Control; 3] {
+    /// In the order of the Tab key; the last one is at the right.
+    fn footer(&self, right: i32, window_height: i32) -> [Control; FOOTER_BUTTONS] {
         let (width, height) = (self.scale(96), self.scale(32));
         let footer = self.scale(FOOTER);
         let top = window_height - footer + (footer - height) / 2;
@@ -405,27 +429,21 @@ impl Options {
             kind: Kind::Button { text, click, is_primary, is_enabled: true },
         };
 
+        let apply: Click = |it| {
+            it.apply();
+        };
+
         [
-            button(
-                0,
-                "Apply",
-                |it| {
-                    it.apply();
-                },
-                false,
-            ),
+            button(2, "OK", Self::accept, true),
             button(1, "Cancel", Self::close, false),
-            button(
-                2,
-                "OK",
-                |it| {
-                    if it.apply() {
-                        it.close();
-                    }
-                },
-                true,
-            ),
+            button(0, "Apply", apply, false),
         ]
+    }
+
+    fn accept(&self) {
+        if self.apply() {
+            self.close();
+        }
     }
 
     /// Makes one of Windows' text boxes, with the text it is to edit.
@@ -474,7 +492,11 @@ impl Options {
 
         match what {
             EN_CHANGE => slot.write(&mut self.draft.borrow_mut(), &text_of(text_box)),
-            EN_SETFOCUS => self.focused_box.set(text_box),
+            EN_SETFOCUS => {
+                let is_it = |control: &Control| matches!(control.kind, Kind::TextBox { window, .. } if window == text_box);
+                self.focused_box.set(text_box);
+                self.focus_clicked(self.controls().iter().position(is_it));
+            }
             EN_KILLFOCUS => {
                 self.focused_box.take();
             }
@@ -654,6 +676,13 @@ impl Options {
         self.hover.set(target);
         self.pressed.set(target.filter(|_| drag.is_none()));
         self.recording.set(None);
+        self.shows_focus.set(false);
+
+        match target {
+            Some(Target::Page(_)) => self.focus_clicked(None),
+            Some(Target::Control(number) | Target::Part(number, _)) => self.focus_clicked(Some(number)),
+            _ => {}
+        }
 
         // SAFETY: the window belongs to this thread. The first call takes the
         // keyboard away from a text box.
@@ -708,11 +737,7 @@ impl Options {
                 let _ = unsafe { ShowWindow(self.window, SW_MINIMIZE) };
                 return;
             }
-            Target::Page(page) => {
-                self.page.set(PAGES[page].0);
-                self.status.take();
-                return self.build();
-            }
+            Target::Page(page) => return self.go_to(page),
             Target::Control(number) => (number, None),
             Target::Part(number, part) => (number, Some(part)),
         };
@@ -805,6 +830,10 @@ impl Options {
         let top = height - self.scale(FOOTER);
         canvas.fill(Rect { left: panel.left, top, right: width, bottom: top + edge }, &theme.border);
 
+        if let Some((area, radius)) = self.focus_line().filter(|_| self.shows_focus.get()) {
+            canvas.ring(area, radius, self.scale(2), colors.accent);
+        }
+
         if let Some(Status { text, is_error }) = &*self.status.borrow() {
             let area = Rect {
                 left: panel.left + self.scale(PADDING),
@@ -845,31 +874,29 @@ impl Options {
         }
     }
 
-    fn draw_pages(&self, canvas: Canvas, theme: &Theme) {
-        let (colors, edge) = (&theme.palette, self.scale(8));
-        let row = Rect {
-            left: edge,
-            top: self.scale(TITLE) + self.scale(12),
-            right: self.scale(SIDEBAR) - edge,
-            bottom: 0,
-        };
+    /// A page in the list on the left.
+    fn page_area(&self, number: usize) -> Rect {
+        let (edge, gap, height) = (self.scale(8), self.scale(2), self.scale(PAGE_ROW));
+        let top = self.scale(TITLE) + self.scale(12) + number as i32 * height;
+        Rect { left: edge, top: top + gap, right: self.scale(SIDEBAR) - edge, bottom: top + height - gap }
+    }
 
-        for (number, (page, sign, label)) in (0..).zip(PAGES) {
-            let top = row.top + number * self.scale(PAGE_ROW);
-            let row = Rect { top, bottom: top + self.scale(PAGE_ROW), ..row };
+    fn draw_pages(&self, canvas: Canvas, theme: &Theme) {
+        let colors = &theme.palette;
+
+        for (number, (page, sign, label)) in PAGES.into_iter().enumerate() {
+            let row = self.page_area(number);
             let is_chosen = page == self.page.get();
-            let touch = self.touch(Target::Page(number as usize));
+            let touch = self.touch(Target::Page(number));
             let is_lit = is_chosen || touch != Touch::None;
 
             if is_lit {
-                let gap = self.scale(2);
-                let back = Rect { top: row.top + gap, bottom: row.bottom - gap, ..row };
                 let ground = if is_chosen { colors.selection } else { colors.background };
-                canvas.rounded(back, self.scale(6), &Brush::new(colors.shaded(ground, touch)));
+                canvas.rounded(row, self.scale(6), &Brush::new(colors.shaded(ground, touch)));
             }
 
             if is_chosen {
-                let gap = self.scale(11);
+                let gap = self.scale(11) - self.scale(2);
                 let bar = Rect {
                     left: row.left,
                     top: row.top + gap,
@@ -908,9 +935,9 @@ mod tests {
     use super::pages::Place;
     use super::*;
 
-    const SCALINGS: [i32; 4] = [96, 120, 144, 192];
+    pub(super) const SCALINGS: [i32; 4] = [96, 120, 144, 192];
 
-    fn open(settings: Settings, dpi: i32) -> Rc<Options> {
+    pub(super) fn open(settings: Settings, dpi: i32) -> Rc<Options> {
         let window = create_window().unwrap();
         // Windows makes one with a caption no larger than the screen.
         // SAFETY: the window belongs to this thread.
@@ -921,19 +948,19 @@ mod tests {
         options
     }
 
-    fn draw(options: &Options) {
+    pub(super) fn draw(options: &Options) {
         let (width, height) = options.size();
         gdi::measure(options.window, |canvas| options.draw(canvas, width, height));
     }
 
-    fn draw_page(options: &Options, page: Page) {
+    pub(super) fn draw_page(options: &Options, page: Page) {
         options.page.set(page);
         options.build();
         draw(options);
     }
 
     /// Settings as a hand edit could leave them.
-    fn odd() -> Settings {
+    pub(super) fn odd() -> Settings {
         Settings {
             hotkey: Hotkey { modifiers: Vec::new(), key: String::new(), ..Hotkey::default() },
             theme: Choice::Light,
@@ -975,60 +1002,70 @@ mod tests {
         }
     }
 
-    /// Everything but the menus, and the buttons that save or open something.
+    /// Everything but the buttons that save or open something.
     #[test]
     fn everything_can_be_clicked() {
         const HARMLESS: [&str; 6] = ["Add", "Remove", "Move up", "Move down", "Reset", "Reset to default"];
 
-        for settings in [Settings::default(), odd()] {
+        let click_all = |settings: Settings, page: Page| {
             let options = open(settings, 96);
+            options.page.set(page);
+            options.build();
 
-            for (page, ..) in PAGES {
-                options.page.set(page);
-                options.build();
+            // Clicks change what is on the page, so each looks again.
+            for round in 0..400 {
+                let controls = options.controls();
+                let area = controls[round % controls.len()].area;
+                let step = round as i32 * 7;
+                let at = (area.left + step % area.width(), area.top + step % area.height());
 
-                // Clicks change what is on the page, so each looks again.
-                for round in 0..400 {
-                    let controls = options.controls();
-                    let area = controls[round % controls.len()].area;
-                    let step = round as i32 * 7;
-                    let at = (area.left + step % area.width(), area.top + step % area.height());
-
-                    // A menu would wait for the user.
-                    let is_skipped = match options.target(at) {
-                        Some(Target::Control(number)) => match controls[number].kind {
-                            Kind::Button { text, .. } => !HARMLESS.contains(&text),
-                            Kind::Choice { .. } => true,
-                            _ => false,
-                        },
+                let is_harmless = match options.target(at) {
+                    Some(Target::Control(number)) => match controls[number].kind {
+                        Kind::Button { text, .. } => HARMLESS.contains(&text),
                         _ => true,
-                    };
+                    },
+                    Some(Target::Part(..)) => true,
+                    _ => false,
+                };
 
-                    if !is_skipped {
-                        // Drawing takes far longer than all of the rest.
-                        let draw = || {
-                            if round % 5 == 0 {
-                                draw(&options);
-                            }
-                        };
-                        options.on_mouse_move(at);
-                        draw();
-                        options.on_press(at);
-                        options.on_mouse_move((at.0 + 20, at.1 + 10));
-                        options.on_mouse_move(at);
-                        draw();
-                        options.on_release(at);
-                        draw();
-                    }
+                if is_harmless {
+                    // Drawing takes far longer than all of the rest.
+                    let draw = || {
+                        if round % 5 == 0 {
+                            draw(&options);
+                        }
+                    };
+                    options.on_mouse_move(at);
+                    draw();
+                    options.on_press(at);
+                    options.on_mouse_move((at.0 + 20, at.1 + 10));
+                    options.on_mouse_move(at);
+                    draw();
+                    options.on_release(at);
+                    draw();
                 }
             }
 
             options.close();
-        }
+        };
+
+        // A window belongs to a thread, so each has its own.
+        std::thread::scope(|scope| {
+            for settings in [Settings::default(), odd()] {
+                for pages in PAGES.chunks(5) {
+                    let settings = settings.clone();
+                    scope.spawn(move || {
+                        for (page, ..) in pages {
+                            click_all(settings.clone(), *page);
+                        }
+                    });
+                }
+            }
+        });
     }
 
     /// The middle of the button that says this.
-    fn button(options: &Options, name: &str) -> (i32, i32) {
+    pub(super) fn button(options: &Options, name: &str) -> (i32, i32) {
         let controls = options.controls();
         let is_it = |control: &&Control| matches!(control.kind, Kind::Button { text, .. } if text == name);
         let area = controls.iter().find(is_it).unwrap_or_else(|| panic!("no button {name}")).area;
@@ -1068,7 +1105,7 @@ mod tests {
     }
 
     /// The list on the page: its number among the controls, and where it is.
-    fn table(options: &Options) -> (usize, Rect) {
+    pub(super) fn table(options: &Options) -> (usize, Rect) {
         let controls = options.controls();
         let number = controls.iter().position(|control| matches!(control.kind, Kind::Table(_))).unwrap();
         (number, controls[number].area)

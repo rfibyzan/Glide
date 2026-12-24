@@ -37,6 +37,12 @@ internal sealed unsafe partial class SettingsWindow
         _pressed = _dragged is null ? target : null;
         _hover = target;
         _recording = null;
+        _showsFocus = false;
+
+        if (target is Target { Button: TitleButton.None } clicked)
+        {
+            FocusClicked(clicked.Control);
+        }
 
         // Takes the keyboard away from a text box.
         NativeMethods.SetFocus(_hwnd);
@@ -160,6 +166,19 @@ internal sealed unsafe partial class SettingsWindow
                 set(part);
             }
         }
+
+        public override bool Lead(int key, bool isShifted)
+        {
+            if (Led(key, get(), labels.Length) is not int to)
+            {
+                return false;
+            }
+
+            Click(to);
+            return true;
+        }
+
+        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Bounds, Owner.Scale(8));
     }
 
     /// <summary>A square button with an alignment icon, lit while the window sits that way.</summary>
@@ -217,6 +236,15 @@ internal sealed unsafe partial class SettingsWindow
         }
 
         public override void Click(int part) => click();
+
+        public override bool SharesStopWith(Control other) => other is AlignButton;
+
+        public override bool TakesEnter => true;
+
+        public override bool Lead(int key, bool isShifted) => Owner.LeadInGroup(key);
+
+        /// <summary>At its edge, as there is no room between these.</summary>
+        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Bounds, Owner.Scale(5));
     }
 
     /// <summary>A button that stays lit while its setting is on.</summary>
@@ -243,6 +271,8 @@ internal sealed unsafe partial class SettingsWindow
         }
 
         public override void Click(int part) => flip();
+
+        public override bool TakesEnter => true;
     }
 
     /// <summary>A line of small text, right-aligned, read again at every paint.</summary>
@@ -726,47 +756,53 @@ internal sealed unsafe partial class SettingsWindow
 
                 case Grip.Rows:
                     double list = s.InputAtBottom ? s.Bar.Bottom - pointerY : pointerY - s.Bar.Top;
-
-                    // The launcher's rows are MaxResults, which may be as few as one.
-                    int fewest = Kind == WindowKind.Launcher ? 1 : WindowLayoutSettings.MinRows;
-                    int rows = Math.Clamp((int)Math.Round((list - s.Fixed) / s.RowHeight), fewest, WindowLayoutSettings.MaxRows);
-                    if (Kind == WindowKind.Launcher)
-                    {
-                        Owner._draft.MaxResults = rows;
-                    }
-                    else
-                    {
-                        p.Rows = rows;
-                    }
-
+                    SetRows((int)Math.Round((list - s.Fixed) / s.RowHeight));
                     break;
             }
         }
 
+        private void SetRows(int rows)
+        {
+            // The launcher's rows are MaxResults, which may be as few as one.
+            if (Kind == WindowKind.Launcher)
+            {
+                Owner._draft.MaxResults = Math.Clamp(rows, 1, WindowLayoutSettings.MaxRows);
+            }
+            else
+            {
+                Placement.Rows = Math.Clamp(rows, WindowLayoutSettings.MinRows, WindowLayoutSettings.MaxRows);
+            }
+        }
+
+        /// <summary>A side handle follows the pointer.</summary>
+        private void Resize(Scene s, WindowPlacement p, double pointerX)
+        {
+            bool right = _grip == Grip.Right;
+            double wanted = GrowsBothWays(p) ? 2 * Math.Abs(pointerX - (s.Bar.Left + (s.Bar.Width / 2.0)))
+                : right ? pointerX - s.Bar.Left
+                : s.Bar.Right - pointerX;
+            Widen(s, p, right, wanted);
+        }
+
+        private bool GrowsBothWays(WindowPlacement p) =>
+            p.Custom ? Math.Abs(p.X - 0.5) < 1e-9 : Kind == WindowKind.Launcher;
+
         /// <summary>
-        /// A side handle follows the pointer. A centred window grows on both
+        /// Gives the window about this width. A centred window grows on both
         /// sides and stays centred; otherwise the opposite edge stays where it is
         /// and the spot is kept as the share that puts it there.
         /// </summary>
-        private void Resize(Scene s, WindowPlacement p, double pointerX)
+        private void Widen(Scene s, WindowPlacement p, bool right, double wanted)
         {
             Box room = s.Below ? s.Window : s.Room;
-            bool right = _grip == Grip.Right;
-            bool centred = p.Custom ? Math.Abs(p.X - 0.5) < 1e-9 : Kind == WindowKind.Launcher;
+            bool centred = GrowsBothWays(p);
 
             (int min, int max) = Kind == WindowKind.Launcher
                 ? (WindowLayoutSettings.MinLauncherWidth, Math.Min(WindowLayoutSettings.MaxWidth, s.Area.Width - 40))
                 : (WindowLayoutSettings.MinBarWidth, Math.Min(WindowLayoutSettings.MaxWidth, room.Width));
 
-            double wanted;
-            if (centred)
+            if (!centred)
             {
-                wanted = 2 * Math.Abs(pointerX - (s.Bar.Left + (s.Bar.Width / 2.0)));
-            }
-            else
-            {
-                wanted = right ? pointerX - s.Bar.Left : s.Bar.Right - pointerX;
-
                 // Room left on the side that grows, from the edge that stays.
                 max = Math.Min(max, right ? room.Right - s.Bar.Left : s.Bar.Right - room.Left);
             }
@@ -805,6 +841,74 @@ internal sealed unsafe partial class SettingsWindow
 
             return share;
         }
+
+        // --------------------------------------------------------------
+        // Keyboard
+
+        /// <summary>The arrows move the window, and with Shift they size it.</summary>
+        public override bool Lead(int key, bool isShifted)
+        {
+            const int Step = 10;
+
+            (int x, int y) = key switch
+            {
+                NativeMethods.VkLeft => (-1, 0),
+                NativeMethods.VkRight => (1, 0),
+                NativeMethods.VkUp => (0, -1),
+                NativeMethods.VkDown => (0, 1),
+                _ => (0, 0),
+            };
+
+            if ((x, y) == (0, 0))
+            {
+                return false;
+            }
+
+            if (!isShifted)
+            {
+                Nudge(x * Step, y * Step);
+            }
+            else if (x != 0)
+            {
+                // The side that is nearer to an edge stays where it is.
+                Scene s = Build();
+                Widen(s, Placement, Shares().X <= 0.5, s.Bar.Width + (x * Step));
+            }
+            else
+            {
+                // Where they do not all fit, there are fewer than were asked for.
+                int shown = Build().Rows;
+                int wanted = Kind == WindowKind.Launcher ? Owner._draft.MaxResults : Placement.Rows;
+                SetRows((y > 0 ? Math.Max(shown, wanted) : shown) + y);
+            }
+
+            return true;
+        }
+
+        /// <summary>Moves the window, as far as the edges.</summary>
+        private void Nudge(int x, int y)
+        {
+            Scene s = Build();
+
+            // Under a dialog there is no up and down.
+            if (s.Below && x == 0)
+            {
+                return;
+            }
+
+            WindowPlacement p = Placement;
+            Box moved = Box.At(s.Bar.Left + x, s.Bar.Top + y, s.Bar.Width, s.Bar.Height);
+            (double shareX, double shareY) = WindowGeometry.Capture(s.Below ? s.Window : s.Room, moved);
+            p.Custom = true;
+            p.X = shareX;
+
+            if (!s.Below)
+            {
+                p.Y = shareY;
+            }
+        }
+
+        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Bounds, Owner.Scale(8));
 
         // --------------------------------------------------------------
         // Toolbar

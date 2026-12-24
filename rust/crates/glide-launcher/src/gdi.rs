@@ -4,12 +4,13 @@
 use glide_core::placement::Rect;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
-    DEFAULT_CHARSET, DEFAULT_GUI_FONT, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
-    DT_NOPREFIX, DT_PATH_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteDC, DeleteObject,
-    DrawTextW, FONT_QUALITY, FillRect, GetDC, GetStockObject, GetTextExtentExPointW, GetTextExtentPoint32W,
-    HBITMAP, HBRUSH, HDC, HFONT, IntersectClipRect, NULL_PEN, OUT_DEFAULT_PRECIS, ReleaseDC, RestoreDC,
-    RoundRect, SRCCOPY, SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    BitBlt, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
+    CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_GUI_FONT, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER,
+    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_PATH_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
+    DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, FONT_QUALITY, FillRect, GetDC, GetStockObject,
+    GetTextExtentExPointW, GetTextExtentPoint32W, HBITMAP, HBRUSH, HDC, HFONT, HOLLOW_BRUSH,
+    IntersectClipRect, NULL_PEN, OUT_DEFAULT_PRECIS, PS_INSIDEFRAME, ReleaseDC, RestoreDC, RoundRect,
+    SRCCOPY, SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HICON};
 use windows::core::{HSTRING, PCWSTR};
@@ -150,6 +151,19 @@ impl Canvas {
             );
             SelectObject(self.0, old);
             SelectObject(self.0, pen);
+        }
+    }
+
+    /// Only the line around a rectangle with round corners, inside its area.
+    pub(crate) fn ring(self, area: Rect, radius: i32, width: i32, color: u32) {
+        unsafe {
+            let pen = CreatePen(PS_INSIDEFRAME, width, color_ref(color));
+            let old_pen = SelectObject(self.0, pen.into());
+            let old_brush = SelectObject(self.0, GetStockObject(HOLLOW_BRUSH));
+            let _ = RoundRect(self.0, area.left, area.top, area.right, area.bottom, radius * 2, radius * 2);
+            SelectObject(self.0, old_brush);
+            SelectObject(self.0, old_pen);
+            let _ = DeleteObject(pen.into());
         }
     }
 

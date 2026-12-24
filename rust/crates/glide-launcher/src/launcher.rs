@@ -167,8 +167,10 @@ pub(crate) fn run(start: Start) -> crate::Result<()> {
     // SAFETY: the loop of the thread that owns the window.
     unsafe {
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
+            if !options::takes(&message) {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
         }
     }
 
