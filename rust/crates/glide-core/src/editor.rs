@@ -15,7 +15,7 @@ pub struct LineEditor {
 }
 
 #[derive(PartialEq)]
-enum Class {
+pub(crate) enum Class {
     Space,
     Word,
     Punctuation,
@@ -162,7 +162,7 @@ impl LineEditor {
         };
 
         if !by_word {
-            let is_pair = self.splits_pair(self.caret + 1);
+            let is_pair = splits_pair(&self.text, self.caret + 1);
             return self.caret + if is_pair { 2 } else { 1 };
         }
 
@@ -188,14 +188,14 @@ impl LineEditor {
 
     /// `position`, or the start of the surrogate pair it is in.
     fn whole(&self, position: usize) -> usize {
-        if self.splits_pair(position) { position - 1 } else { position }
+        if splits_pair(&self.text, position) { position - 1 } else { position }
     }
+}
 
-    fn splits_pair(&self, position: usize) -> bool {
-        position > 0
-            && self.text.get(position).is_some_and(|&unit| is_low_surrogate(unit))
-            && is_high_surrogate(self.text[position - 1])
-    }
+pub(crate) fn splits_pair(text: &[u16], position: usize) -> bool {
+    position > 0
+        && text.get(position).is_some_and(|&unit| is_low_surrogate(unit))
+        && is_high_surrogate(text[position - 1])
 }
 
 /// As much of the text as `limit` allows, without half a pair at its end.
@@ -215,7 +215,7 @@ fn is_low_surrogate(unit: u16) -> bool {
     (0xDC00..0xE000).contains(&unit)
 }
 
-fn class(unit: u16) -> Class {
+pub(crate) fn class(unit: u16) -> Class {
     let is_surrogate = (0xD800..0xE000).contains(&unit);
 
     if text::is_space(unit) {
