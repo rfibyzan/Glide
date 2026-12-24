@@ -19,7 +19,7 @@ files, so you can switch by starting the other one. Only one runs at a time.
 | Launcher, tray icon, Explorer and dialog bars, Quick Switch | yes | yes |
 | Index service | yes | yes |
 | Options window | yes | yes |
-| Program file | 4.1 MB | 1.3 MB |
+| Program file | 4.2 MB | 1.3 MB |
 | Private memory, hidden after start | 6.2 MB | 4.1 MB |
 
 The other measurements are in `docs/performance.md`. What the two do differently on
@@ -67,15 +67,27 @@ the number of indexed files. See `docs/index.md`.
 | `Ctrl+G` inside an Open/Save dialog | Quick Switch: jump the dialog to the folder open in Explorer |
 | `Enter` | open the selected result; over a file dialog, send it to the dialog |
 | `Tab` | on a folder row, type that folder into the query to browse inside it |
-| `Ctrl+1` … `Ctrl+8` | open one of the first eight results; the numbers stay with those results when the list scrolls |
+| `Ctrl+1` … `Ctrl+9` | open one of the first nine results; the numbers stay with those results when the list scrolls |
 | a letter or digit in an Explorer file list | open a compact search bar inside that Explorer window, bottom right; Enter on a folder opens it in the same window |
 | an Open/Save dialog opens | a search bar appears under it and stays while the dialog is open; click it for the folders open in Explorer and recent places, or type in the dialog's file list to search. Enter on a folder moves the dialog there, on a file picks it; Esc goes back to the dialog |
 | `Ctrl+Enter` | open its containing folder |
-| `Shift+Enter` or `Ctrl+C` | copy its full path |
+| `Shift+Enter` or `Ctrl+C` | copy its full path; the end of the row says "Copied" for a moment |
 | `F2`, the context-menu key, or right click | actions menu: open, open folder, copy path, open in terminal, bookmark, properties |
 | `Up` / `Down` | move the selection |
 | `Escape` | hide the window |
 | `Ctrl+V` | paste a path into the query |
+
+All of the Options window works without a mouse:
+
+| Key in Options | Action |
+|---|---|
+| `Tab` / `Shift+Tab` | next or previous control; a line in the accent color shows where you are |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | next or previous page |
+| `Up` / `Down` on the pages | another page; `Enter`, `Space` or `Right` goes into it |
+| `Space` | press a button, switch a check box, open a choice, record a shortcut |
+| arrow keys | another theme, accent, tab, choice or row; on the picture they move the window, with `Shift` they size it |
+| `Enter` | OK, except on a button, a choice or a shortcut, which it presses, and in a box of several lines, where it starts a new line |
+| `Escape` | stop recording a shortcut, otherwise Cancel |
 
 ### Query syntax
 
@@ -151,9 +163,9 @@ to the settings, in `%APPDATA%\Glide`.
   failing silently.
 - A missing or malformed file is logged to stderr and replaced by the defaults;
   it never blocks startup.
-- Everything below can also be changed in the Options window (tray icon → Settings, or type `settings`). OK and Apply take effect at once: the shortcut is re-registered, and if another program owns it the window says so and keeps the old one.
+- Everything below can also be changed in the Options window (tray icon → Options, or type `settings`). OK and Apply take effect at once: the shortcut is re-registered, and if another program owns it the window says so and keeps the old one.
 - `hotkey.pressAgainHides`, `hotkey.disableInFullScreen`, `hideWhenLosingFocus`, `openFolderWith` (`path`, `arguments` with `%1`) and `customCommands` (`title`, `target`, `arguments`) follow Listary's options of the same purpose. "Start Glide when Windows starts" is the `Glide` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
-- `showTrayIcon` (default `true`): click the icon to search, right-click for Settings and Exit.
+- `showTrayIcon` (default `true`): click the icon to search, right-click for Options and Exit.
 - `integration.explorerTypeToSearch` (default `true`): type in Explorer or a file dialog to search.
 - `integration.quickSwitchHotkey` (default `Ctrl+G`) and
   `integration.enableQuickSwitch` control Quick Switch.

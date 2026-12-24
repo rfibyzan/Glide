@@ -25,7 +25,7 @@ and both share the index and the settings.
 |---|---|
 | 1. Search engine (`rust/`, program `glide-rs`) | Done: same results as C#, see `docs/performance.md` |
 | 2. Index service (`rust/crates/glide-service`) | Done, and in daily use since 2026-12-23: `artifacts\service\glide-rs.exe`. The way back is `artifacts\publish\glide.exe --service-install`, elevated |
-| 3. Launcher (`rust/crates/glide-launcher`) | Done: the same picture and behavior as C#, see below. Not in daily use yet |
+| 3. Launcher (`rust/crates/glide-launcher`) | Done, and in daily use since 2026-12-23: the same picture and behavior as C#, see below |
 | 4. Options window, releases with both versions | Done on branch `rust/options`, see below. No release has been made with it yet |
 
 - `tests/Glide.Parity` runs the C# engine and writes the cases the Rust tests
@@ -49,8 +49,8 @@ and both share the index and the settings.
 - The same script used both versions with real keys and a real mouse: shortcut, focus,
   moving, dragging a file out, the Explorer bar, the bar under file dialogs, Quick
   Switch, menus, tray icon, clipboard, Properties, Exit; a settings change in Rust only.
-  `Open in Terminal` was only compared by reading the code. Nothing was tried at a
-  scale other than 100%, on a second monitor, or on a PC without the service.
+  `Open in Terminal` was only compared by reading the code. Nothing was tried on a
+  second monitor or on a PC without the service. Other scalings: see the next section.
 - The launcher differs from C# on purpose in three things. A sum shows only its own row.
   The tray icon has no drawn fallback. And `--no-index` and `--scan` are kept to: C# goes
   back to the installed index with its next search.
@@ -71,6 +71,31 @@ and both share the index and the settings.
   warm-up. Seen only in Rust; the C# version did the same, so it has the same fix.
 - C# selects a word on a double click only in its code: the window class lacks
   `CS_DBLCLKS`, so Windows never reports one. The Rust version leaves it out.
+
+### The interface, stage 1
+
+Design: `docs/superpowers/specs/2026-12-24-ui-stage-1-design.md`. Done in both versions on
+branch `ui/stage-1`, 2026-12-24. No release has been made with it yet.
+
+- Options works without a mouse, its lists follow the wheel and show where they are, and its
+  fields and lists have a line one can see. Text has a contrast of 4.5:1 or more, lines and
+  signs 3:1 or more, in both themes with every accent.
+- Both windows fit the screen they open on and follow a change of its scaling. The Rust tests
+  look at every text that is drawn, at scalings from 100% to 300%: none is cut off without a
+  "..." that says so, and in Options only what the user wrote into a list is ever shortened.
+- Three things move: the marker of the pages and tabs in Options, "Copied" at the end of a
+  row, and a shortcut field that refuses a shortcut. Nothing moves when "Animation effects" is
+  off in Windows. Opening, typing and moving between rows are as instant as before.
+- Both versions were compared in both themes: 85 pictures of Options, 180 after keys, 68 of the
+  movements step by step, 73 at other scalings, 24 of the search window, 10 of the bars. All are
+  the same but the About page, which names the version and its memory, and one window that
+  stands half outside the screen. The same keys saved the same `settings.json`.
+- That was done with messages to renamed copies, on one screen at 100%. **Not tried by hand:**
+  a real second monitor, a screen that really has another scaling, a high contrast theme.
+- Not done, planned as stage 2: names and roles for screen readers.
+- Known: the wheel moves the search window's list three rows for each message, also for the
+  small ones a touchpad sends. The icons of file types are loaded for the scaling at the
+  start and look soft on a screen with another one.
 
 ---
 
