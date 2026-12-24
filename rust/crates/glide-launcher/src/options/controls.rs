@@ -16,7 +16,7 @@ use super::preview::{self, Preview, Side};
 use super::{Options, Target, scene};
 use crate::gdi::{Brush, Canvas, Fit, Font};
 use crate::layout::Mode;
-use crate::theme::{Theme, glyph};
+use crate::theme::{Theme, Touch, glyph};
 
 /// The label of a field takes this much of its row.
 pub(super) const LABEL_WIDTH: i32 = 230;
@@ -123,8 +123,8 @@ impl Painter<'_> {
     pub(super) fn draw(&mut self, number: usize, control: &Control) {
         let (it, theme, canvas, area) = (self.it, self.theme, self.canvas, control.area);
         let (fonts, colors) = (&it.fonts, &theme.palette);
-        let is_hovered = it.hover.get() == Some(Target::Control(number));
-        let quiet = if is_hovered { &theme.selection } else { &theme.raised };
+        let touch = it.touch(Target::Control(number));
+        let quiet = colors.shaded(colors.raised, touch);
 
         match &control.kind {
             Kind::Label(style, text) => {
@@ -138,7 +138,7 @@ impl Painter<'_> {
             }
             Kind::Panel(lines) => {
                 let edge = it.scale(1);
-                self.framed(area, it.scale(8), edge, &theme.border, &theme.raised);
+                self.framed(area, it.scale(8), edge, colors.border, colors.raised);
 
                 for &top in lines {
                     let line = Rect { top, bottom: top + edge, ..area };
@@ -149,49 +149,43 @@ impl Painter<'_> {
                 }
             }
             Kind::Check(text, switch) => {
-                let mark = self.mark(area);
-                let radius = it.scale(4);
+                let is_on = *switch(self.draft);
+                let mark = self.mark(area, it.scale(4), is_on, touch);
 
-                if *switch(self.draft) {
-                    canvas.rounded(mark, radius, &theme.accent);
+                if is_on {
                     self.text(&fonts.glyph_small, glyph::CHECK, mark, Fit::Center, colors.background);
-                } else {
-                    self.empty(mark, radius, is_hovered);
                 }
 
                 self.mark_text(text, area, mark);
             }
-            Kind::Theme(text, theme_of_row) => {
-                let mark = self.mark(area);
-                let radius = mark.width() / 2;
+            Kind::Theme(text, choice) => {
+                let is_on = self.draft.settings.theme == *choice;
+                let mark = self.mark(area, it.scale(18) / 2, is_on, touch);
 
-                if self.draft.settings.theme == *theme_of_row {
+                if is_on {
                     let dot = it.scale(6);
                     let edge = (mark.width() - dot) / 2;
-                    canvas.rounded(mark, radius, &theme.accent);
                     let dot = Rect::at(mark.left + edge, mark.top + edge, dot, dot);
                     canvas.rounded(dot, dot.width() / 2, &theme.background);
-                } else {
-                    self.empty(mark, radius, is_hovered);
                 }
 
                 self.mark_text(text, area, mark);
             }
-            Kind::Accents => self.accents(area),
+            Kind::Accents => self.accents(number, area),
             Kind::Button { text, is_primary, is_enabled, .. } => {
-                let color = match (is_primary, is_enabled) {
-                    (true, _) => colors.background,
-                    (false, true) => colors.ink,
-                    (false, false) => colors.placeholder,
+                let (ground, color) = match (is_primary, is_enabled) {
+                    (true, _) => (colors.shaded(colors.accent, touch), colors.background),
+                    (false, true) => (quiet, colors.ink),
+                    (false, false) => (quiet, colors.placeholder),
                 };
-                canvas.rounded(area, it.scale(5), if *is_primary { &theme.accent } else { quiet });
+                canvas.rounded(area, it.scale(5), &Brush::new(ground));
                 self.text(&fonts.body, text, area, Fit::Center, color);
             }
             Kind::Choice { label, choices, chosen, .. } => {
                 let field = self.field(label, area, 260);
                 let chosen = chosen(self.draft).min(choices.len() - 1);
                 let sign = it.scale(30);
-                canvas.rounded(field, it.scale(5), quiet);
+                self.boxed(field, touch);
                 let text = Rect {
                     left: field.left + it.scale(12),
                     top: area.top,
@@ -207,9 +201,9 @@ impl Painter<'_> {
                 let is_waiting = it.recording.get() == Some(number);
 
                 if is_waiting {
-                    self.framed(field, it.scale(5), it.scale(1), &theme.accent, &theme.accent_soft);
+                    self.framed(field, it.scale(5), it.scale(1), colors.accent, colors.accent_soft);
                 } else {
-                    canvas.rounded(field, it.scale(5), quiet);
+                    self.boxed(field, touch);
                 }
 
                 let text = Rect {
@@ -226,38 +220,40 @@ impl Painter<'_> {
                     self.text(&fonts.body, &name(self.draft), text, Fit::Left, colors.ink);
                 }
             }
-            Kind::Table(table) => self.table(area, table),
+            Kind::Table(table) => self.table(number, area, table),
             Kind::TextBox { label, label_area, window } => {
                 self.text(&fonts.body, label, *label_area, Fit::Left, colors.ink);
 
                 // The caret alone is easy to miss, so the frame says which box
                 // has the keyboard.
                 if it.focused_box.get() == *window {
-                    self.framed(area, it.scale(6), it.scale(2), &theme.accent, &theme.background);
+                    self.framed(area, it.scale(6), it.scale(2), colors.accent, colors.background);
                 } else {
-                    self.framed(area, it.scale(5), it.scale(1), &theme.border, &theme.background);
+                    self.boxed(area, Touch::None);
                 }
             }
-            Kind::Tabs => self.tabs(area),
+            Kind::Tabs => self.tabs(number, area),
             Kind::Preview(preview) => {
                 let grip = it.drag.get().map(|drag| drag.grip);
                 scene::draw(preview, &self.draft.settings, grip, canvas, theme, fonts);
             }
             Kind::Align(side, preview) => {
                 let is_lit = preview.is_at(&self.draft.settings, *side);
-                canvas.rounded(area, it.scale(5), if is_lit { &theme.accent_soft } else { quiet });
+                let ground = if is_lit { colors.shaded(colors.accent_soft, touch) } else { quiet };
+                canvas.rounded(area, it.scale(5), &Brush::new(ground));
                 self.align_sign(area, *side, is_lit);
             }
             Kind::UnderDialog => {
                 let is_lit = !self.draft.settings.layout.dialog_bar.inside;
 
                 if is_lit {
-                    self.framed(area, it.scale(5), it.scale(1), &theme.accent, &theme.accent_soft);
+                    let ground = colors.shaded(colors.accent_soft, touch);
+                    self.framed(area, it.scale(5), it.scale(1), colors.accent, ground);
                 } else {
-                    canvas.rounded(area, it.scale(5), quiet);
+                    canvas.rounded(area, it.scale(5), &Brush::new(quiet));
                 }
 
-                let color = if is_lit { colors.accent } else { colors.ink };
+                let color = if is_lit && touch == Touch::None { colors.accent } else { colors.ink };
                 self.text(&fonts.body, "Under the dialog", area, Fit::Center, color);
             }
             Kind::Size => {
@@ -273,21 +269,33 @@ impl Painter<'_> {
     }
 
     /// A rounded box with an outline, drawn as one box in another.
-    fn framed(&self, area: Rect, radius: i32, edge: i32, outline: &Brush, inside: &Brush) {
-        self.canvas.rounded(area, radius, outline);
-        self.canvas.rounded(area.inset(edge), (radius - edge).max(1), inside);
+    fn framed(&self, area: Rect, radius: i32, edge: i32, outline: u32, inside: u32) {
+        self.canvas.rounded(area, radius, &Brush::new(outline));
+        self.canvas.rounded(area.inset(edge), (radius - edge).max(1), &Brush::new(inside));
     }
 
-    /// Where the check mark or the dot of a row goes.
-    fn mark(&self, area: Rect) -> Rect {
+    /// The box of something to type in or to choose from. Its color is close to
+    /// that of what it lies on, so the line has to show where it is.
+    fn boxed(&self, area: Rect, touch: Touch) {
+        let (it, colors) = (self.it, &self.theme.palette);
+        self.framed(area, it.scale(5), it.scale(1), colors.dim, colors.shaded(colors.background, touch));
+    }
+
+    /// Draws the box or the circle at the start of a row, and returns where it
+    /// is.
+    fn mark(&self, area: Rect, radius: i32, is_on: bool, touch: Touch) -> Rect {
+        let colors = &self.theme.palette;
         let size = self.it.scale(18);
-        Rect::at(area.left, area.top + (area.height() - size) / 2, size, size)
-    }
+        let mark = Rect::at(area.left, area.top + (area.height() - size) / 2, size, size);
 
-    fn empty(&self, mark: Rect, radius: i32, is_hovered: bool) {
-        let dim = Brush::new(self.theme.palette.dim);
-        let outline = if is_hovered { &self.theme.accent } else { &dim };
-        self.framed(mark, radius, self.it.scale(1), outline, &self.theme.background);
+        if is_on {
+            self.canvas.rounded(mark, radius, &Brush::new(colors.shaded(colors.accent, touch)));
+        } else {
+            let outline = if touch == Touch::None { colors.dim } else { colors.accent };
+            self.framed(mark, radius, self.it.scale(1), outline, colors.shaded(colors.background, touch));
+        }
+
+        mark
     }
 
     fn mark_text(&self, text: &str, area: Rect, mark: Rect) {
@@ -311,7 +319,7 @@ impl Painter<'_> {
 
     /// The accents as circles, with a ring around the chosen one and its name
     /// after them.
-    fn accents(&self, area: Rect) {
+    fn accents(&self, control: usize, area: Rect) {
         let (it, theme, canvas) = (self.it, self.theme, self.canvas);
         let (size, step, start) = it.accent_places(area);
         let chosen = accent::find(&self.draft.settings.accent);
@@ -319,9 +327,16 @@ impl Painter<'_> {
         for (number, accent) in (0..).zip(&accent::ALL) {
             let circle = Rect::at(start + number * step, area.top + (area.height() - size) / 2, size, size);
 
-            if accent == chosen {
+            let ring = match it.touch(Target::Part(control, number as usize)) {
+                _ if accent == chosen => Some(theme.palette.ink),
+                Touch::None => None,
+                Touch::Hovered => Some(theme.palette.dim),
+                Touch::Pressed => Some(theme.palette.ink),
+            };
+
+            if let Some(color) = ring {
                 let (ring, gap) = (it.scale(5), it.scale(3));
-                canvas.rounded(circle.inset(-ring), size / 2 + ring, &Brush::new(theme.palette.ink));
+                canvas.rounded(circle.inset(-ring), size / 2 + ring, &Brush::new(color));
                 canvas.rounded(circle.inset(-gap), size / 2 + gap, &theme.surface);
             }
 
@@ -333,7 +348,7 @@ impl Painter<'_> {
         self.text(&it.fonts.body, chosen.label, Rect { left, ..area }, Fit::Left, theme.palette.dim);
     }
 
-    fn table(&mut self, area: Rect, table: &Table) {
+    fn table(&mut self, control: usize, area: Rect, table: &Table) {
         let (it, theme, canvas) = (self.it, self.theme, self.canvas);
         let colors = &theme.palette;
         let height = it.scale(28);
@@ -348,7 +363,7 @@ impl Painter<'_> {
             }
         };
 
-        canvas.rounded(area, it.scale(6), &theme.raised);
+        self.framed(area, it.scale(6), it.scale(1), colors.dim, colors.background);
         canvas.font(&it.fonts.small);
         line(area.top, table.columns.map(|(title, _)| title), [colors.dim; 3]);
 
@@ -362,10 +377,17 @@ impl Painter<'_> {
         let chosen = *(table.chosen)(self.draft);
 
         for (row, cells) in rows.iter().enumerate().skip(table.first(self.draft)).take(table.rows) {
-            if row == chosen {
+            let touch = it.touch(Target::Part(control, row));
+            let is_chosen = row == chosen;
+
+            if is_chosen || touch != Touch::None {
                 let edge = it.scale(4);
                 let row = Rect::at(area.left + edge, top, area.width() - 2 * edge, height);
-                canvas.rounded(row, it.scale(4), &theme.selection);
+                let ground = if is_chosen { colors.selection } else { colors.background };
+                canvas.rounded(row, it.scale(4), &Brush::new(colors.shaded(ground, touch)));
+            }
+
+            if is_chosen {
                 let sign = Rect {
                     left: area.left + it.scale(6),
                     top: top + it.scale(8),
@@ -375,32 +397,37 @@ impl Painter<'_> {
                 canvas.rounded(sign, it.scale(1), &theme.accent);
             }
 
-            line(top, cells.each_ref().map(String::as_str), [colors.ink, colors.dim, colors.dim]);
+            let faint = if touch == Touch::None { colors.dim } else { colors.ink };
+            line(top, cells.each_ref().map(String::as_str), [colors.ink, faint, faint]);
             top += height;
         }
 
         if rows.is_empty() {
             let area = Rect { left: area.left + it.scale(12), top, right: area.right, bottom: top + height };
-            canvas.text("Nothing yet. Add one below.", area, Fit::Left, colors.placeholder);
+            canvas.text("Nothing yet. Add one below.", area, Fit::Left, colors.dim);
         }
     }
 
-    fn tabs(&self, area: Rect) {
-        let (it, theme) = (self.it, self.theme);
-        self.framed(area, it.scale(8), it.scale(1), &theme.border, &theme.background);
+    fn tabs(&self, control: usize, area: Rect) {
+        let (it, colors) = (self.it, &self.theme.palette);
+        self.framed(area, it.scale(8), it.scale(1), colors.border, colors.background);
 
         for (number, (text, mode)) in (0..).zip(TABS) {
             let (edge, width) = it.tab_places(area);
             let tab = Rect { left: area.left + edge + number * width, ..area };
             let tab = Rect { right: tab.left + width, ..tab };
+            let touch = it.touch(Target::Part(control, number as usize));
+            let is_chosen = mode == self.draft.tab;
+            let is_lit = is_chosen || touch != Touch::None;
 
-            if mode == self.draft.tab {
-                let raised = Rect { top: tab.top + edge, bottom: tab.bottom - edge, ..tab };
-                self.canvas.rounded(raised, it.scale(6), &theme.raised);
-                self.text(&it.fonts.section, text, tab, Fit::Center, theme.palette.ink);
-            } else {
-                self.text(&it.fonts.body, text, tab, Fit::Center, theme.palette.dim);
+            if is_lit {
+                let back = Rect { top: tab.top + edge, bottom: tab.bottom - edge, ..tab };
+                let ground = if is_chosen { colors.raised } else { colors.background };
+                self.canvas.rounded(back, it.scale(6), &Brush::new(colors.shaded(ground, touch)));
             }
+
+            let font = if is_chosen { &it.fonts.section } else { &it.fonts.body };
+            self.text(font, text, tab, Fit::Center, if is_lit { colors.ink } else { colors.dim });
         }
     }
 
@@ -433,7 +460,32 @@ impl Painter<'_> {
 }
 
 impl Options {
-    pub(super) fn click(&self, number: usize, control: &Control, at: (i32, i32)) {
+    /// The row, tab or color at a place in a control that has several.
+    pub(super) fn part_at(&self, control: &Control, (x, y): (i32, i32)) -> Option<usize> {
+        let area = control.area;
+
+        match &control.kind {
+            Kind::Accents => {
+                let (_, step, start) = self.accent_places(area);
+                let number = (x - start + self.scale(6)).div_euclid(step);
+                usize::try_from(number).ok().filter(|&number| number < accent::ALL.len())
+            }
+            Kind::Table(table) => {
+                let height = self.scale(28);
+                let row = usize::try_from(y - area.top - height - self.scale(2)).ok()? / height as usize;
+                let mut draft = self.draft.borrow_mut();
+                let count = (table.cells)(&mut draft).len();
+                (row < table.rows).then(|| table.first(&mut draft) + row).filter(|&row| row < count)
+            }
+            Kind::Tabs => {
+                let (edge, width) = self.tab_places(area);
+                Some(((x - area.left - edge) / width.max(1)).clamp(0, TABS.len() as i32 - 1) as usize)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn click(&self, number: usize, control: &Control, part: Option<usize>) {
         let area = control.area;
 
         match &control.kind {
@@ -447,12 +499,7 @@ impl Options {
                 self.apply_theme();
             }
             Kind::Accents => {
-                let (_, step, start) = self.accent_places(area);
-                let edge = self.scale(6);
-                let number = (at.0 - start + edge).div_euclid(step);
-
-                if let Some(accent) = usize::try_from(number).ok().and_then(|number| accent::ALL.get(number))
-                {
+                if let Some(accent) = part.and_then(|part| accent::ALL.get(part)) {
                     self.draft.borrow_mut().settings.accent = accent.name.to_owned();
                     self.apply_theme();
                 }
@@ -469,27 +516,20 @@ impl Options {
             }
             Kind::Shortcut { .. } => self.recording.set(Some(number)),
             Kind::Table(table) => {
-                let height = self.scale(28);
-                let offset = at.1 - area.top - height - self.scale(2);
-                let mut draft = self.draft.borrow_mut();
-                let count = (table.cells)(&mut draft).len();
-                let Ok(offset) = usize::try_from(offset) else {
+                let Some(row) = part else {
                     return;
                 };
-                let row = table.first(&mut draft) + offset / height as usize;
 
-                if row < count && row != *(table.chosen)(&mut draft) {
-                    *(table.chosen)(&mut draft) = row;
-                    drop(draft);
+                if std::mem::replace((table.chosen)(&mut self.draft.borrow_mut()), row) != row {
                     self.build();
                 }
             }
             Kind::Tabs => {
-                let (edge, width) = self.tab_places(area);
-                let number = ((at.0 - area.left - edge) / width.max(1)).clamp(0, TABS.len() as i32 - 1);
-                let mode = TABS[number as usize].1;
+                let Some((_, mode)) = part.and_then(|part| TABS.get(part)) else {
+                    return;
+                };
 
-                if std::mem::replace(&mut self.draft.borrow_mut().tab, mode) != mode {
+                if std::mem::replace(&mut self.draft.borrow_mut().tab, *mode) != *mode {
                     self.build();
                 }
             }

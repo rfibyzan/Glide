@@ -52,11 +52,14 @@ internal sealed unsafe partial class SettingsWindow
     private Page _page = Page.General;
     private readonly List<Control> _controls = [];
     private readonly Dictionary<IntPtr, Action<string>> _edits = [];
-    private Control? _hover;
+    private Target? _hover;
+
+    // Where the button of the mouse went down. It counts as a click when it
+    // comes up there too.
+    private Target? _pressed;
     private HotkeyField? _recording;
     private string? _status;
     private bool _statusIsError;
-    private TitleButton _titleHover;
     private bool _trackingMouse;
 
     private int _filterIndex;
@@ -73,11 +76,8 @@ internal sealed unsafe partial class SettingsWindow
     private IntPtr _brushSurface;
     private IntPtr _brushDim;
     private IntPtr _brushRaised;
-    private IntPtr _brushSelection;
     private IntPtr _brushBorder;
     private IntPtr _brushAccent;
-    private IntPtr _brushAccentSoft;
-    private IntPtr _brushClose;
     private IntPtr _logo;
 
     private IntPtr _backDc;
@@ -105,6 +105,19 @@ internal sealed unsafe partial class SettingsWindow
         None,
         Minimize,
         Close,
+    }
+
+    /// <summary>
+    /// What is under the pointer: a button of the title bar, a page, a control,
+    /// or a part of one that has several places to click.
+    /// </summary>
+    private readonly record struct Target(TitleButton Button, int Page, Control? Control, int Part)
+    {
+        public static Target Of(TitleButton button) => new(button, -1, null, -1);
+
+        public static Target Of(int page) => new(TitleButton.None, page, null, -1);
+
+        public static Target Of(Control control, int part) => new(TitleButton.None, -1, control, part);
     }
 
     private static readonly (Page Page, string Glyph, string Label)[] Pages =
@@ -228,16 +241,13 @@ internal sealed unsafe partial class SettingsWindow
         _brushSurface = Brush(_palette.Surface);
         _brushDim = Brush(_palette.Dim);
         _brushRaised = Brush(_palette.Raised);
-        _brushSelection = Brush(_palette.Selection);
         _brushBorder = Brush(_palette.Border);
         _brushAccent = Brush(_palette.Accent);
-        _brushAccentSoft = Brush(_palette.AccentSoft);
-        _brushClose = Brush(0xC42B1C);
     }
 
     private void DeleteBrushes()
     {
-        foreach (IntPtr brush in new[] { _brushBackground, _brushSurface, _brushRaised, _brushSelection, _brushBorder, _brushAccent, _brushAccentSoft, _brushClose, _brushDim })
+        foreach (IntPtr brush in new[] { _brushBackground, _brushSurface, _brushRaised, _brushBorder, _brushAccent, _brushDim })
         {
             if (brush != IntPtr.Zero)
             {
@@ -334,7 +344,7 @@ internal sealed unsafe partial class SettingsWindow
 
             case NativeMethods.WmMouseLeave:
                 _trackingMouse = false;
-                SetHover(null, TitleButton.None);
+                SetHover(null);
                 return IntPtr.Zero;
 
             case NativeMethods.WmLButtonDown:
@@ -342,16 +352,12 @@ internal sealed unsafe partial class SettingsWindow
                 return IntPtr.Zero;
 
             case NativeMethods.WmLButtonUp:
-                if (!OnRelease())
-                {
-                    OnClick(X(lParam), Y(lParam));
-                }
-
+                OnRelease(X(lParam), Y(lParam));
                 return IntPtr.Zero;
 
-            case WmCaptureChanged when _pressed is not null && lParam != _hwnd:
-                _pressed.Release();
-                _pressed = null;
+            case WmCaptureChanged when lParam != _hwnd:
+                // The button comes up in another window, or not at all.
+                LetGo();
                 NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
                 return IntPtr.Zero;
 
@@ -973,22 +979,32 @@ internal sealed unsafe partial class SettingsWindow
             _trackingMouse = true;
         }
 
-        SetHover(ControlAt(x, y), TitleButtonAt(x, y));
+        SetHover(TargetAt(x, y));
     }
 
-    private void SetHover(Control? control, TitleButton button)
+    private void SetHover(Target? target)
     {
-        if (control != _hover || button != _titleHover)
+        if (target != _hover)
         {
-            _hover = control;
-            _titleHover = button;
+            _hover = target;
             NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
         }
     }
 
-    private void OnClick(int x, int y)
+    /// <summary>What the pointer does with a thing. While the button is down on one, the others do not answer.</summary>
+    private Touch TouchOf(Target target)
     {
-        switch (TitleButtonAt(x, y))
+        if (_hover != target)
+        {
+            return Touch.None;
+        }
+
+        return _pressed is null ? Touch.Hovered : _pressed == target ? Touch.Pressed : Touch.None;
+    }
+
+    private void OnClick(Target target)
+    {
+        switch (target.Button)
         {
             case TitleButton.Close:
                 Close();
@@ -998,28 +1014,37 @@ internal sealed unsafe partial class SettingsWindow
                 return;
         }
 
-        int index = NavIndexAt(x, y);
-        if (index >= 0)
+        if (target.Page >= 0)
         {
-            _page = Pages[index].Page;
+            _page = Pages[target.Page].Page;
             _status = null;
             BuildPage();
             return;
         }
 
-        Control? control = ControlAt(x, y);
-        if (control is not HotkeyField)
+        target.Control?.Click(target.Part);
+    }
+
+    private Target? TargetAt(int x, int y)
+    {
+        // The pointer may be let go of anywhere.
+        NativeMethods.GetClientRect(_hwnd, out NativeMethods.Rect client);
+        if (!Contains(client, x, y))
         {
-            _recording = null;
+            return null;
         }
 
-        NativeMethods.SetFocus(_hwnd);
-        control?.Click(x, y);
-
-        if (_hwnd != IntPtr.Zero)
+        if (TitleButtonAt(x, y) is var button and not TitleButton.None)
         {
-            NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+            return Target.Of(button);
         }
+
+        if (NavIndexAt(x, y) is var page and >= 0)
+        {
+            return Target.Of(page);
+        }
+
+        return ControlAt(x, y) is Control control ? Target.Of(control, control.PartAt(x, y)) : null;
     }
 
     /// <summary>Records a shortcut while a hotkey field is waiting for one.</summary>
@@ -1164,7 +1189,7 @@ internal sealed unsafe partial class SettingsWindow
         if (_status is not null)
         {
             NativeMethods.SelectObject(dc, _fontSmall);
-            SetColor(dc, _statusIsError ? 0xF87171 : _palette.Accent);
+            SetColor(dc, _statusIsError ? _palette.Warning : _palette.Accent);
             var rect = Rect(ContentLeft, footerTop + Scale(6), client.Width - Scale(350), client.Height - Scale(6));
             NativeMethods.DrawTextW(dc, _status, _status.Length, ref rect, NativeMethods.DtLeft | DtWordBreak | NativeMethods.DtNoPrefix);
         }
@@ -1188,19 +1213,23 @@ internal sealed unsafe partial class SettingsWindow
         DrawText(dc, "Glide Options", Scale(40), 0, width / 2, height);
 
         int buttonWidth = Scale(46);
-        PaintTitleButton(dc, width - buttonWidth, buttonWidth, height, "", _titleHover == TitleButton.Close, close: true);
-        PaintTitleButton(dc, width - (2 * buttonWidth), buttonWidth, height, "", _titleHover == TitleButton.Minimize, close: false);
+        PaintTitleButton(dc, width - buttonWidth, buttonWidth, height, "", TitleButton.Close);
+        PaintTitleButton(dc, width - (2 * buttonWidth), buttonWidth, height, "", TitleButton.Minimize);
     }
 
-    private void PaintTitleButton(IntPtr dc, int left, int width, int height, string glyph, bool hover, bool close)
+    private void PaintTitleButton(IntPtr dc, int left, int width, int height, string glyph, TitleButton button)
     {
-        if (hover)
+        const int CloseRed = 0xC42B1C;
+        (int ground, int color) = (button, TouchOf(Target.Of(button))) switch
         {
-            Fill(dc, left, 0, left + width, height, close ? _brushClose : _brushSelection);
-        }
+            (TitleButton.Close, Touch.Hovered) => (CloseRed, 0xFFFFFF),
+            (TitleButton.Close, Touch.Pressed) => (AccentPresets.Mix(0xFFFFFF, CloseRed, 0.1), 0xFFFFFF),
+            (_, Touch touch) => (_palette.Shaded(_palette.Background, touch), _palette.Ink),
+        };
 
+        FillBox(dc, left, 0, left + width, height, ground);
         NativeMethods.SelectObject(dc, _fontGlyphSmall);
-        SetColor(dc, hover && close ? 0xFFFFFF : _palette.Ink);
+        SetColor(dc, color);
         DrawCentered(dc, glyph, left, 0, left + width, height);
     }
 
@@ -1212,12 +1241,19 @@ internal sealed unsafe partial class SettingsWindow
         for (int i = 0; i < Pages.Length; i++, top += itemHeight)
         {
             bool selected = Pages[i].Page == _page;
+            Touch touch = TouchOf(Target.Of(i));
+            bool lit = selected || touch != Touch.None;
             int left = Scale(8);
             int right = Scale(SidebarWidth) - Scale(8);
 
+            if (lit)
+            {
+                int ground = _palette.Shaded(selected ? _palette.Selection : _palette.Background, touch);
+                FillRoundedBox(dc, left, top + Scale(2), right, top + itemHeight - Scale(2), Scale(6), ground);
+            }
+
             if (selected)
             {
-                UiNative.FillRounded(dc, left, top + Scale(2), right, top + itemHeight - Scale(2), Scale(6), _brushSelection);
                 UiNative.FillRounded(dc, left, top + Scale(11), left + Scale(3), top + itemHeight - Scale(11), Scale(2), _brushAccent);
             }
 
@@ -1226,7 +1262,7 @@ internal sealed unsafe partial class SettingsWindow
             DrawCentered(dc, Pages[i].Glyph, left + Scale(10), top, left + Scale(32), top + itemHeight);
 
             NativeMethods.SelectObject(dc, _fontBody);
-            SetColor(dc, selected ? _palette.Ink : _palette.Dim);
+            SetColor(dc, lit ? _palette.Ink : _palette.Dim);
             DrawText(dc, Pages[i].Label, left + Scale(42), top, right, top + itemHeight);
         }
     }
@@ -1388,14 +1424,31 @@ internal sealed unsafe partial class SettingsWindow
 
         public virtual bool Enabled => true;
 
-        protected bool Hovered => Owner._hover == this;
+        protected Touch TouchOf(int part = -1) => Owner.TouchOf(Target.Of(this, part));
 
         public abstract void Paint(IntPtr dc);
 
-        public virtual void Click(int x, int y)
+        /// <summary>The row, tab or color at a place in a control that has several; otherwise -1.</summary>
+        public virtual int PartAt(int x, int y) => -1;
+
+        public virtual void Click(int part)
         {
         }
     }
+
+    /// <summary>A rounded box with an outline, drawn as one box in another.</summary>
+    private static void Framed(IntPtr dc, int left, int top, int right, int bottom, int radius, int edge, int outline, int inside)
+    {
+        FillRoundedBox(dc, left, top, right, bottom, radius, outline);
+        FillRoundedBox(dc, left + edge, top + edge, right - edge, bottom - edge, Math.Max(1, radius - edge), inside);
+    }
+
+    /// <summary>
+    /// The box of something to type in or to choose from. Its color is close to
+    /// that of what it lies on, so the line has to show where it is.
+    /// </summary>
+    private void Boxed(IntPtr dc, int left, int top, int right, int bottom, Touch touch) =>
+        Framed(dc, left, top, right, bottom, Scale(5), Scale(1), _palette.Dim, _palette.Shaded(_palette.Background, touch));
 
     private sealed class Label(SettingsWindow owner, string text, IntPtr font, int color, bool wrap) : Control(owner)
     {
@@ -1420,10 +1473,12 @@ internal sealed unsafe partial class SettingsWindow
             int size = Owner.Scale(18);
             int top = Bounds.Top + ((Bounds.Bottom - Bounds.Top - size) / 2);
             int radius = radio ? size / 2 : Owner.Scale(4);
+            Palette colors = Owner._palette;
+            Touch touch = TouchOf();
 
             if (get())
             {
-                UiNative.FillRounded(dc, Bounds.Left, top, Bounds.Left + size, top + size, radius, Owner._brushAccent);
+                FillRoundedBox(dc, Bounds.Left, top, Bounds.Left + size, top + size, radius, colors.Shaded(colors.Accent, touch));
 
                 if (radio)
                 {
@@ -1441,9 +1496,8 @@ internal sealed unsafe partial class SettingsWindow
             }
             else
             {
-                int inset = Owner.Scale(1);
-                UiNative.FillRounded(dc, Bounds.Left, top, Bounds.Left + size, top + size, radius, Hovered ? Owner._brushAccent : Owner._brushDim);
-                UiNative.FillRounded(dc, Bounds.Left + inset, top + inset, Bounds.Left + size - inset, top + size - inset, Math.Max(1, radius - inset), Owner._brushBackground);
+                int outline = touch == Touch.None ? colors.Dim : colors.Accent;
+                Framed(dc, Bounds.Left, top, Bounds.Left + size, top + size, radius, Owner.Scale(1), outline, colors.Shaded(colors.Background, touch));
             }
 
             NativeMethods.SelectObject(dc, Owner._fontBody);
@@ -1451,7 +1505,7 @@ internal sealed unsafe partial class SettingsWindow
             DrawText(dc, text, Bounds.Left + size + Owner.Scale(10), Bounds.Top, Bounds.Right, Bounds.Bottom);
         }
 
-        public override void Click(int x, int y)
+        public override void Click(int part)
         {
             set(radio || !get());
         }
@@ -1465,15 +1519,15 @@ internal sealed unsafe partial class SettingsWindow
 
         public override void Paint(IntPtr dc)
         {
-            IntPtr fill = primary ? Owner._brushAccent : Hovered && IsEnabled ? Owner._brushSelection : Owner._brushRaised;
-            UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), fill);
+            int ground = Owner._palette.Shaded(primary ? Owner._palette.Accent : Owner._palette.Raised, TouchOf());
+            FillRoundedBox(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), ground);
 
             NativeMethods.SelectObject(dc, Owner._fontBody);
             SetColor(dc, primary ? Owner._palette.OnAccent : IsEnabled ? Owner._palette.Ink : Owner._palette.Placeholder);
             DrawCentered(dc, text, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom);
         }
 
-        public override void Click(int x, int y) => click();
+        public override void Click(int part) => click();
     }
 
     /// <summary>
@@ -1494,7 +1548,6 @@ internal sealed unsafe partial class SettingsWindow
             int top = Bounds.Top + ((Bounds.Bottom - Bounds.Top - Size) / 2);
             int ring = Owner.Scale(5);
             int gap = Owner.Scale(3);
-            IntPtr ink = NativeMethods.CreateSolidBrush(Palette.ToColorRef(Owner._palette.Ink));
             string label = string.Empty;
 
             for (int i = 0; i < AccentPresets.All.Count; i++)
@@ -1502,10 +1555,18 @@ internal sealed unsafe partial class SettingsWindow
                 AccentPreset preset = AccentPresets.All[i];
                 int left = Left + (i * Pitch);
 
-                if (preset.Name == current)
+                bool chosen = preset.Name == current;
+                Touch touch = TouchOf(i);
+
+                if (chosen)
                 {
                     label = preset.Label;
-                    UiNative.FillRounded(dc, left - ring, top - ring, left + Size + ring, top + Size + ring, (Size / 2) + ring, ink);
+                }
+
+                if (chosen || touch != Touch.None)
+                {
+                    int color = chosen || touch == Touch.Pressed ? Owner._palette.Ink : Owner._palette.Dim;
+                    FillRoundedBox(dc, left - ring, top - ring, left + Size + ring, top + Size + ring, (Size / 2) + ring, color);
                     UiNative.FillRounded(dc, left - gap, top - gap, left + Size + gap, top + Size + gap, (Size / 2) + gap, Owner._brushSurface);
                 }
 
@@ -1514,20 +1575,23 @@ internal sealed unsafe partial class SettingsWindow
                 NativeMethods.DeleteObject(fill);
             }
 
-            NativeMethods.DeleteObject(ink);
-
             NativeMethods.SelectObject(dc, Owner._fontBody);
             SetColor(dc, Owner._palette.Dim);
             int textLeft = Left + (AccentPresets.All.Count * Pitch) + Owner.Scale(6);
             DrawText(dc, label, textLeft, Bounds.Top, Bounds.Right, Bounds.Bottom);
         }
 
-        public override void Click(int x, int y)
+        public override int PartAt(int x, int y)
         {
-            int index = (x - Left + (Owner.Scale(12) / 2)) / Pitch;
-            if (x >= Left - Owner.Scale(6) && index >= 0 && index < AccentPresets.All.Count)
+            int offset = x - Left + Owner.Scale(6);
+            return offset >= 0 && offset / Pitch < AccentPresets.All.Count ? offset / Pitch : -1;
+        }
+
+        public override void Click(int part)
+        {
+            if (part >= 0)
             {
-                set(AccentPresets.All[index].Name);
+                set(AccentPresets.All[part].Name);
             }
         }
     }
@@ -1542,7 +1606,7 @@ internal sealed unsafe partial class SettingsWindow
             DrawText(dc, label, Bounds.Left, Bounds.Top, boxLeft - Owner.Scale(12), Bounds.Bottom);
 
             int right = Math.Min(Bounds.Right, boxLeft + Owner.Scale(260));
-            UiNative.FillRounded(dc, boxLeft, Bounds.Top + Owner.Scale(2), right, Bounds.Bottom - Owner.Scale(2), Owner.Scale(5), Hovered ? Owner._brushSelection : Owner._brushRaised);
+            Owner.Boxed(dc, boxLeft, Bounds.Top + Owner.Scale(2), right, Bounds.Bottom - Owner.Scale(2), TouchOf());
             int index = Math.Clamp(get(), 0, options.Length - 1);
             DrawText(dc, options[index], boxLeft + Owner.Scale(12), Bounds.Top, right - Owner.Scale(30), Bounds.Bottom);
 
@@ -1551,7 +1615,7 @@ internal sealed unsafe partial class SettingsWindow
             DrawCentered(dc, "", right - Owner.Scale(30), Bounds.Top, right - Owner.Scale(6), Bounds.Bottom);
         }
 
-        public override void Click(int x, int y)
+        public override void Click(int part)
         {
             IntPtr menu = NativeMethods.CreatePopupMenu();
             for (int i = 0; i < options.Length; i++)
@@ -1590,13 +1654,11 @@ internal sealed unsafe partial class SettingsWindow
 
             if (recording)
             {
-                int inset = Owner.Scale(1);
-                UiNative.FillRounded(dc, boxLeft, top, right, bottom, Owner.Scale(5), Owner._brushAccent);
-                UiNative.FillRounded(dc, boxLeft + inset, top + inset, right - inset, bottom - inset, Owner.Scale(4), Owner._brushAccentSoft);
+                Framed(dc, boxLeft, top, right, bottom, Owner.Scale(5), Owner.Scale(1), Owner._palette.Accent, Owner._palette.AccentSoft);
             }
             else
             {
-                UiNative.FillRounded(dc, boxLeft, top, right, bottom, Owner.Scale(5), Hovered ? Owner._brushSelection : Owner._brushRaised);
+                Owner.Boxed(dc, boxLeft, top, right, bottom, TouchOf());
             }
 
             SetColor(dc, recording ? Owner._palette.Accent : Owner._palette.Ink);
@@ -1604,7 +1666,7 @@ internal sealed unsafe partial class SettingsWindow
             DrawText(dc, text, boxLeft + Owner.Scale(12), Bounds.Top, right - Owner.Scale(8), Bounds.Bottom);
         }
 
-        public override void Click(int x, int y)
+        public override void Click(int part)
         {
             Owner._recording = this;
         }
@@ -1626,7 +1688,8 @@ internal sealed unsafe partial class SettingsWindow
 
         public override void Paint(IntPtr dc)
         {
-            UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(6), Owner._brushRaised);
+            Palette colors = Owner._palette;
+            Framed(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(6), Owner.Scale(1), colors.Dim, colors.Background);
 
             int width = Bounds.Right - Bounds.Left - Owner.Scale(16);
             int top = Bounds.Top;
@@ -1649,9 +1712,17 @@ internal sealed unsafe partial class SettingsWindow
 
             for (int row = first; row < Math.Min(count, first + rows); row++, top += RowHeight)
             {
-                if (row == selected())
+                bool chosen = row == selected();
+                Touch touch = TouchOf(row);
+
+                if (chosen || touch != Touch.None)
                 {
-                    UiNative.FillRounded(dc, Bounds.Left + Owner.Scale(4), top, Bounds.Right - Owner.Scale(4), top + RowHeight, Owner.Scale(4), Owner._brushSelection);
+                    int ground = colors.Shaded(chosen ? colors.Selection : colors.Background, touch);
+                    FillRoundedBox(dc, Bounds.Left + Owner.Scale(4), top, Bounds.Right - Owner.Scale(4), top + RowHeight, Owner.Scale(4), ground);
+                }
+
+                if (chosen)
+                {
                     UiNative.FillRounded(dc, Bounds.Left + Owner.Scale(6), top + Owner.Scale(8), Bounds.Left + Owner.Scale(9), top + RowHeight - Owner.Scale(8), Owner.Scale(1), Owner._brushAccent);
                 }
 
@@ -1659,7 +1730,7 @@ internal sealed unsafe partial class SettingsWindow
                 for (int column = 0; column < columns.Length; column++)
                 {
                     int columnWidth = (int)(width * columns[column].Share);
-                    SetColor(dc, column == 0 ? Owner._palette.Ink : Owner._palette.Dim);
+                    SetColor(dc, column == 0 || touch != Touch.None ? colors.Ink : colors.Dim);
                     DrawText(dc, cell(row, column), x, top, x + columnWidth - Owner.Scale(8), top + RowHeight);
                     x += columnWidth;
                 }
@@ -1667,29 +1738,28 @@ internal sealed unsafe partial class SettingsWindow
 
             if (count == 0)
             {
-                SetColor(dc, Owner._palette.Placeholder);
+                SetColor(dc, colors.Dim);
                 DrawText(dc, "Nothing yet. Add one below.", Bounds.Left + Owner.Scale(12), top, Bounds.Right, top + RowHeight);
             }
         }
 
-        public override void Click(int x, int y)
+        public override int PartAt(int x, int y)
         {
             int offset = y - Bounds.Top - RowHeight - Owner.Scale(2);
-            if (offset < 0)
-            {
-                return;
-            }
-
             int row = First + (offset / RowHeight);
-            if (row < count && row != selected())
+            return offset >= 0 && offset / RowHeight < rows && row < count ? row : -1;
+        }
+
+        public override void Click(int part)
+        {
+            if (part >= 0 && part != selected())
             {
-                select(row);
+                select(part);
                 Owner.BuildPage();
             }
         }
     }
 
-    /// <summary>The label and the rounded frame drawn behind a native text box.</summary>
     /// <summary>The panel behind a run of check, radio and text rows.</summary>
     private sealed class Group(SettingsWindow owner) : Control(owner)
     {
@@ -1711,6 +1781,7 @@ internal sealed unsafe partial class SettingsWindow
         }
     }
 
+    /// <summary>The label and the rounded frame drawn behind a native text box.</summary>
     private sealed class TextFrame(SettingsWindow owner, string label, int boxLeft, int boxTop) : Control(owner)
     {
         /// <summary>The edit control drawn inside the box; its focus lights the ring.</summary>
@@ -1738,14 +1809,11 @@ internal sealed unsafe partial class SettingsWindow
             // sign of focus a native edit gives here otherwise is its caret.
             if (Edit != IntPtr.Zero && Edit == Owner._focusedEdit)
             {
-                int ring = Owner.Scale(2);
-                UiNative.FillRounded(dc, boxLeft, boxTopEdge, Bounds.Right, boxBottom, Owner.Scale(6), Owner._brushAccent);
-                UiNative.FillRounded(dc, boxLeft + ring, boxTopEdge + ring, Bounds.Right - ring, boxBottom - ring, Owner.Scale(4), Owner._brushBackground);
+                Framed(dc, boxLeft, boxTopEdge, Bounds.Right, boxBottom, Owner.Scale(6), Owner.Scale(2), Owner._palette.Accent, Owner._palette.Background);
                 return;
             }
 
-            UiNative.FillRounded(dc, boxLeft, boxTopEdge, Bounds.Right, boxBottom, Owner.Scale(5), Owner._brushBorder);
-            UiNative.FillRounded(dc, boxLeft + Owner.Scale(1), boxTopEdge + Owner.Scale(1), Bounds.Right - Owner.Scale(1), boxBottom - Owner.Scale(1), Owner.Scale(4), Owner._brushBackground);
+            Owner.Boxed(dc, boxLeft, boxTopEdge, Bounds.Right, boxBottom, Touch.None);
         }
     }
 

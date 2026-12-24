@@ -18,7 +18,7 @@ internal sealed unsafe partial class SettingsWindow
     private const uint WmCaptureChanged = 0x0215;
 
     // The picture being dragged, between button down and up.
-    private LayoutPreview? _pressed;
+    private LayoutPreview? _dragged;
 
     private enum AlignGlyph
     {
@@ -30,42 +30,57 @@ internal sealed unsafe partial class SettingsWindow
         Bottom,
     }
 
-    private bool OnPress(int x, int y)
+    private void OnPress(int x, int y)
     {
-        if (ControlAt(x, y) is LayoutPreview preview && preview.Press(x, y))
-        {
-            _pressed = preview;
-            NativeMethods.SetCapture(_hwnd);
-            return true;
-        }
+        Target? target = TargetAt(x, y);
+        _dragged = target?.Control is LayoutPreview preview && preview.Press(x, y) ? preview : null;
+        _pressed = _dragged is null ? target : null;
+        _hover = target;
+        _recording = null;
 
-        return false;
+        // Takes the keyboard away from a text box.
+        NativeMethods.SetFocus(_hwnd);
+        NativeMethods.SetCapture(_hwnd);
+        NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
 
     private bool OnDrag(int x, int y)
     {
-        if (_pressed is null)
+        if (_dragged is null)
         {
             return false;
         }
 
-        _pressed.Drag(x, y);
+        _dragged.Drag(x, y);
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
         return true;
     }
 
-    private bool OnRelease()
+    private void OnRelease(int x, int y)
     {
-        if (_pressed is null)
+        Target? pressed = _pressed;
+        LetGo();
+        NativeMethods.ReleaseCapture();
+
+        if (pressed is Target target && target == TargetAt(x, y))
         {
-            return false;
+            OnClick(target);
         }
 
-        _pressed.Release();
+        // The click may have closed the window, or put something else under the
+        // pointer.
+        if (_hwnd != IntPtr.Zero)
+        {
+            _hover = TargetAt(x, y);
+            NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+        }
+    }
+
+    private void LetGo()
+    {
+        _dragged?.Release();
+        _dragged = null;
         _pressed = null;
-        NativeMethods.ReleaseCapture();
-        NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
-        return true;
     }
 
     /// <summary>The resize and move pointers over the picture's window.</summary>
@@ -74,7 +89,7 @@ internal sealed unsafe partial class SettingsWindow
         NativeMethods.GetCursorPos(out NativeMethods.Point point);
         ScreenToClient(_hwnd, ref point);
 
-        LayoutPreview? preview = _pressed ?? ControlAt(point.X, point.Y) as LayoutPreview;
+        LayoutPreview? preview = _dragged ?? ControlAt(point.X, point.Y) as LayoutPreview;
         int cursor = preview?.CursorAt(point.X, point.Y) ?? 0;
         if (cursor == 0)
         {
@@ -120,24 +135,29 @@ internal sealed unsafe partial class SettingsWindow
                 int left = Bounds.Left + Pad + (i * SegmentWidth);
                 int right = left + SegmentWidth;
                 bool selected = i == get();
+                Touch touch = TouchOf(i);
+                bool lit = selected || touch != Touch.None;
 
-                if (selected)
+                if (lit)
                 {
-                    UiNative.FillRounded(dc, left, Bounds.Top + Pad, right, Bounds.Bottom - Pad, Owner.Scale(6), Owner._brushRaised);
+                    int ground = Owner._palette.Shaded(selected ? Owner._palette.Raised : Owner._palette.Background, touch);
+                    FillRoundedBox(dc, left, Bounds.Top + Pad, right, Bounds.Bottom - Pad, Owner.Scale(6), ground);
                 }
 
                 NativeMethods.SelectObject(dc, selected ? Owner._fontSection : Owner._fontBody);
-                SetColor(dc, selected ? Owner._palette.Ink : Owner._palette.Dim);
+                SetColor(dc, lit ? Owner._palette.Ink : Owner._palette.Dim);
                 DrawCentered(dc, labels[i], left, Bounds.Top, right, Bounds.Bottom);
             }
         }
 
-        public override void Click(int x, int y)
+        public override int PartAt(int x, int y) =>
+            Math.Clamp((x - Bounds.Left - Pad) / Math.Max(1, SegmentWidth), 0, labels.Length - 1);
+
+        public override void Click(int part)
         {
-            int index = Math.Clamp((x - Bounds.Left - Pad) / Math.Max(1, SegmentWidth), 0, labels.Length - 1);
-            if (index != get())
+            if (part >= 0 && part != get())
             {
-                set(index);
+                set(part);
             }
         }
     }
@@ -148,7 +168,8 @@ internal sealed unsafe partial class SettingsWindow
         public override void Paint(IntPtr dc)
         {
             bool on = active();
-            UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), on ? Owner._brushAccentSoft : Hovered ? Owner._brushSelection : Owner._brushRaised);
+            int ground = Owner._palette.Shaded(on ? Owner._palette.AccentSoft : Owner._palette.Raised, TouchOf());
+            FillRoundedBox(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), ground);
 
             // A 16-unit icon: the edge as a thin line, two bars against it.
             int unit = Math.Max(1, Owner.Scale(16)) ;
@@ -195,7 +216,7 @@ internal sealed unsafe partial class SettingsWindow
             }
         }
 
-        public override void Click(int x, int y) => click();
+        public override void Click(int part) => click();
     }
 
     /// <summary>A button that stays lit while its setting is on.</summary>
@@ -204,23 +225,24 @@ internal sealed unsafe partial class SettingsWindow
         public override void Paint(IntPtr dc)
         {
             bool lit = on();
+            Palette colors = Owner._palette;
+            Touch touch = TouchOf();
+
             if (lit)
             {
-                int edge = Owner.Scale(1);
-                UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), Owner._brushAccent);
-                UiNative.FillRounded(dc, Bounds.Left + edge, Bounds.Top + edge, Bounds.Right - edge, Bounds.Bottom - edge, Owner.Scale(4), Owner._brushAccentSoft);
+                Framed(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), Owner.Scale(1), colors.Accent, colors.Shaded(colors.AccentSoft, touch));
             }
             else
             {
-                UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), Hovered ? Owner._brushSelection : Owner._brushRaised);
+                FillRoundedBox(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), colors.Shaded(colors.Raised, touch));
             }
 
             NativeMethods.SelectObject(dc, Owner._fontBody);
-            SetColor(dc, lit ? Owner._palette.Accent : Owner._palette.Ink);
+            SetColor(dc, lit && touch == Touch.None ? colors.Accent : colors.Ink);
             DrawCentered(dc, text, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom);
         }
 
-        public override void Click(int x, int y) => flip();
+        public override void Click(int part) => flip();
     }
 
     /// <summary>A line of small text, right-aligned, read again at every paint.</summary>

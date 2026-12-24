@@ -17,6 +17,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Once;
 
+use glide_core::accent;
 use glide_core::placement::Rect;
 use glide_core::settings::Settings;
 use glide_core::shortcut::Shortcut;
@@ -54,7 +55,7 @@ use crate::gdi::{self, Brush, Canvas, Fit, Font, Picture};
 use crate::input::is_held;
 use crate::launcher::{self, point};
 use crate::layout::{pointer_position, work_area};
-use crate::theme::{Faces, NORMAL, Palette, SEMIBOLD, Theme, glyph};
+use crate::theme::{Faces, NORMAL, Palette, SEMIBOLD, Theme, Touch, glyph};
 
 const CLASS: PCWSTR = w!("Glide.Options");
 
@@ -67,7 +68,6 @@ const PAGE_ROW: i32 = 38;
 const FOOTER: i32 = 60;
 const PADDING: i32 = 28;
 
-const WARNING: u32 = 0xF87171;
 const CLOSE_RED: u32 = 0xC42B1C;
 
 /// What is under the pointer.
@@ -77,6 +77,8 @@ enum Target {
     Minimize,
     Page(usize),
     Control(usize),
+    /// In a control with several places to click: a row, a tab, a color.
+    Part(usize, usize),
 }
 
 struct Status {
@@ -127,6 +129,9 @@ struct Options {
     focused_box: Cell<HWND>,
 
     hover: Cell<Option<Target>>,
+    /// Where the button of the mouse went down. It counts as a click when it
+    /// comes up there too.
+    pressed: Cell<Option<Target>>,
     is_pointer_watched: Cell<bool>,
     /// The window in the picture, while it is being dragged.
     drag: Cell<Option<Drag>>,
@@ -261,6 +266,7 @@ impl Options {
             boxes: RefCell::default(),
             focused_box: Cell::default(),
             hover: Cell::new(None),
+            pressed: Cell::new(None),
             is_pointer_watched: Cell::new(false),
             drag: Cell::new(None),
             recording: Cell::new(None),
@@ -323,17 +329,10 @@ impl Options {
                 self.set_hover(None);
             }
             WM_LBUTTONDOWN => self.on_press(point(lparam)),
-            WM_LBUTTONUP => {
-                if self.drag.take().is_some() {
-                    // SAFETY: gives back what `on_press` took.
-                    let _ = unsafe { ReleaseCapture() };
-                    self.redraw();
-                } else {
-                    self.on_click(point(lparam));
-                }
-            }
+            WM_LBUTTONUP => self.on_release(point(lparam)),
+            // The button comes up in another window, or not at all.
             WM_CAPTURECHANGED if HWND(lparam.0 as *mut _) != self.window => {
-                if self.drag.take().is_some() {
+                if self.drag.take().is_some() | self.pressed.take().is_some() {
                     self.redraw();
                 }
             }
@@ -536,14 +535,18 @@ impl Options {
     }
 
     fn target(&self, (x, y): (i32, i32)) -> Option<Target> {
-        let title = self.scale(TITLE);
+        let (title, (right, bottom)) = (self.scale(TITLE), self.size());
+
+        // The pointer may be let go of anywhere.
+        if !Rect::at(0, 0, right, bottom).contains((x, y)) {
+            return None;
+        }
 
         if y < title {
-            let from_right = self.size().0 - x;
+            let from_right = right - x;
             let width = self.scale(TITLE_BUTTON);
 
             return match () {
-                _ if y < 0 => None,
                 _ if from_right <= width => Some(Target::Close),
                 _ if from_right <= 2 * width => Some(Target::Minimize),
                 _ => None,
@@ -555,11 +558,25 @@ impl Options {
             return usize::try_from(page).ok().filter(|&page| page < PAGES.len()).map(Target::Page);
         }
 
-        let controls = self.controls.borrow();
-        controls
-            .iter()
-            .position(|control| control.is_live() && control.area.contains((x, y)))
-            .map(Target::Control)
+        let controls = self.controls();
+        let number =
+            controls.iter().position(|control| control.is_live() && control.area.contains((x, y)))?;
+
+        Some(match self.part_at(&controls[number], (x, y)) {
+            Some(part) => Target::Part(number, part),
+            None => Target::Control(number),
+        })
+    }
+
+    /// While the button is down on one thing, the others do not answer.
+    fn touch(&self, target: Target) -> Touch {
+        let is_here = self.hover.get() == Some(target);
+
+        match self.pressed.get() {
+            None if is_here => Touch::Hovered,
+            Some(pressed) if is_here && pressed == target => Touch::Pressed,
+            _ => Touch::None,
+        }
     }
 
     fn set_hover(&self, target: Option<Target>) {
@@ -604,11 +621,35 @@ impl Options {
         let preview = self.preview().filter(|preview| preview.frame.contains(at));
         let drag = preview.and_then(|preview| preview.press(&self.draft.borrow().settings, at));
 
-        if drag.is_some() {
-            self.drag.set(drag);
-            // SAFETY: the window belongs to this thread.
-            unsafe { SetCapture(self.window) };
+        let target = self.target(at);
+        self.drag.set(drag);
+        self.hover.set(target);
+        self.pressed.set(target.filter(|_| drag.is_none()));
+        self.recording.set(None);
+
+        // SAFETY: the window belongs to this thread. The first call takes the
+        // keyboard away from a text box.
+        unsafe {
+            let _ = SetFocus(Some(self.window));
+            SetCapture(self.window);
         }
+
+        self.redraw();
+    }
+
+    fn on_release(&self, at: (i32, i32)) {
+        let (target, pressed) = (self.target(at), self.pressed.take());
+        self.drag.take();
+        // SAFETY: gives back what `on_press` took.
+        let _ = unsafe { ReleaseCapture() };
+
+        if let Some(target) = target.filter(|_| target == pressed) {
+            self.on_click(target);
+        }
+
+        // There may be something else under the pointer now.
+        self.hover.set(self.target(at));
+        self.redraw();
     }
 
     /// Shows with the pointer what a press would take hold of.
@@ -633,33 +674,24 @@ impl Options {
         true
     }
 
-    fn on_click(&self, at: (i32, i32)) {
-        let number = match self.target(at) {
-            Some(Target::Close) => return self.close(),
-            Some(Target::Minimize) => {
+    fn on_click(&self, target: Target) {
+        let (number, part) = match target {
+            Target::Close => return self.close(),
+            Target::Minimize => {
                 // SAFETY: as above.
                 let _ = unsafe { ShowWindow(self.window, SW_MINIMIZE) };
                 return;
             }
-            Some(Target::Page(page)) => {
+            Target::Page(page) => {
                 self.page.set(PAGES[page].0);
                 self.status.take();
                 return self.build();
             }
-            Some(Target::Control(number)) => Some(number),
-            None => None,
+            Target::Control(number) => (number, None),
+            Target::Part(number, part) => (number, Some(part)),
         };
 
-        self.recording.set(None);
-        // SAFETY: as above. Takes the keyboard away from a text box.
-        let _ = unsafe { SetFocus(Some(self.window)) };
-
-        if let Some(number) = number {
-            let controls = self.controls();
-            self.click(number, &controls[number], at);
-        }
-
-        self.redraw();
+        self.click(number, &self.controls()[number], part);
     }
 
     /// Takes the keys that are down as the shortcut that was asked for.
@@ -755,7 +787,7 @@ impl Options {
                 bottom: height - self.scale(6),
             };
             canvas.font(&self.fonts.small);
-            canvas.text(text, area, Fit::Wrapped, if *is_error { WARNING } else { colors.accent });
+            canvas.text(text, area, Fit::Wrapped, if *is_error { colors.warning } else { colors.accent });
         }
     }
 
@@ -775,17 +807,14 @@ impl Options {
             [(1, Target::Close, glyph::CLOSE), (2, Target::Minimize, glyph::MINIMIZE)]
         {
             let area = Rect::at(width - place * button, 0, button, height);
-            let mut color = theme.palette.ink;
+            let colors = &theme.palette;
 
-            if self.hover.get() == Some(target) {
-                if target == Target::Close {
-                    canvas.fill(area, &Brush::new(CLOSE_RED));
-                    color = 0xFFFFFF;
-                } else {
-                    canvas.fill(area, &theme.selection);
-                }
-            }
-
+            let (ground, color) = match (target, self.touch(target)) {
+                (Target::Close, Touch::Hovered) => (CLOSE_RED, 0xFFFFFF),
+                (Target::Close, Touch::Pressed) => (accent::mix(0xFFFFFF, CLOSE_RED, 0.1), 0xFFFFFF),
+                (_, touch) => (colors.shaded(colors.background, touch), colors.ink),
+            };
+            canvas.fill(area, &Brush::new(ground));
             canvas.text(sign, area, Fit::Center, color);
         }
     }
@@ -803,11 +832,17 @@ impl Options {
             let top = row.top + number * self.scale(PAGE_ROW);
             let row = Rect { top, bottom: top + self.scale(PAGE_ROW), ..row };
             let is_chosen = page == self.page.get();
+            let touch = self.touch(Target::Page(number as usize));
+            let is_lit = is_chosen || touch != Touch::None;
 
-            if is_chosen {
+            if is_lit {
                 let gap = self.scale(2);
                 let back = Rect { top: row.top + gap, bottom: row.bottom - gap, ..row };
-                canvas.rounded(back, self.scale(6), &theme.selection);
+                let ground = if is_chosen { colors.selection } else { colors.background };
+                canvas.rounded(back, self.scale(6), &Brush::new(colors.shaded(ground, touch)));
+            }
+
+            if is_chosen {
                 let gap = self.scale(11);
                 let bar = Rect {
                     left: row.left,
@@ -823,7 +858,7 @@ impl Options {
             canvas.text(sign, sign_area, Fit::Center, if is_chosen { colors.accent } else { colors.dim });
             canvas.font(&self.fonts.body);
             let label_area = Rect { left: row.left + self.scale(42), ..row };
-            canvas.text(label, label_area, Fit::Left, if is_chosen { colors.ink } else { colors.dim });
+            canvas.text(label, label_area, Fit::Left, if is_lit { colors.ink } else { colors.dim });
         }
     }
 }
@@ -943,18 +978,59 @@ mod tests {
                     };
 
                     if !is_skipped {
+                        // Drawing takes far longer than all of the rest.
+                        let draw = || {
+                            if round % 5 == 0 {
+                                draw(&options);
+                            }
+                        };
                         options.on_mouse_move(at);
+                        draw();
                         options.on_press(at);
                         options.on_mouse_move((at.0 + 20, at.1 + 10));
-                        options.drag.take();
-                        options.on_click(at);
-                        draw(&options);
+                        options.on_mouse_move(at);
+                        draw();
+                        options.on_release(at);
+                        draw();
                     }
                 }
             }
 
             options.close();
         }
+    }
+
+    /// The middle of the button that says this.
+    fn button(options: &Options, name: &str) -> (i32, i32) {
+        let controls = options.controls();
+        let is_it = |control: &&Control| matches!(control.kind, Kind::Button { text, .. } if text == name);
+        let area = controls.iter().find(is_it).unwrap_or_else(|| panic!("no button {name}")).area;
+        ((area.left + area.right) / 2, (area.top + area.bottom) / 2)
+    }
+
+    #[test]
+    fn a_press_counts_only_where_it_began() {
+        let options = open(Settings::default(), 96);
+        draw_page(&options, Page::FileSearch);
+        let count = || options.draft.borrow().settings.search_filters.len();
+        let (add, remove, before) = (button(&options, "Add"), button(&options, "Remove"), count());
+
+        options.on_press(add);
+        options.on_mouse_move(remove);
+        draw(&options);
+        options.on_release(remove);
+        assert_eq!(count(), before);
+
+        options.on_press(add);
+        options.on_mouse_move(remove);
+        options.on_mouse_move(add);
+        options.on_release(add);
+        assert_eq!(count(), before + 1);
+
+        // The button went down somewhere else.
+        options.on_release(add);
+        assert_eq!(count(), before + 1);
+        options.close();
     }
 
     #[test]
