@@ -77,6 +77,9 @@ public sealed record Part
 
     public bool TakesFocus { get; init; }
 
+    /// <summary>Whether a press does something: opens a result, or what a button says.</summary>
+    public bool TakesPress { get; init; }
+
     /// <summary>That of a text box of Windows.</summary>
     public nint Window { get; init; }
 }

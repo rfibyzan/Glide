@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 glide-core = { path = "../glide-core" }
+# What `#[implement]` makes names it. It comes with `windows` anyway.
+windows-core.workspace = true
 
 [dependencies.windows]
 workspace = true

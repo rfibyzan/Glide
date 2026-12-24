@@ -61,6 +61,8 @@ pub struct Part {
     /// False for a row that a list has to be scrolled to.
     pub is_in_view: bool,
     pub takes_focus: bool,
+    /// Whether a press does something: opens a result, or what a button says.
+    pub takes_press: bool,
     /// The handle of a text box of Windows.
     pub window: isize,
 }
@@ -79,6 +81,7 @@ impl Part {
             is_enabled: true,
             is_in_view: true,
             takes_focus: false,
+            takes_press: false,
             window: 0,
         }
     }

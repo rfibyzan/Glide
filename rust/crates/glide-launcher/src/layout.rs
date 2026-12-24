@@ -530,7 +530,7 @@ impl Launcher {
         if self.is_compact() { &fonts.query_compact } else { &fonts.query }
     }
 
-    fn query_widths(&self) -> Vec<i32> {
+    pub(crate) fn query_widths(&self) -> Vec<i32> {
         let fonts = self.fonts();
         gdi::measure(self.window, |canvas| {
             canvas.measured(self.query_font(&fonts), self.editor.borrow().units())

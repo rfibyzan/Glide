@@ -27,6 +27,13 @@ fn main() -> io::Result<()> {
     let file = PathBuf::from(env::var_os("OUT_DIR").expect("set by cargo")).join("glide.res");
     fs::write(&file, resources)?;
     println!("cargo::rustc-link-arg-bins={}", file.display());
+
+    // Only someone with a screen reader needs it, and it takes a megabyte.
+    if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc") {
+        println!("cargo::rustc-link-arg-bins=/DELAYLOAD:uiautomationcore.dll");
+        println!("cargo::rustc-link-arg-bins=delayimp.lib");
+    }
+
     Ok(())
 }
 

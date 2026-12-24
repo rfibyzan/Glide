@@ -11,7 +11,9 @@ use crate::launcher::Launcher;
 use crate::rows::{Kind, Row};
 use crate::theme::{Fonts, Theme, glyph};
 
-const KEYS: &str = "Enter  Open        Ctrl+Enter  Open folder        Tab  Browse        F2  Actions";
+pub(crate) const HINT: &str = "Search files and apps";
+pub(crate) const KEYS: &str =
+    "Enter  Open        Ctrl+Enter  Open folder        Tab  Browse        F2  Actions";
 
 /// Rows with a digit that opens them.
 pub(crate) const NUMBERED: usize = 9;
@@ -168,7 +170,7 @@ impl Painter<'_> {
 
         if is_empty {
             it.place.text_scroll.set(0);
-            canvas.text("Search files and apps", line, Fit::Left, colors.dim);
+            canvas.text(HINT, line, Fit::Left, colors.dim);
 
             if !it.is_passive.get() {
                 canvas.fill(bar(left, left + caret), &theme.accent);
