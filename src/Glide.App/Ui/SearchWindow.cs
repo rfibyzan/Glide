@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Glide.App.Integration;
@@ -9,7 +10,7 @@ using Glide.Core.Search;
 using Glide.Core.Snapshot;
 using Glide.Core.Text;
 using Glide.Core.Settings;
-using Glide.App.Ui;
+using Glide.Core.Ui;
 
 namespace Glide.App.Ui;
 
@@ -28,7 +29,6 @@ internal sealed class SearchWindow
     internal const uint WmSearchDone = WmApp + 5;
     internal const uint WmExplorerType = WmApp + 6;
     internal const uint WmTray = WmApp + 7;
-    private const uint WmSettingChange = 0x001A;
 
     private const int HotkeyId = 1;
     private const int FocusCheckTimerId = 2;
@@ -254,12 +254,7 @@ internal sealed class SearchWindow
             throw new InvalidOperationException($"CreateWindowEx failed: {Marshal.GetLastWin32Error()}");
         }
 
-        uint dpi = NativeMethods.GetDpiForWindow(_hwnd);
-        if (dpi >= 72)
-        {
-            _dpi = (int)dpi;
-        }
-
+        _dpi = DpiOf(_hwnd);
         UiNative.StyleWindow(_hwnd, _palette);
         RegisterHotkey(settings, hotkeyOverride);
     }
@@ -405,7 +400,8 @@ internal sealed class SearchWindow
             }
             else
             {
-                error = $"{HotkeyParser.ToSpec(mods, vk)} is already used by another application.";
+                string wanted = HotkeyParser.ToSpec(mods, vk);
+                error = $"{wanted} is already used by another application.";
 
                 // Put back what was live, which may be the fallback, not the
                 // combination the old settings asked for.
@@ -413,7 +409,7 @@ internal sealed class SearchWindow
                     !NativeMethods.RegisterHotKey(_hwnd, HotkeyId, _hotkeyMods, _hotkeyKey))
                 {
                     _hotkeyRegistered = false;
-                    error += " The previous shortcut could not be restored either; restart Glide.";
+                    error = $"{wanted} and the previous shortcut are both used by other applications.";
                 }
 
                 settings.Hotkey = _settings.Hotkey;
@@ -587,6 +583,7 @@ internal sealed class SearchWindow
         _results = [];
         _selected = 0;
         _scrollOffset = 0;
+        _copied = null;
         _filterLabel = null;
 
         PlaceWindow();
@@ -769,6 +766,12 @@ internal sealed class SearchWindow
 
     private void CreateResources()
     {
+        CreateFonts();
+        CreateBrushes();
+    }
+
+    private void CreateFonts()
+    {
         _fontQuery = CreateFont(13, NativeMethods.FwNormal, UiNative.TextFontFace(display: true));
         _fontName = CreateFont(10.5, NativeMethods.FwSemiBold, UiNative.TextFontFace(display: false));
         _fontPath = CreateFont(8.5, NativeMethods.FwNormal, UiNative.TextFontFace(display: false));
@@ -777,8 +780,17 @@ internal sealed class SearchWindow
         _fontGlyphSmall = CreateFont(10, NativeMethods.FwNormal, UiNative.IconFontFace);
         _fontQueryCompact = CreateFont(11, NativeMethods.FwNormal, UiNative.TextFontFace(display: false));
         _fontRow = CreateFont(9.5, NativeMethods.FwNormal, UiNative.TextFontFace(display: false));
+    }
 
-        CreateBrushes();
+    /// <summary>Takes over the scaling of a screen, in dots per inch.</summary>
+    private void SetDpi(int dpi)
+    {
+        if (dpi != _dpi)
+        {
+            _dpi = dpi;
+            DeleteFonts();
+            CreateFonts();
+        }
     }
 
     private void CreateBrushes()
@@ -904,8 +916,11 @@ internal sealed class SearchWindow
                 break;
             }
 
-            NativeMethods.TranslateMessage(ref message);
-            NativeMethods.DispatchMessageW(ref message);
+            if (!SettingsWindow.Takes(in message))
+            {
+                NativeMethods.TranslateMessage(ref message);
+                NativeMethods.DispatchMessageW(ref message);
+            }
         }
 
         DestroyResources();
@@ -949,7 +964,7 @@ internal sealed class SearchWindow
                 OnKeyDown((int)wParam);
                 return IntPtr.Zero;
 
-            case WmEnterSizeMove:
+            case NativeMethods.WmEnterSizeMove:
                 _inMoveLoop = true;
                 _moveStartX = _anchorX;
                 _moveStartY = _anchorY;
@@ -963,8 +978,12 @@ internal sealed class SearchWindow
 
                 return IntPtr.Zero;
 
-            case WmExitSizeMove:
+            case NativeMethods.WmExitSizeMove:
                 EndMove();
+                return IntPtr.Zero;
+
+            case NativeMethods.WmDpiChanged:
+                OnDpiChange((int)(wParam.ToInt64() & 0xFFFF), SuggestedArea(lParam));
                 return IntPtr.Zero;
 
             case WmSetCursor when (lParam.ToInt64() & 0xFFFF) == HtClient && IsCursorOnMoveHandle():
@@ -1124,6 +1143,12 @@ internal sealed class SearchWindow
                     return IntPtr.Zero;
                 }
 
+                if (wParam.ToInt64() == CopiedTimerId)
+                {
+                    GoOnSayingCopied();
+                    return IntPtr.Zero;
+                }
+
                 if (wParam.ToInt64() == TrimTimerId)
                 {
                     TrimMemory();
@@ -1156,7 +1181,7 @@ internal sealed class SearchWindow
                 NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
                 return IntPtr.Zero;
 
-            case WmSettingChange:
+            case NativeMethods.WmSettingChange:
                 // Handle system theme change
                 ApplyTheme(_settings.Theme, _settings.Accent);
                 _tray?.RefreshTheme();
@@ -1388,24 +1413,9 @@ internal sealed class SearchWindow
             return;
         }
 
-        int prevSelected = _selected;
         _selected = Math.Clamp(_selected + delta, 0, _results.Length - 1);
-
-        int visibleCount = GetVisibleRowCount();
-
-        if (_selected < _scrollOffset)
-        {
-            _scrollOffset = _selected;
-        }
-        else if (_selected >= _scrollOffset + visibleCount)
-        {
-            _scrollOffset = _selected - visibleCount + 1;
-        }
-
-        if (_selected != prevSelected)
-        {
-            NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
-        }
+        _scrollOffset = ListScroll.Reveal(_scrollOffset, _selected, GetVisibleRowCount());
+        NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
 
     private void PageSelection(int direction)
@@ -1451,9 +1461,7 @@ internal sealed class SearchWindow
             return;
         }
 
-        int visibleCount = GetVisibleRowCount();
-        int maxScroll = Math.Max(0, _results.Length - visibleCount);
-        int newOffset = Math.Clamp(_scrollOffset + delta, 0, maxScroll);
+        int newOffset = ListScroll.Scroll(_scrollOffset, delta, GetVisibleRowCount(), _results.Length);
         if (newOffset != _scrollOffset)
         {
             _scrollOffset = newOffset;
@@ -1775,7 +1783,11 @@ internal sealed class SearchWindow
         // If calculator result is showing and selected, copy it
         if (_calculatorResult is not null && _selected == 0)
         {
-            CopyToClipboard(_calculatorResult);
+            if (CopyToClipboard(_calculatorResult))
+            {
+                SayCopied();
+            }
+
             return;
         }
 
@@ -1875,7 +1887,7 @@ internal sealed class SearchWindow
         }
 
         NativeMethods.AppendMenuW(menu, NativeMethods.MfString, (UIntPtr)OpenId, "Open Glide");
-        NativeMethods.AppendMenuW(menu, NativeMethods.MfString, (UIntPtr)SettingsId, "Settings...");
+        NativeMethods.AppendMenuW(menu, NativeMethods.MfString, (UIntPtr)SettingsId, "Options");
         NativeMethods.AppendMenuW(menu, NativeMethods.MfSeparator, UIntPtr.Zero, null);
         NativeMethods.AppendMenuW(menu, NativeMethods.MfString, (UIntPtr)ExitId, "Exit");
 
@@ -2145,14 +2157,61 @@ internal sealed class SearchWindow
         }
 
         string path = _results[Math.Clamp(_selected, 0, _results.Length - 1)].Entry.Path;
-        CopyToClipboard(path);
+
+        if (CopyToClipboard(path))
+        {
+            SayCopied();
+        }
     }
 
-    private void CopyToClipboard(string text)
+    private const int CopiedTimerId = 8;
+
+    /// <summary>The row that went to the clipboard a moment ago and says so, and since when.</summary>
+    private (int Row, long Since, bool IsMoving)? _copied;
+
+    /// <summary>
+    /// The chosen row says that it was copied. It goes on saying so when the
+    /// pointer chooses another one, as it does once the menu is gone.
+    /// </summary>
+    private void SayCopied()
+    {
+        bool isMoving = NativeMethods.MayMove();
+        int elapsed = _copied is { } before && CopiedAt(_selected) is not null
+            ? Motion.FlashAgain(ElapsedMs(before.Since), isMoving)
+            : 0;
+        _copied = (_selected, Stopwatch.GetTimestamp() - (elapsed * Stopwatch.Frequency / 1000), isMoving);
+        GoOnSayingCopied();
+    }
+
+    /// <summary>How a row says that it was copied, while it does.</summary>
+    private Swap? CopiedAt(int row) =>
+        _copied is { } copied && copied.Row == row ? Motion.Flash(ElapsedMs(copied.Since), copied.IsMoving) : null;
+
+    /// <summary>Draws it as it is now, until it is over.</summary>
+    private void GoOnSayingCopied()
+    {
+        if (_copied is { } copied && CopiedAt(copied.Row) is not null)
+        {
+            int wait = Motion.FlashWait(ElapsedMs(copied.Since), copied.IsMoving);
+            NativeMethods.SetTimer(_hwnd, (UIntPtr)CopiedTimerId, (uint)wait, IntPtr.Zero);
+        }
+        else
+        {
+            _copied = null;
+            NativeMethods.KillTimer(_hwnd, (UIntPtr)CopiedTimerId);
+        }
+
+        NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+    }
+
+    private static int ElapsedMs(long since) => (int)Stopwatch.GetElapsedTime(since).TotalMilliseconds;
+
+    /// <summary>True when the text is on the clipboard.</summary>
+    private bool CopyToClipboard(string text)
     {
         if (!NativeMethods.OpenClipboard(_hwnd))
         {
-            return;
+            return false;
         }
 
         try
@@ -2164,14 +2223,14 @@ internal sealed class SearchWindow
             IntPtr hGlobal = NativeMethods.GlobalAlloc(NativeMethods.GmemMoveable, (uint)byteCount);
             if (hGlobal == IntPtr.Zero)
             {
-                return;
+                return false;
             }
 
             IntPtr ptr = NativeMethods.GlobalLock(hGlobal);
             if (ptr == IntPtr.Zero)
             {
                 NativeMethods.GlobalFree(hGlobal);
-                return;
+                return false;
             }
 
             try
@@ -2189,7 +2248,10 @@ internal sealed class SearchWindow
             if (NativeMethods.SetClipboardData(NativeMethods.CfUnicodeText, hGlobal) == IntPtr.Zero)
             {
                 NativeMethods.GlobalFree(hGlobal);
+                return false;
             }
+
+            return true;
         }
         finally
         {
@@ -2224,7 +2286,7 @@ internal sealed class SearchWindow
             return;
         }
 
-        NativeMethods.AppendMenuW(hMenu, NativeMethods.MfString, (UIntPtr)1005, "Settings...");
+        NativeMethods.AppendMenuW(hMenu, NativeMethods.MfString, (UIntPtr)1005, "Options");
 
         NativeMethods.SetForegroundWindow(_hwnd);
         int cmd = NativeMethods.TrackPopupMenuEx(
@@ -2265,7 +2327,7 @@ internal sealed class SearchWindow
         NativeMethods.AppendMenuW(hMenu, NativeMethods.MfSeparator, UIntPtr.Zero, null);
         NativeMethods.AppendMenuW(hMenu, NativeMethods.MfString, (UIntPtr)id++, "Properties");
         NativeMethods.AppendMenuW(hMenu, NativeMethods.MfSeparator, UIntPtr.Zero, null);
-        NativeMethods.AppendMenuW(hMenu, NativeMethods.MfString, (UIntPtr)1005, "Settings...");
+        NativeMethods.AppendMenuW(hMenu, NativeMethods.MfString, (UIntPtr)1005, "Options");
 
         // Track the selected path for the menu handler
         _contextMenuPath = path;
@@ -2577,6 +2639,7 @@ internal sealed class SearchWindow
         _results = results;
         _selected = 0;
         _scrollOffset = 0;
+        _copied = null;
         UpdateWindowSize();
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
@@ -2909,6 +2972,7 @@ internal sealed class SearchWindow
     {
         _visible = false;
         ResetMove();
+        _copied = null;
         _searchCancel?.Cancel();
         _searchCancel = null;
         _searching = false;
@@ -3018,10 +3082,10 @@ internal sealed class SearchWindow
 
     private void PlaceWindow()
     {
-        _maxRows = VisibleRows;
+        SetDpi(DpiOf(_barTarget));
         _inputAtBottom = false;
 
-        NativeMethods.Rect work = WorkAreaOf(_barTarget != IntPtr.Zero ? _barTarget : IntPtr.Zero);
+        NativeMethods.Rect work = WorkAreaOf(_barTarget);
         Box screen = ToBox(work);
         Box box;
         bool wasBelow = _placedBelow;
@@ -3034,13 +3098,10 @@ internal sealed class SearchWindow
         else
         {
             _barMode = BarMode.None;
-            WindowPlacement launcher = _settings.Layout.Launcher;
-            int width = Scale(launcher.Width > 0 ? launcher.Width : WindowLayoutSettings.DefaultLauncherWidth);
-            _windowWidth = Math.Min(width, screen.Width - Scale(40));
 
             // Placed at its tallest, so a spot does not move with the number of results.
-            int fullHeight = HeaderHeight + (_maxResults * RowHeight) + (2 * ListPadding) + Scale(1) + Scale(34);
-            box = WindowGeometry.Launcher(screen, launcher, _windowWidth, fullHeight);
+            int fullHeight = FitLauncher(screen);
+            box = WindowGeometry.Launcher(screen, _settings.Layout.Launcher, _windowWidth, fullHeight);
         }
 
         // Under the dialog and inside it are different spots: a move made in
@@ -3056,6 +3117,69 @@ internal sealed class SearchWindow
         _anchorX = _baseAnchorX + _moveDx;
         _anchorY = _baseAnchorY + _moveDy;
         KeepOnScreen(work);
+
+        UpdateWindowSize(force: true);
+    }
+
+    /// <summary>
+    /// Makes the launcher as wide as the settings want, with as many of their
+    /// rows as a screen has room for. Returns its height at its tallest.
+    /// </summary>
+    private int FitLauncher(Box screen)
+    {
+        int wanted = _settings.Layout.Launcher.Width;
+        int width = Scale(wanted > 0 ? wanted : WindowLayoutSettings.DefaultLauncherWidth);
+        _windowWidth = Math.Min(width, screen.Width - Scale(40));
+
+        int fixedHeight = HeaderHeight + (2 * ListPadding) + Scale(1) + Scale(Footer);
+        SetMaxRows(WindowGeometry.FitRows(screen.Height, fixedHeight, RowHeight, 1, _maxResults));
+        return fixedHeight + (_maxRows * RowHeight);
+    }
+
+    /// <summary>
+    /// Where fewer rows fit than before, the chosen one stays in view. Where
+    /// more do, none is empty.
+    /// </summary>
+    private void SetMaxRows(int rows)
+    {
+        if (rows != _maxRows)
+        {
+            _maxRows = rows;
+            int visible = GetVisibleRowCount();
+            int first = ListScroll.Reveal(_scrollOffset, _selected, visible);
+            _scrollOffset = ListScroll.Scroll(first, 0, visible, _results.Length);
+        }
+    }
+
+    /// <summary>
+    /// The launcher was dragged to a screen with another scaling, or its screen
+    /// got another one. <paramref name="near"/> is where Windows would have it.
+    /// While it is hidden there is nothing to do, and a bar has the scaling of
+    /// the window it belongs to.
+    /// </summary>
+    private void OnDpiChange(int dpi, NativeMethods.Rect? near)
+    {
+        if (!_visible || IsCompact || dpi == _dpi)
+        {
+            return;
+        }
+
+        SetDpi(dpi);
+        Box screen = ToBox(WorkAreaOf(_hwnd));
+        int height = FitLauncher(screen);
+
+        if (near is NativeMethods.Rect area)
+        {
+            _anchorX = area.Left + ((area.Width - _windowWidth) / 2);
+            _anchorY = area.Top;
+        }
+
+        // Windows says where it is while it is dragged.
+        if (!_inMoveLoop)
+        {
+            _anchorX = WindowGeometry.ClampX(screen, _anchorX, _windowWidth);
+            _anchorY = WindowGeometry.ClampTop(screen, _anchorY, height);
+        }
 
         UpdateWindowSize(force: true);
     }
@@ -3079,7 +3203,7 @@ internal sealed class SearchWindow
             {
                 _placedBelow = true;
                 _windowWidth = Math.Min(BarWidth(placement, DialogBarWidth(owner)), screen.Width);
-                _maxRows = LimitRows(placement, Math.Min(roomBelow, VisibleRows));
+                SetMaxRows(LimitRows(placement, Math.Min(roomBelow, VisibleRows)));
                 return WindowGeometry.Below(owner, placement, _windowWidth, fixedHeight + (_maxRows * RowHeight), gap);
             }
 
@@ -3089,7 +3213,7 @@ internal sealed class SearchWindow
 
         Box room = BarRoom(owner);
         _windowWidth = Math.Min(BarWidth(placement, ExplorerBarWidth(owner)), screen.Width);
-        _maxRows = LimitRows(placement, WindowGeometry.FitRows(room.Height, fixedHeight, RowHeight, 3, VisibleRows));
+        SetMaxRows(LimitRows(placement, WindowGeometry.FitRows(room.Height, fixedHeight, RowHeight, 3, VisibleRows)));
         _inputAtBottom = WindowGeometry.InputAtBottom(placement);
         return WindowGeometry.Inside(room, placement, _windowWidth, fixedHeight + (_maxRows * RowHeight));
     }
@@ -3124,7 +3248,7 @@ internal sealed class SearchWindow
             : WindowGeometry.ClampTop(screen, _anchorY, HeaderHeight);
     }
 
-    private static Box ToBox(NativeMethods.Rect rect) => new(rect.Left, rect.Top, rect.Right, rect.Bottom);
+    internal static Box ToBox(NativeMethods.Rect rect) => new(rect.Left, rect.Top, rect.Right, rect.Bottom);
 
     /// <summary>The width from Options, or the bar's own when it is left on automatic.</summary>
     private int BarWidth(WindowPlacement placement, int automatic) =>
@@ -3253,7 +3377,15 @@ internal sealed class SearchWindow
     {
         _inMoveLoop = false;
         FollowMove();
-        KeepOnScreen(WorkAreaOf(_hwnd));
+        NativeMethods.Rect work = WorkAreaOf(_hwnd);
+
+        // Another screen may have room for more rows, or for fewer.
+        if (!IsCompact)
+        {
+            FitLauncher(ToBox(work));
+        }
+
+        KeepOnScreen(work);
         UpdateWindowSize(force: true);
 
         // A press that never moved is a click, not a spot to remember.
@@ -3271,13 +3403,12 @@ internal sealed class SearchWindow
 
         // The spot as Options keeps it: the window at its tallest, as shares
         // of the room PlaceWindow places it in.
-        NativeMethods.Rect work = WorkAreaOf(_hwnd);
-        int fixedHeight = HeaderHeight + (2 * ListPadding) + Scale(1);
+        int height = HeaderHeight + (2 * ListPadding) + Scale(1) + (_maxRows * RowHeight);
 
         if (_barMode == BarMode.None)
         {
-            int fullHeight = fixedHeight + (_maxResults * RowHeight) + Scale(34);
-            (double x, double y) = WindowGeometry.Capture(ToBox(work), Box.At(_anchorX, _anchorY, _windowWidth, fullHeight));
+            Box launcher = Box.At(_anchorX, _anchorY, _windowWidth, height + Scale(Footer));
+            (double x, double y) = WindowGeometry.Capture(ToBox(WorkAreaOf(_hwnd)), launcher);
             _lastMoves[BarMode.None] = new WindowPlacement { Custom = true, X = x, Y = y };
             return;
         }
@@ -3288,7 +3419,6 @@ internal sealed class SearchWindow
         }
 
         Box owner = ToBox(ownerRect);
-        int height = fixedHeight + (_maxRows * RowHeight);
         Box bar = Box.At(_anchorX, _inputAtBottom ? _anchorY - height : _anchorY, _windowWidth, height);
 
         if (_barMode == BarMode.Dialog && bar.Top >= owner.Bottom)
@@ -3315,8 +3445,6 @@ internal sealed class SearchWindow
         }, out WindowPlacement? move) ? move : null;
 
     private const uint WmNcLButtonDown = 0x00A1;
-    private const uint WmEnterSizeMove = 0x0231;
-    private const uint WmExitSizeMove = 0x0232;
     private const uint WmMove = 0x0003;
     private const uint WmSetCursor = 0x0020;
     private static readonly IntPtr HtCaption = 2;
@@ -3336,27 +3464,39 @@ internal sealed class SearchWindow
     [DllImport("user32.dll")]
     private static extern IntPtr SetCursor(IntPtr cursor);
 
-    private static NativeMethods.Rect WorkAreaOf(IntPtr window)
+    /// <summary>The screen of a window, or the one with the pointer.</summary>
+    private static IntPtr ScreenOf(IntPtr window)
     {
-        IntPtr monitor;
-
         if (window != IntPtr.Zero)
         {
-            monitor = MonitorFromWindow(window, NativeMethods.MonitorDefaultToNearest);
-        }
-        else
-        {
-            NativeMethods.GetCursorPos(out NativeMethods.Point cursor);
-            monitor = NativeMethods.MonitorFromPoint(cursor, NativeMethods.MonitorDefaultToNearest);
+            return MonitorFromWindow(window, NativeMethods.MonitorDefaultToNearest);
         }
 
+        NativeMethods.GetCursorPos(out NativeMethods.Point cursor);
+        return NativeMethods.MonitorFromPoint(cursor, NativeMethods.MonitorDefaultToNearest);
+    }
+
+    /// <summary>The screen without the taskbar: of a window, or where the pointer is.</summary>
+    internal static NativeMethods.Rect WorkAreaOf(IntPtr window)
+    {
         var info = new NativeMethods.MonitorInfo { Size = Marshal.SizeOf<NativeMethods.MonitorInfo>() };
-        return NativeMethods.GetMonitorInfoW(monitor, ref info)
+        return NativeMethods.GetMonitorInfoW(ScreenOf(window), ref info)
             ? info.Work
             : new NativeMethods.Rect { Left = 0, Top = 0, Right = 1280, Bottom = 720 };
     }
 
-    /// <summary>Resizes the window to its content, keeping the anchored edge still.</summary>
+    /// <summary>The scaling of that screen, in dots per inch.</summary>
+    internal static int DpiOf(IntPtr window) =>
+        NativeMethods.GetDpiForMonitor(ScreenOf(window), 0, out uint dpi, out _) == 0 ? (int)dpi : 96;
+
+    /// <summary>Where Windows would have a window, as it says in <c>WM_DPICHANGED</c>.</summary>
+    internal static NativeMethods.Rect? SuggestedArea(IntPtr lParam) =>
+        lParam == IntPtr.Zero ? null : Marshal.PtrToStructure<NativeMethods.Rect>(lParam);
+
+    /// <summary>
+    /// Resizes the window to its content, keeping the anchored edge still. By
+    /// <paramref name="force"/> it also gets its place, above all other windows.
+    /// </summary>
     private void UpdateWindowSize(bool force = false)
     {
         int rows = ContentRows();
@@ -3370,17 +3510,33 @@ internal sealed class SearchWindow
 
         int y = _inputAtBottom ? _anchorY - height : _anchorY;
 
+        // Not to the top in the same call: while a window of another program
+        // comes or goes, Windows may drop such a call as a whole, and still
+        // says that it is done.
+        //
+        // And never activate: this runs while the docked dialog is being
+        // dragged, and taking activation then ends the drag. Showing the
+        // launcher takes the foreground on its own (ForceForeground).
         NativeMethods.SetWindowPos(
             _hwnd,
-            NativeMethods.HwndTopmost,
+            IntPtr.Zero,
             _anchorX,
             y,
             _windowWidth,
             height,
-            // Never activate: this runs while the docked dialog is being
-            // dragged, and taking activation then ends the drag. Showing the
-            // launcher takes the foreground on its own (ForceForeground).
-            NativeMethods.SwpNoActivate);
+            NativeMethods.SwpNoActivate | NativeMethods.SwpNoZOrder);
+
+        if (force)
+        {
+            NativeMethods.SetWindowPos(
+                _hwnd,
+                NativeMethods.HwndTopmost,
+                0,
+                0,
+                0,
+                0,
+                NativeMethods.SwpNoActivate | NativeMethods.SwpNoMove | NativeMethods.SwpNoSize);
+        }
     }
 
     private void Paint()
@@ -3423,7 +3579,9 @@ internal sealed class SearchWindow
     /// </summary>
     private int FooterHeight =>
         !IsCompact && _calculatorResult is null && _results.Length > 0 &&
-        (_store is not null || GetEffectiveIndexPaths().Length > 0) ? Scale(34) : 0;
+        (_store is not null || GetEffectiveIndexPaths().Length > 0) ? Scale(Footer) : 0;
+
+    private const int Footer = 34;
 
     // The keys that are otherwise only in the README.
     private const string FooterHints = "Enter  Open        Ctrl+Enter  Open folder        Tab  Browse        F2  Actions";
@@ -3492,7 +3650,7 @@ internal sealed class SearchWindow
         if (_query.Length == 0)
         {
             _textScroll = 0;
-            SetColor(dc, _palette.Placeholder);
+            SetColor(dc, _palette.Dim);
             DrawText(dc, "Search files and apps", textLeft, top, textRight, bottom);
             if (!_passive)
             {
@@ -3565,31 +3723,20 @@ internal sealed class SearchWindow
     /// lit, the folder in grey to the right (shortened in the middle), and the
     /// Ctrl+N hint. Same layout as Listary's Explorer and dialog bar.
     /// </summary>
-    private void PaintCompactRow(IntPtr dc, int width, int top, SearchResult result, string name, string? hint)
+    private void PaintCompactRow(IntPtr dc, int width, int top, SearchResult result, string name, string? hint, bool isSelected, Swap? copied)
     {
-        int left = IconLeft + IconSize + Scale(8);
         int right = width - SidePadding - Scale(6);
 
-        if (hint is not null)
+        if (hint is not null || copied is not null)
         {
             NativeMethods.SelectObject(dc, _fontPath);
-            SetColor(dc, _palette.Dim);
             var hintRect = new NativeMethods.Rect { Left = right - Scale(44), Top = top, Right = right, Bottom = top + RowHeight };
-            NativeMethods.DrawTextW(dc, hint, hint.Length, ref hintRect, NativeMethods.DtRight | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
+            PaintWord(dc, hint, hintRect, NativeMethods.DtRight, isSelected ? _palette.Selection : _palette.Background, copied);
             right -= Scale(50);
         }
 
-        // The name gets what it needs up to two thirds of the row; the folder
-        // takes what is left, with "…" in the middle of the path.
-        NativeMethods.SelectObject(dc, _fontRow);
-        int nameWidth = right - left;
-        if (NativeMethods.GetTextExtentPoint32W(dc, name, name.Length, out NativeMethods.Size nameSize))
-        {
-            nameWidth = Math.Min(nameSize.Cx + Scale(2), (right - left) * 2 / 3);
-        }
-
         int[] highlight = result.Title is null ? result.NamePositions : [];
-        DrawHighlighted(dc, name, highlight, left, top, left + nameWidth, top + RowHeight, _palette.Ink);
+        NativeMethods.Rect? place = PaintNameFirst(dc, name, highlight, top, right, _palette.Ink);
 
         string folder = result.Kind switch
         {
@@ -3598,13 +3745,53 @@ internal sealed class SearchWindow
             _ => Path.GetDirectoryName(result.Entry.Path.TrimEnd('\\')) ?? string.Empty,
         };
 
-        int folderLeft = left + nameWidth + Scale(12);
-        if (folder.Length > 0 && right - folderLeft > Scale(40))
+        if (folder.Length > 0 && place is { } rect)
         {
-            NativeMethods.SelectObject(dc, _fontPath);
             SetColor(dc, _palette.Dim);
-            var rect = new NativeMethods.Rect { Left = folderLeft, Top = top, Right = right, Bottom = top + RowHeight };
-            NativeMethods.DrawTextW(dc, folder, folder.Length, ref rect, NativeMethods.DtRight | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix | PathEllipsis);
+            // Alone, the "…" in the middle gives up where only a few pixels are missing.
+            const uint Ellipsis = PathEllipsis | NativeMethods.DtEndEllipsis;
+            NativeMethods.DrawTextW(dc, folder, folder.Length, ref rect, NativeMethods.DtRight | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix | Ellipsis);
+        }
+    }
+
+    /// <summary>
+    /// The name in a row of a bar, which may take two thirds of what there is up
+    /// to <paramref name="right"/>. Returns where the rest goes, if there is room for it.
+    /// </summary>
+    private NativeMethods.Rect? PaintNameFirst(IntPtr dc, string name, int[] highlight, int top, int right, int color)
+    {
+        int left = IconLeft + IconSize + Scale(8);
+        NativeMethods.SelectObject(dc, _fontRow);
+        int nameWidth = right - left;
+        if (NativeMethods.GetTextExtentPoint32W(dc, name, name.Length, out NativeMethods.Size nameSize))
+        {
+            nameWidth = Math.Min(nameSize.Cx + Scale(2), (right - left) * 2 / 3);
+        }
+
+        DrawHighlighted(dc, name, highlight, left, top, left + nameWidth, top + RowHeight, color);
+        NativeMethods.SelectObject(dc, _fontPath);
+        var rest = new NativeMethods.Rect { Left = left + nameWidth + Scale(12), Top = top, Right = right, Bottom = top + RowHeight };
+        return rest.Right - rest.Left > Scale(40) ? rest : null;
+    }
+
+    /// <summary>The key for a row on the given color, or "Copied" in its place.</summary>
+    private void PaintWord(IntPtr dc, string? key, NativeMethods.Rect area, uint align, int ground, Swap? copied)
+    {
+        (string? word, int color) = (key, _palette.Dim);
+
+        if (copied is { } swap)
+        {
+            (word, color) = swap.IsNew ? ("Copied", _palette.Ink) : (key, _palette.Dim);
+            color = AccentPresets.Mix(color, ground, swap.Strength);
+            int down = (int)Math.Round(swap.Shift * _dpi / 96.0);
+            area.Top += down;
+            area.Bottom += down;
+        }
+
+        if (word is not null)
+        {
+            SetColor(dc, color);
+            NativeMethods.DrawTextW(dc, word, word.Length, ref area, align | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
         }
     }
 
@@ -3658,7 +3845,28 @@ internal sealed class SearchWindow
         {
             PaintRowBackground(dc, width, top, selected: _selected == 0);
             PaintGlyphIcon(dc, UiNative.GlyphCalculator, top);
-            PaintTwoLines(dc, width, top, _calculatorResult, [], "Calculator  ·  Enter to copy", _palette.Accent, hint: null);
+
+            if (IsCompact)
+            {
+                if (PaintNameFirst(dc, _calculatorResult, [], top, width - pad - Scale(6), _palette.Accent) is { } place)
+                {
+                    PaintWord(dc, "Enter to copy", place, NativeMethods.DtRight | NativeMethods.DtEndEllipsis, _palette.Selection, CopiedAt(0));
+                }
+
+                return;
+            }
+
+            const string About = "Calculator  ·  ";
+            PaintTwoLines(dc, width, top, _calculatorResult, [], About, isPath: false, _palette.Accent, hint: null, copied: null);
+            NativeMethods.GetTextExtentPoint32W(dc, About, About.Length, out NativeMethods.Size about);
+            var rest = new NativeMethods.Rect
+            {
+                Left = IconLeft + IconSize + Scale(12) + about.Cx,
+                Top = top + (rowHeight / 2),
+                Right = width - pad - Scale(4),
+                Bottom = top + rowHeight - Scale(6),
+            };
+            PaintWord(dc, "Enter to copy", rest, NativeMethods.DtEndEllipsis, _palette.Selection, CopiedAt(0));
             return;
         }
 
@@ -3729,25 +3937,22 @@ internal sealed class SearchWindow
 
             if (IsCompact)
             {
-                PaintCompactRow(dc, width, top, result, name, hint);
+                PaintCompactRow(dc, width, top, result, name, hint, i == _selected, CopiedAt(i));
                 continue;
             }
 
             int[] highlight = result.Title is null ? result.NamePositions : [];
-            PaintTwoLines(dc, width, top, name, highlight, subtitle, _palette.Ink, i == _selected ? EnterHint : hint);
+            bool isPath = result.Kind is not (SearchResultKind.WebSearch or SearchResultKind.Command);
+            PaintTwoLines(dc, width, top, name, highlight, subtitle, isPath, _palette.Ink, i == _selected ? EnterHint : hint, CopiedAt(i));
         }
 
         // A thin rounded scroll thumb when the list is longer than the window.
-        if (_results.Length > visibleCount)
+        if (ListScroll.Thumb(visibleCount * rowHeight, Scale(24), _scrollOffset, visibleCount, _results.Length) is (int offset, int height))
         {
-            int trackTop = ListTop + (_notice is null ? 0 : rowHeight);
-            int trackHeight = visibleCount * rowHeight;
-            int thumbHeight = Math.Max(Scale(24), trackHeight * visibleCount / _results.Length);
-            int maxScroll = _results.Length - visibleCount;
-            int thumbTop = trackTop + (int)((long)_scrollOffset * (trackHeight - thumbHeight) / maxScroll);
+            int thumbTop = ListTop + (_notice is null ? 0 : rowHeight) + offset;
             int right = width - Scale(4);
 
-            UiNative.FillRounded(dc, right - Scale(3), thumbTop, right, thumbTop + thumbHeight, Scale(2), _brushThumb);
+            UiNative.FillRounded(dc, right - Scale(3), thumbTop, right, thumbTop + height, Scale(2), _brushThumb);
         }
     }
 
@@ -3829,7 +4034,7 @@ internal sealed class SearchWindow
 
         if (!IsCompact)
         {
-            UiNative.FillRounded(dc, IconLeft, iconTop, IconLeft + size, iconTop + size, Scale(7), _brushRaised);
+            UiNative.FillRounded(dc, IconLeft, iconTop, IconLeft + size, iconTop + size, Scale(8), _brushRaised);
         }
 
         NativeMethods.SelectObject(dc, IsCompact ? _fontGlyphSmall : _fontGlyph);
@@ -3838,10 +4043,10 @@ internal sealed class SearchWindow
     }
 
     /// <summary>Name on the first line, location on the second, shortcut hint on the right.</summary>
-    private void PaintTwoLines(IntPtr dc, int width, int top, string title, int[] highlight, string subtitle, int titleColor, string? hint)
+    private void PaintTwoLines(IntPtr dc, int width, int top, string title, int[] highlight, string subtitle, bool isPath, int titleColor, string? hint, Swap? copied)
     {
         int left = IconLeft + IconSize + Scale(12);
-        int right = width - SidePadding - (hint is null ? Scale(4) : Scale(56));
+        int right = width - SidePadding - (hint is null && copied is null ? Scale(4) : Scale(56));
         int mid = top + (RowHeight / 2);
 
         NativeMethods.SelectObject(dc, _fontName);
@@ -3849,9 +4054,10 @@ internal sealed class SearchWindow
 
         NativeMethods.SelectObject(dc, _fontPath);
         SetColor(dc, _palette.Dim);
-        DrawText(dc, subtitle, left, mid, right, top + RowHeight - Scale(6));
+        // A last folder wider than the row is cut at its end as well.
+        DrawText(dc, subtitle, left, mid, right, top + RowHeight - Scale(6), isPath ? PathEllipsis | NativeMethods.DtEndEllipsis : NativeMethods.DtEndEllipsis);
 
-        if (hint is not null)
+        if (hint is not null || copied is not null)
         {
             int hintRight = width - SidePadding - Scale(6);
 
@@ -3864,15 +4070,13 @@ internal sealed class SearchWindow
                 int chipTop = top + ((RowHeight - chipHeight) / 2);
                 UiNative.FillRounded(dc, chipLeft, chipTop, hintRight, chipTop + chipHeight, Scale(5), _brushBorder);
                 UiNative.FillRounded(dc, chipLeft + Scale(1), chipTop + Scale(1), hintRight - Scale(1), chipTop + chipHeight - Scale(1), Scale(4), _brushRaised);
-                SetColor(dc, _palette.Dim);
                 var chipRect = new NativeMethods.Rect { Left = chipLeft, Top = chipTop, Right = hintRight, Bottom = chipTop + chipHeight };
-                NativeMethods.DrawTextW(dc, hint, hint.Length, ref chipRect, NativeMethods.DtCenter | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
+                PaintWord(dc, hint, chipRect, NativeMethods.DtCenter, _palette.Raised, copied);
                 return;
             }
 
-            SetColor(dc, _palette.Dim);
             var hintRect = new NativeMethods.Rect { Left = right, Top = top, Right = hintRight, Bottom = top + RowHeight };
-            NativeMethods.DrawTextW(dc, hint, hint.Length, ref hintRect, NativeMethods.DtRight | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
+            PaintWord(dc, hint, hintRect, NativeMethods.DtRight, _palette.Background, copied);
         }
     }
 
@@ -3927,7 +4131,7 @@ internal sealed class SearchWindow
         NativeMethods.DrawTextW(dc, glyph, glyph.Length, ref rect, NativeMethods.DtCenter | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
     }
 
-    private static void DrawText(IntPtr dc, string text, int left, int top, int right, int bottom)
+    private static void DrawText(IntPtr dc, string text, int left, int top, int right, int bottom, uint ellipsis = NativeMethods.DtEndEllipsis)
     {
         if (text.Length == 0 || right <= left)
         {
@@ -3940,7 +4144,7 @@ internal sealed class SearchWindow
             text,
             text.Length,
             ref rect,
-            NativeMethods.DtLeft | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix | NativeMethods.DtEndEllipsis);
+            NativeMethods.DtLeft | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix | ellipsis);
     }
 
     private static void Fill(IntPtr dc, int left, int top, int right, int bottom, IntPtr brush)
@@ -3994,7 +4198,12 @@ internal sealed class SearchWindow
         }
 
         DeleteBrushes();
+        DeleteFonts();
+        _icons.Dispose();
+    }
 
+    private void DeleteFonts()
+    {
         foreach (IntPtr font in new[] { _fontQuery, _fontName, _fontPath, _fontGlyph, _fontGlyphLarge, _fontGlyphSmall, _fontQueryCompact, _fontRow })
         {
             if (font != IntPtr.Zero)
@@ -4002,8 +4211,6 @@ internal sealed class SearchWindow
                 NativeMethods.DeleteObject(font);
             }
         }
-
-        _icons.Dispose();
     }
 
     private void DeleteBrushes()

@@ -43,6 +43,36 @@ public sealed class WindowLayoutTests : IDisposable
     }
 
     [Theory]
+    [InlineData(516, 501, 15)]
+    [InlineData(516, 412, 103)]
+    [InlineData(516, 700, 0)]
+    public void Launcher_Default_StartsHigher_WhenItWouldEndBelowTheScreen(int screen, int height, int top)
+    {
+        Box box = WindowGeometry.Launcher(new Box(0, 0, 960, screen), new WindowPlacement(), 680, height);
+
+        Assert.Equal(top, box.Top);
+    }
+
+    /// <summary>The Options window, 800 by 580 at 100%, on screens at 100% to 300%.</summary>
+    [Theory]
+    [InlineData(1920, 1032, 96, 96)]
+    [InlineData(1920, 1032, 168, 168)]
+    [InlineData(1920, 1032, 192, 170)]
+    [InlineData(1920, 1032, 288, 170)]
+    [InlineData(1200, 1872, 192, 144)]
+    [InlineData(1024, 560, 96, 92)]
+    public void FitDpi_IsTheLargestThatFits(int width, int height, int dpi, int expected)
+    {
+        var work = Box.At(-300, 40, width, height);
+
+        int fitted = WindowGeometry.FitDpi(work, 800, 580, dpi);
+
+        Assert.Equal(expected, fitted);
+        Assert.InRange(Math.Round(800 * fitted / 96.0), 1, width);
+        Assert.InRange(Math.Round(580 * fitted / 96.0), 1, height);
+    }
+
+    [Theory]
     [InlineData(0, 0, 0, 0)]
     [InlineData(0.5, 0.5, 620, 270)]
     [InlineData(1, 1, 1240, 540)]

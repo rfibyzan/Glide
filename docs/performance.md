@@ -97,6 +97,31 @@ Nearly all of that is one call to Windows for the icon: it loads the icon extens
 installed on the PC, here one from Adobe among them. A shortcut in the history avoids
 the wait, because the icons of recent files are loaded at the start.
 
+### Before and after the first stage of the UI improvements
+
+Both versions, commit `7623504` against `825683b`, 2026-12-24, same machine, a copy of the
+same indexes for all. Each number is the median of two runs, before, after, after, before. The
+windows were on a desktop that is not shown, where a window is up sooner than on a visible
+one, so these numbers compare with each other but not with those above.
+
+| | C# before | C# after | Rust before | Rust after |
+|---|---:|---:|---:|---:|
+| Working set, hidden after start | 3.3 MB | 3.3 MB | 3.2 MB | 3.2 MB |
+| Private memory, hidden after start | 6.1 MB | 6.1 MB | 4.1 MB | 4.0 MB |
+| Private memory, Options open | 9.0 MB | 9.0 MB | 4.5 MB | 4.5 MB |
+| Private memory, Options closed three times | 9.1 MB | 9.2 MB | 4.6 MB | 4.6 MB |
+| Shortcut to window | 2.1 ms | 2.4 ms | 2.5 ms | 2.3 ms |
+| One letter to its list, changes waiting | 180 ms | 178 ms | 44 ms | 44 ms |
+| One step in the list, processor time | 2.16 ms | 2.21 ms | 2.13 ms | 2.17 ms |
+| Program file | 4.14 MB | 4.21 MB | 1.28 MB | 1.32 MB |
+
+The step in the list was measured apart, seven rounds of both in turn: the same program
+measured twice differs by up to 0.15 ms.
+
+What costs more is a change of page in Options, because its marker slides: about 30 ms of
+processor time in both versions, spread over 250 ms, where it was 5 ms. At rest it is 0: no
+timer runs while nothing moves.
+
 ## The C# engine
 
 The numbers below come from the published native-AOT binary on this machine,

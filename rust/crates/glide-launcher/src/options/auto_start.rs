@@ -17,7 +17,8 @@ pub(crate) fn is_on() -> bool {
 /// Has Windows start this program at sign-in, or no longer. False when it
 /// refused.
 pub(crate) fn set(is_on: bool) -> bool {
-    set_in(KEY, is_on)
+    // A test has no say in what starts with Windows.
+    cfg!(test) || set_in(KEY, is_on)
 }
 
 fn is_on_in(key: PCWSTR) -> bool {

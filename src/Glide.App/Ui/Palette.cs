@@ -2,6 +2,14 @@ using Glide.Core.Settings;
 
 namespace Glide.App.Ui;
 
+/// <summary>What the pointer does with something.</summary>
+internal enum Touch
+{
+    None,
+    Hovered,
+    Pressed,
+}
+
 /// <summary>
 /// The two color sets every Glide window paints with, as 0xRRGGBB. Dark is
 /// near-black rather than grey, the way Windows 11's own dark surfaces are;
@@ -9,6 +17,8 @@ namespace Glide.App.Ui;
 /// accent comes from the preset picked in Options; <see cref="Dark"/> and
 /// <see cref="Light"/> carry the default teal.
 /// </summary>
+/// <param name="Border">Divides, and says nothing: it is hard to see. The line around a field is <paramref name="Dim"/>.</param>
+/// <param name="Placeholder">For signs, and for what cannot be used. Too faint for text.</param>
 internal readonly record struct Palette(
     bool IsDark,
     int Background,
@@ -19,6 +29,7 @@ internal readonly record struct Palette(
     int Ink,
     int Dim,
     int Placeholder,
+    int Warning,
     int Accent,
     int AccentSoft,
     int OnAccent)
@@ -33,6 +44,7 @@ internal readonly record struct Palette(
         Ink: 0xF2F2F4,
         Dim: 0x8C8C95,
         Placeholder: 0x6B6B73,
+        Warning: 0xF87171,
         Accent: 0x2DD4BF,
         AccentSoft: 0x123A36,
         OnAccent: 0x0C0C0E);
@@ -47,6 +59,7 @@ internal readonly record struct Palette(
         Ink: 0x141416,
         Dim: 0x6B6B73,
         Placeholder: 0x8A8A92,
+        Warning: 0xB91C1C,
         Accent: 0x0F766E,
         AccentSoft: 0xD5F2EE,
         OnAccent: 0xFFFFFF);
@@ -67,6 +80,22 @@ internal readonly record struct Palette(
             Accent = value,
             AccentSoft = AccentPresets.Mix(value, basis.Background, dark ? 0.2 : 0.1),
         };
+    }
+
+    /// <summary>
+    /// A color with ink laid thinly over it while the pointer is there, and more
+    /// of it while the button is down. The accent takes more before it shows.
+    /// Text on it is in ink: a fainter one would be too close to it.
+    /// </summary>
+    public int Shaded(int color, Touch touch)
+    {
+        if (touch == Touch.None)
+        {
+            return color;
+        }
+
+        double share = touch == Touch.Pressed ? 0.1 : 0.05;
+        return AccentPresets.Mix(Ink, color, color == Accent ? 2 * share : share);
     }
 
     /// <summary>0xRRGGBB to a GDI COLORREF (0x00BBGGRR).</summary>

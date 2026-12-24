@@ -23,7 +23,6 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, HOT_KEY_MODIFIERS, INPUT, INPUT_MOUSE, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey,
     SendInput, SetFocus, UnregisterHotKey, VK_SPACE,
@@ -33,20 +32,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetMessageW, GetShellWindow, GetWindowThreadProcessId, HTCLIENT, IDC_ARROW, IDC_SIZEALL, KillTimer,
     LoadCursorW, MSG, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SW_HIDE, SW_SHOW,
     SW_SHOWNOACTIVATE, SetCursor, SetForegroundWindow, SetTimer, ShowWindow, TranslateMessage, WA_INACTIVE,
-    WM_ACTIVATE, WM_APP, WM_CHAR, WM_CONTEXTMENU, WM_DESTROY, WM_ENTERSIZEMOVE, WM_ERASEBKGND,
+    WM_ACTIVATE, WM_APP, WM_CHAR, WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND,
     WM_EXITSIZEMOVE, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_MOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER,
     WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
+use crate::copied::Copied;
 use crate::dialog::{self, FileDialog, NameToRestore};
 use crate::explorer::{self, Selection};
 use crate::gdi::{self, Picture};
 use crate::hooks::{self, Watch};
 use crate::icons::Icons;
 use crate::input::Pointer;
-use crate::layout::{Mode, Place};
+use crate::layout::{Mode, Place, dpi_at, suggested};
 use crate::rows::Row;
 use crate::search::Searches;
 use crate::theme::{Fonts, Palette, Theme};
@@ -72,6 +72,7 @@ const TRIM: usize = 4;
 const DIALOG_CHECK: usize = 5;
 const RESTORE_NAME: usize = 6;
 const SELECT_FILE: usize = 7;
+pub(crate) const COPIED: usize = 8;
 
 /// How long after opening a loss of focus is not taken for the user leaving:
 /// Windows can report one while the window is still coming to the front.
@@ -81,10 +82,10 @@ const MAX_QUERY: usize = 200;
 
 pub(crate) struct Launcher {
     pub(crate) window: HWND,
-    pub(crate) dpi: i32,
+    pub(crate) dpi: Cell<i32>,
     taskbar_created: u32,
 
-    pub(crate) fonts: Fonts,
+    fonts: RefCell<Rc<Fonts>>,
     theme: RefCell<Rc<Theme>>,
     pub(crate) picture: RefCell<Picture>,
     pub(crate) icons: Icons,
@@ -107,6 +108,7 @@ pub(crate) struct Launcher {
     /// The name of the filter in use, next to the query.
     pub(crate) filter: RefCell<Option<Rc<str>>>,
     pub(crate) notice: RefCell<Option<Rc<str>>>,
+    pub(crate) copied: Cell<Option<Copied>>,
 
     pub(crate) pointer: Pointer,
     pub(crate) place: Place,
@@ -167,8 +169,10 @@ pub(crate) fn run(start: Start) -> crate::Result<()> {
     // SAFETY: the loop of the thread that owns the window.
     unsafe {
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
+            if !options::takes(&message) {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
         }
     }
 
@@ -221,18 +225,14 @@ impl Launcher {
     fn new(window: HWND, settings: Settings, source: crate::Source) -> crate::Result<Self> {
         let file = |name| folders::user_file(name).ok_or("Windows does not say where settings go.");
         let settings_file = file("settings.json")?;
-        // SAFETY: the window exists.
-        let dpi = match unsafe { GetDpiForWindow(window) } {
-            dpi @ 72.. => dpi as i32,
-            _ => 96,
-        };
+        let dpi = dpi_at(Some(window));
 
         Ok(Self {
             window,
-            dpi,
+            dpi: Cell::new(dpi),
             // SAFETY: the name is a constant.
             taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
-            fonts: Fonts::new(dpi),
+            fonts: RefCell::new(Rc::new(Fonts::new(dpi))),
             theme: RefCell::new(Rc::new(Theme::new(Palette::of(&settings)))),
             picture: RefCell::default(),
             icons: Icons::default(),
@@ -250,6 +250,7 @@ impl Launcher {
             sum: RefCell::default(),
             filter: RefCell::default(),
             notice: RefCell::default(),
+            copied: Cell::new(None),
             pointer: Pointer::default(),
             place: Place::default(),
             is_visible: Cell::new(false),
@@ -275,6 +276,17 @@ impl Launcher {
 
     pub(crate) fn theme(&self) -> Rc<Theme> {
         self.theme.borrow().clone()
+    }
+
+    pub(crate) fn fonts(&self) -> Rc<Fonts> {
+        self.fonts.borrow().clone()
+    }
+
+    /// Takes over the scaling of a screen.
+    pub(crate) fn set_dpi(&self, dpi: i32) {
+        if self.dpi.replace(dpi) != dpi {
+            self.fonts.replace(Rc::new(Fonts::new(dpi)));
+        }
     }
 
     pub(crate) fn rows(&self) -> Rc<[Row]> {
@@ -303,12 +315,12 @@ impl Launcher {
         let _ = unsafe { InvalidateRect(Some(self.window), None, false) };
     }
 
-    fn set_timer(&self, timer: usize, milliseconds: u32) {
+    pub(crate) fn set_timer(&self, timer: usize, milliseconds: u32) {
         // SAFETY: as above.
         unsafe { SetTimer(Some(self.window), timer, milliseconds, None) };
     }
 
-    fn stop_timer(&self, timer: usize) {
+    pub(crate) fn stop_timer(&self, timer: usize) {
         // SAFETY: as above.
         let _ = unsafe { KillTimer(Some(self.window), timer) };
     }
@@ -364,6 +376,7 @@ impl Launcher {
             WM_ACTIVATE => self.on_activate(low != WA_INACTIVE),
             WM_TIMER => self.on_timer(wparam.0),
             WM_SIZE => self.redraw(),
+            WM_DPICHANGED => self.on_dpi_change(low as i32, suggested(lparam)),
             WM_SETTINGCHANGE => {
                 self.apply_theme();
 
@@ -425,6 +438,7 @@ impl Launcher {
                     self.selection.take();
                 }
             }
+            COPIED => self.go_on_saying_copied(),
             _ => self.stop_timer(timer),
         }
     }
@@ -493,15 +507,14 @@ impl Launcher {
                 self.hotkey.set(Some(wanted));
                 self.notice.take();
             } else {
-                let mut text = format!("{wanted} is already used by another application.");
+                let was_restored = live.is_none_or(|live| self.claim_hotkey(MAIN_HOTKEY, live, false));
 
-                if live.is_some_and(|live| !self.claim_hotkey(MAIN_HOTKEY, live, false)) {
+                if !was_restored {
                     self.hotkey.set(None);
-                    text += " The previous shortcut could not be restored either; restart Glide.";
                 }
 
                 settings.hotkey = before.hotkey.clone();
-                error = Some(text);
+                error = Some(taken(wanted, was_restored));
             }
         }
 
@@ -713,6 +726,7 @@ impl Launcher {
 
         self.is_visible.set(false);
         self.place.moved.set((0, 0));
+        self.copied.set(None);
         self.searches.stop();
         self.stop_timer(FOCUS_CHECK);
         // SAFETY: as above.
@@ -990,6 +1004,171 @@ impl Launcher {
     }
 }
 
+/// What is wrong with a shortcut that Windows did not give. Without the one
+/// before it, Glide has none.
+pub(crate) fn taken(wanted: Shortcut, was_restored: bool) -> String {
+    if was_restored {
+        format!("{wanted} is already used by another application.")
+    } else {
+        format!("{wanted} and the previous shortcut are both used by other applications.")
+    }
+}
+
 fn saved_at(file: &std::path::Path) -> Option<SystemTime> {
     std::fs::metadata(file).ok()?.modified().ok()
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use glide_core::placement::Rect;
+    use glide_core::settings::{DEFAULT_LAUNCHER_WIDTH, Placement};
+    use glide_core::store::Store;
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE;
+
+    use super::*;
+    use crate::layout::work_area;
+    use crate::{Source, rows};
+
+    /// A window that is never shown, and goes with its thread.
+    pub(crate) fn window(area: Rect) -> HWND {
+        let Rect { left, top, .. } = area;
+        let (class, style) = (w!("STATIC"), WINDOW_EX_STYLE(0));
+        let (width, height) = (area.width(), area.height());
+        // SAFETY: the class is one of Windows' own.
+        unsafe {
+            CreateWindowExW(style, class, None, WS_POPUP, left, top, width, height, None, None, None, None)
+        }
+        .unwrap()
+    }
+
+    /// A launcher with more rows than fit. It gets no messages but those a test
+    /// hands it.
+    pub(crate) fn launcher(settings: Settings) -> Launcher {
+        let source = Source::Paths(Store::parse("C:\\work\\report.txt\n"));
+        let it = Launcher::new(window(Rect::at(0, 0, 100, 100)), settings, source).unwrap();
+        let folders: Vec<String> = (0..20).map(|number| format!(r"C:\work\{number}")).collect();
+        it.rows.replace(rows::at_rest(&folders, &[], 100).0.into());
+        it
+    }
+
+    fn area(it: &Launcher) -> Rect {
+        dialog::window_rect(it.window).unwrap()
+    }
+
+    #[test]
+    fn its_last_row_is_on_the_screen_at_every_scaling() {
+        // Its own place, then the bottom and the top of the screen.
+        for (custom, y) in [(false, 0.0), (true, 1.0), (true, 0.0)] {
+            let mut settings = Settings::default();
+            settings.layout.launcher = Placement { custom, x: 0.5, y, ..Placement::default() };
+            let it = launcher(settings);
+
+            for (dpi, height, rows) in
+                [(96, 1032, 9), (120, 1020, 9), (144, 1008, 9), (168, 996, 9), (192, 984, 7), (288, 936, 4)]
+            {
+                let screen = Rect::at(0, 40, 1920, height);
+                it.place_on(screen, dpi);
+                let area = area(&it);
+                assert_eq!(it.content_rows(), rows, "at {dpi}");
+                assert!(area.top >= screen.top && area.bottom <= screen.bottom, "at {dpi}: {area:?}");
+                assert_eq!(area.width(), it.scale(DEFAULT_LAUNCHER_WIDTH).min(1920 - it.scale(40)));
+            }
+        }
+    }
+
+    #[test]
+    fn the_chosen_row_stays_in_view_where_fewer_fit() {
+        let (it, screen) = (launcher(Settings::default()), Rect::at(0, 0, 1920, 984));
+        it.place_on(screen, 96);
+        it.select_by(8);
+        assert_eq!((it.visible_rows(), it.scroll.get()), (9, 0));
+
+        it.place_on(screen, 192);
+        assert_eq!((it.visible_rows(), it.scroll.get()), (7, 2));
+
+        // What the wheel turned to stays while the number of rows does.
+        it.scroll_by(3);
+        it.place_on(screen, 192);
+        assert_eq!(it.scroll.get(), 5);
+
+        // Where more of them fit, none is empty.
+        it.select_by(20);
+        assert_eq!(it.scroll.get(), 13);
+        it.place_on(screen, 96);
+        assert_eq!((it.visible_rows(), it.scroll.get()), (9, 11));
+    }
+
+    /// Tells the window that its screen has this scaling now, as Windows does,
+    /// which would have it 700 pixels wide.
+    fn rescale(it: &Launcher, dpi: i32, (left, top): (i32, i32)) {
+        let place = RECT { left, top, right: left + 700, bottom: top + 500 };
+        it.handle(WM_DPICHANGED, WPARAM((dpi << 16 | dpi) as usize), LPARAM(&raw const place as isize));
+    }
+
+    #[test]
+    fn it_follows_a_change_of_scaling() {
+        let screen = work_area(None);
+        let size = |dpi| {
+            let it = launcher(Settings::default());
+            it.place_on(screen, dpi);
+            it.size()
+        };
+        let (small, large) = (size(96), size(144));
+        assert_ne!(small, large);
+
+        let it = launcher(Settings::default());
+        it.place_on(screen, 96);
+        it.is_visible.set(true);
+        it.handle(WM_ENTERSIZEMOVE, WPARAM(0), LPARAM(0));
+
+        // Under the pointer that drags it, also where it is half off the screen.
+        // With another middle it could be on the other screen again.
+        for (dpi, size) in [(144, large), (96, small), (144, large)] {
+            let (left, top) = (screen.right - 300, screen.top + 7);
+            rescale(&it, dpi, (left, top));
+            let place = (left + (700 - size.0) / 2, top);
+            assert_eq!((it.size(), (area(&it).left, area(&it).top)), (size, place));
+        }
+
+        it.handle(WM_EXITSIZEMOVE, WPARAM(0), LPARAM(0));
+        assert_eq!((it.size(), area(&it).right), (large, screen.right));
+
+        // While it is not dragged, all of it stays on the screen.
+        rescale(&it, 96, (screen.left - 50, screen.top - 50));
+        assert_eq!((area(&it).left, area(&it).top), (screen.left, screen.top));
+        assert_eq!(it.size(), small);
+        rescale(&it, 144, (screen.left, screen.bottom - 100));
+        assert_eq!((it.size(), area(&it).bottom), (large, screen.bottom));
+    }
+
+    /// It gets the scaling of its screen when it opens.
+    #[test]
+    fn a_hidden_launcher_stays_as_it_is() {
+        let it = launcher(Settings::default());
+        it.place_on(work_area(None), 96);
+        let before = area(&it);
+        rescale(&it, 144, (0, 0));
+        assert_eq!((it.dpi.get(), area(&it)), (96, before));
+    }
+
+    /// Most of the bar may be on another screen than most of its window.
+    #[test]
+    fn a_bar_has_the_scaling_of_the_window_it_belongs_to() {
+        let screen = Rect::at(0, 0, 1920, 1032);
+        let it = launcher(Settings::default());
+        it.place.mode.set(Mode::Explorer);
+        it.place.owner.set(window(Rect::at(100, 100, 1500, 800)));
+        it.place_on(screen, 96);
+        it.is_visible.set(true);
+        let before = area(&it);
+
+        rescale(&it, 144, (0, 0));
+        assert_eq!((it.dpi.get(), area(&it)), (96, before));
+
+        it.place_on(screen, 144);
+        assert_eq!((it.row_height(), area(&it).right), (45, before.right - 7));
+        it.place_on(screen, 96);
+        assert_eq!(area(&it), before);
+    }
 }

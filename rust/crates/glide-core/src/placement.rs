@@ -38,6 +38,13 @@ impl Rect {
     pub fn contains(&self, (x, y): (i32, i32)) -> bool {
         (self.left..self.right).contains(&x) && (self.top..self.bottom).contains(&y)
     }
+
+    pub fn overlaps(&self, other: Self) -> bool {
+        self.left < other.right
+            && other.left < self.right
+            && self.top < other.bottom
+            && other.top < self.bottom
+    }
 }
 
 /// A window at the shares `x` and `y` of the room around it: 0 against the
@@ -60,13 +67,21 @@ pub fn capture(room: Rect, window: Rect) -> (f64, f64) {
     )
 }
 
-/// The launcher in a screen's work area: a fifth of the way down, unless placed.
+/// The launcher in a screen's work area, unless placed: a fifth of the way
+/// down, or as high as it must be for its last row to be on screen.
 pub fn launcher(work: Rect, spot: &Placement, width: i32, height: i32) -> Rect {
     if spot.custom {
         place(work, width, height, spot.x, spot.y)
     } else {
-        Rect::at(work.left + (work.width() - width) / 2, work.top + work.height() / 5, width, height)
+        let top = clamp_top(work, work.top + work.height() / 5, height);
+        Rect::at(work.left + (work.width() - width) / 2, top, width, height)
     }
+}
+
+/// The scaling, in dots per inch, for a window that must be seen whole: that of
+/// its screen, or the largest at which it fits.
+pub fn fit_dpi(work: Rect, (width, height): (i32, i32), dpi: i32) -> i32 {
+    dpi.min(work.width() * 96 / width).min(work.height() * 96 / height)
 }
 
 /// A bar inside a window: in the bottom right corner, unless placed.

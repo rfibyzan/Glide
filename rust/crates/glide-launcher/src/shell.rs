@@ -155,10 +155,11 @@ impl Drop for Clipboard {
     }
 }
 
-pub(crate) fn copy(owner: HWND, text: &str) {
+/// True when the text is on the clipboard.
+pub(crate) fn copy(owner: HWND, text: &str) -> bool {
     let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
     let Some(_open) = Clipboard::open(owner) else {
-        return;
+        return false;
     };
 
     // SAFETY: the block is as large as what is written to it. It is given to
@@ -167,15 +168,18 @@ pub(crate) fn copy(owner: HWND, text: &str) {
     unsafe {
         let _ = EmptyClipboard();
 
-        if let Ok(block) = GlobalAlloc(GMEM_MOVEABLE, size_of_val(&*units)) {
-            let start = GlobalLock(block).cast::<u16>();
+        let Ok(block) = GlobalAlloc(GMEM_MOVEABLE, size_of_val(&*units)) else {
+            return false;
+        };
+        let start = GlobalLock(block).cast::<u16>();
 
-            if !start.is_null() {
-                start.copy_from_nonoverlapping(units.as_ptr(), units.len());
-                let _ = GlobalUnlock(block);
-                let _ = SetClipboardData(CF_UNICODETEXT.0.into(), Some(HANDLE(block.0)));
-            }
+        if start.is_null() {
+            return false;
         }
+
+        start.copy_from_nonoverlapping(units.as_ptr(), units.len());
+        let _ = GlobalUnlock(block);
+        SetClipboardData(CF_UNICODETEXT.0.into(), Some(HANDLE(block.0))).is_ok()
     }
 }
 
@@ -203,4 +207,42 @@ pub(crate) fn pasted(owner: HWND) -> Option<String> {
 pub(crate) fn trim_memory() {
     // SAFETY: it only concerns this process.
     let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    use glide_core::placement::Rect;
+
+    use super::*;
+    use crate::launcher::tests::window;
+
+    /// Nothing is written here: the clipboard is that of whoever runs the
+    /// tests.
+    #[test]
+    fn a_text_is_not_copied_while_another_window_has_the_clipboard() {
+        let (opened, is_open) = mpsc::channel();
+        let (done, is_done) = mpsc::channel::<()>();
+
+        let other = thread::spawn(move || {
+            let window = window(Rect::at(0, 0, 1, 1));
+            // Any program may have it for a moment.
+            let open = (0..100).find_map(|_| {
+                Clipboard::open(window).or_else(|| {
+                    thread::sleep(Duration::from_millis(10));
+                    None
+                })
+            });
+            opened.send(open.is_some()).unwrap();
+            let _ = is_done.recv();
+        });
+
+        assert!(is_open.recv().unwrap());
+        assert!(!copy(window(Rect::at(0, 0, 1, 1)), "text"));
+        drop(done);
+        other.join().unwrap();
+    }
 }

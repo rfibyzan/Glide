@@ -10,6 +10,7 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
 use windows::core::{PCWSTR, w};
 
 use crate::gdi::{Brush, Font, color_ref};
@@ -20,16 +21,28 @@ use crate::gdi::{Brush, Font, color_ref};
 pub(crate) struct Palette {
     pub(crate) is_dark: bool,
     pub(crate) background: u32,
-    surface: u32,
-    raised: u32,
-    selection: u32,
-    border: u32,
+    pub(crate) surface: u32,
+    pub(crate) raised: u32,
+    pub(crate) selection: u32,
+    /// Divides, and says nothing: it is hard to see. The line around a field is
+    /// `dim`.
+    pub(crate) border: u32,
     pub(crate) ink: u32,
     pub(crate) dim: u32,
+    /// For signs, and for what cannot be used. Too faint for text.
     pub(crate) placeholder: u32,
+    pub(crate) warning: u32,
     pub(crate) accent: u32,
     /// The accent laid thinly over the background.
-    accent_soft: u32,
+    pub(crate) accent_soft: u32,
+}
+
+/// What the pointer does with something.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Touch {
+    None,
+    Hovered,
+    Pressed,
 }
 
 impl Palette {
@@ -55,6 +68,7 @@ impl Palette {
                 ink: 0xF2F2F4,
                 dim: 0x8C8C95,
                 placeholder: 0x6B6B73,
+                warning: 0xF87171,
                 accent: chosen.dark,
                 accent_soft: accent::mix(chosen.dark, 0x0C0C0E, 0.2),
             }
@@ -69,10 +83,25 @@ impl Palette {
                 ink: 0x141416,
                 dim: 0x6B6B73,
                 placeholder: 0x8A8A92,
+                warning: 0xB91C1C,
                 accent: chosen.light,
                 accent_soft: accent::mix(chosen.light, 0xFFFFFF, 0.1),
             }
         }
+    }
+
+    /// A color with ink laid thinly over it while the pointer is there, and more
+    /// of it while the button is down. The accent takes more before it shows.
+    ///
+    /// Text on it is in ink: a fainter one would be too close to it.
+    pub(crate) fn shaded(&self, color: u32, touch: Touch) -> u32 {
+        let share = match touch {
+            Touch::None => return color,
+            Touch::Hovered => 0.05,
+            Touch::Pressed => 0.1,
+        };
+
+        accent::mix(self.ink, color, if color == self.accent { 2.0 * share } else { share })
     }
 
     /// Round corners, a thin border and a dark or light frame. Windows 10 does
@@ -92,6 +121,32 @@ impl Palette {
 /// Whether the taskbar is light. It has a setting of its own.
 pub(crate) fn taskbar_is_light() -> bool {
     personal(w!("SystemUsesLightTheme")) == Some(1)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test has in place of the setting of the PC it runs on.
+    pub(crate) static MAY_MOVE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(Some(true)) };
+}
+
+/// Whether anything may move: "Animation effects" in the settings of Windows.
+pub(crate) fn may_move() -> bool {
+    #[cfg(test)]
+    if let Some(may_move) = MAY_MOVE.get() {
+        return may_move;
+    }
+
+    let mut is_on = 0i32;
+    // SAFETY: the answer takes the four bytes there is room for.
+    let asked = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut is_on).cast()),
+            Default::default(),
+        )
+    };
+    asked.is_ok() && is_on != 0
 }
 
 fn personal(name: PCWSTR) -> Option<u32> {
@@ -230,4 +285,72 @@ fn windows_build() -> u32 {
     // SAFETY: the structure says how big it is.
     let _ = unsafe { RtlGetVersion(&mut version) };
     version.dwBuildNumber
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The contrast of two colors after WCAG, from 1 to 21.
+    fn contrast(one: u32, other: u32) -> f64 {
+        let light = |color: u32| {
+            let part = |shift: u32, share: f64| {
+                let part = f64::from(color >> shift & 0xFF) / 255.0;
+                share * if part <= 0.04045 { part / 12.92 } else { ((part + 0.055) / 1.055).powf(2.4) }
+            };
+            part(16, 0.2126) + part(8, 0.7152) + part(0, 0.0722) + 0.05
+        };
+        let (one, other) = (light(one), light(other));
+        one.max(other) / one.min(other)
+    }
+
+    #[test]
+    fn every_pair_can_be_read() {
+        for is_dark in [true, false] {
+            for chosen in &accent::ALL {
+                let colors = Palette::new(is_dark, chosen);
+                let Palette { background, surface, raised, selection, ink, dim, accent, accent_soft, .. } =
+                    colors;
+                let check = |least: f64, what: &str, color: u32, ground: u32| {
+                    let found = contrast(color, ground);
+                    let name = chosen.name;
+                    assert!(
+                        found >= least,
+                        "{what}, {name}, dark {is_dark}: {color:06X} on {ground:06X} {found:.2}"
+                    );
+                };
+                let text = |what, color, ground| check(4.5, what, color, ground);
+                let line = |what, color, ground| check(3.0, what, color, ground);
+
+                for ground in [background, surface, raised, selection] {
+                    text("text", ink, ground);
+                    text("faint text", dim, ground);
+                    text("accent", accent, ground);
+                }
+
+                for ground in [background, surface] {
+                    text("an error", colors.warning, ground);
+                }
+
+                for ground in [background, surface, raised] {
+                    line("the line around a field", dim, ground);
+                    line("the focus", accent, ground);
+                }
+
+                for touch in [Touch::Hovered, Touch::Pressed] {
+                    for ground in [background, raised, selection, accent_soft] {
+                        assert_ne!(colors.shaded(ground, touch), ground);
+                        text("text under the pointer", ink, colors.shaded(ground, touch));
+                    }
+
+                    text("the main button", background, colors.shaded(accent, touch));
+                    line("a lit sign", accent, colors.shaded(accent_soft, touch));
+                }
+
+                text("the main button", background, colors.shaded(accent, Touch::None));
+                text("a lit field", accent, accent_soft);
+                line("the mark of a list", colors.placeholder, background);
+            }
+        }
+    }
 }

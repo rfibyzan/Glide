@@ -4,12 +4,13 @@
 use glide_core::placement::Rect;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush,
-    DEFAULT_CHARSET, DEFAULT_GUI_FONT, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
-    DT_NOPREFIX, DT_PATH_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteDC, DeleteObject,
-    DrawTextW, FONT_QUALITY, FillRect, GetDC, GetStockObject, GetTextExtentExPointW, GetTextExtentPoint32W,
-    HBITMAP, HBRUSH, HDC, HFONT, IntersectClipRect, NULL_PEN, OUT_DEFAULT_PRECIS, ReleaseDC, RestoreDC,
-    RoundRect, SRCCOPY, SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    BitBlt, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
+    CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_GUI_FONT, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER,
+    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_PATH_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
+    DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, FONT_QUALITY, FillRect, GetDC, GetStockObject,
+    GetTextExtentExPointW, GetTextExtentPoint32W, HBITMAP, HBRUSH, HDC, HFONT, HOLLOW_BRUSH,
+    IntersectClipRect, NULL_PEN, OUT_DEFAULT_PRECIS, PS_INSIDEFRAME, ReleaseDC, RestoreDC, RoundRect,
+    SRCCOPY, SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HICON};
 use windows::core::{HSTRING, PCWSTR};
@@ -89,12 +90,15 @@ pub(crate) fn from_win(area: RECT) -> Rect {
 pub(crate) enum Fit {
     /// From the left, with "…" at the end.
     Left,
+    /// From the left, with "…" in the middle of a path.
+    LeftPath,
     /// From the left, cut off.
     LeftWhole,
     Center,
     /// From the right, with "…" at the end.
     Right,
-    /// From the right, with "…" in the middle of a path.
+    /// From the right, with "…" in the middle of a path. Where only a few
+    /// pixels are missing, or the last folder alone is too wide, at the end.
     RightPath,
     /// On as many lines as it takes, from the top left corner.
     Wrapped,
@@ -106,10 +110,11 @@ impl Fit {
 
         match self {
             Self::Left => line | DT_LEFT | DT_END_ELLIPSIS,
+            Self::LeftPath => line | DT_LEFT | DT_PATH_ELLIPSIS | DT_END_ELLIPSIS,
             Self::LeftWhole => line | DT_LEFT,
             Self::Center => line | DT_CENTER,
             Self::Right => line | DT_RIGHT | DT_END_ELLIPSIS,
-            Self::RightPath => line | DT_RIGHT | DT_PATH_ELLIPSIS,
+            Self::RightPath => line | DT_RIGHT | DT_PATH_ELLIPSIS | DT_END_ELLIPSIS,
             Self::Wrapped => DT_NOPREFIX | DT_LEFT | DT_WORDBREAK,
         }
     }
@@ -150,6 +155,19 @@ impl Canvas {
         }
     }
 
+    /// Only the line around a rectangle with round corners, inside its area.
+    pub(crate) fn ring(self, area: Rect, radius: i32, width: i32, color: u32) {
+        unsafe {
+            let pen = CreatePen(PS_INSIDEFRAME, width, color_ref(color));
+            let old_pen = SelectObject(self.0, pen.into());
+            let old_brush = SelectObject(self.0, GetStockObject(HOLLOW_BRUSH));
+            let _ = RoundRect(self.0, area.left, area.top, area.right, area.bottom, radius * 2, radius * 2);
+            SelectObject(self.0, old_brush);
+            SelectObject(self.0, old_pen);
+            let _ = DeleteObject(pen.into());
+        }
+    }
+
     /// The font of what is drawn and measured from now on.
     pub(crate) fn font(self, font: &Font) {
         unsafe { SelectObject(self.0, font.0.into()) };
@@ -163,6 +181,9 @@ impl Canvas {
         if text.is_empty() || area.width() <= 0 {
             return;
         }
+
+        #[cfg(test)]
+        tests::note(self, text, area, fit);
 
         unsafe {
             SetTextColor(self.0, color_ref(color));
@@ -314,11 +335,142 @@ impl Drop for Picture {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::cell::RefCell;
+
+    use windows::Win32::Graphics::Gdi::{DT_MODIFYSTRING, GetCurrentObject, HGDIOBJ, OBJ_FONT};
+
     use super::*;
+
+    /// A text that was drawn.
+    #[derive(Debug)]
+    pub(crate) struct Drawn {
+        pub(crate) text: String,
+        /// What Windows made of it, with "..." where it cut something out.
+        shown: String,
+        needs: (i32, i32),
+        room: (i32, i32),
+        is_whole: bool,
+    }
+
+    impl Drawn {
+        /// Whether something of it is missing, and nothing says so. Windows
+        /// lets a text be a pixel too wide, which is blank.
+        pub(crate) fn is_cut_off(&self) -> bool {
+            self.needs.1 > self.room.1 || (self.needs.0 > self.room.0 + 1 && !self.is_whole)
+        }
+
+        pub(crate) fn is_shortened(&self) -> bool {
+            self.shown != self.text
+        }
+    }
+
+    thread_local! {
+        static NOTES: RefCell<Option<Vec<Drawn>>> = const { RefCell::new(None) };
+    }
+
+    /// Every text that is drawn meanwhile.
+    pub(crate) fn texts(draw: impl FnOnce()) -> Vec<Drawn> {
+        NOTES.set(Some(Vec::new()));
+        draw();
+        NOTES.take().unwrap()
+    }
+
+    pub(super) fn note(canvas: Canvas, text: &[u16], area: Rect, fit: Fit) {
+        NOTES.with_borrow_mut(|notes| {
+            let Some(notes) = notes else { return };
+            // SAFETY: the context has a font, which outlives this call.
+            let font = unsafe { GetCurrentObject(canvas.0, OBJ_FONT) };
+            let shown = shown(font, text, area.width(), fit);
+
+            let needs = if let Fit::Wrapped = fit {
+                let mut needed = RECT { right: area.width(), ..Default::default() };
+                let flags = fit.flags() | DT_CALCRECT;
+                // SAFETY: the context is that of the caller, and only measures.
+                unsafe { DrawTextW(canvas.0, &mut text.to_vec(), &mut needed, flags) };
+                (needed.right, needed.bottom)
+            } else {
+                canvas.size(&units(&shown))
+            };
+
+            notes.push(Drawn {
+                text: String::from_utf16_lossy(text),
+                shown,
+                needs,
+                room: (area.width(), area.height()),
+                is_whole: matches!(fit, Fit::LeftWhole),
+            });
+        });
+    }
 
     #[test]
     fn colors_are_turned_around_for_gdi() {
         assert_eq!(color_ref(0x123456), COLORREF(0x563412));
+    }
+
+    /// The text as Windows draws it in so many pixels.
+    fn shown(font: HGDIOBJ, text: &[u16], width: i32, fit: Fit) -> String {
+        // Windows may write four units more than it was given.
+        let mut text = [text, &[0; 4]].concat();
+        let length = text.len() - 4;
+
+        // SAFETY: the text has the room Windows asks for, and the font outlives
+        // the context.
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            SelectObject(dc, font);
+            let mut area = RECT { right: width, bottom: 20, ..Default::default() };
+            let flags = fit.flags() | DT_MODIFYSTRING;
+            let room = std::slice::from_raw_parts_mut(text.as_mut_ptr(), length);
+            DrawTextW(dc, room, &mut area, flags);
+            let _ = DeleteDC(dc);
+        }
+
+        let end = text.iter().position(|&unit| unit == 0).unwrap_or(text.len());
+        String::from_utf16_lossy(&text[..end])
+    }
+
+    fn drawn(text: &str, width: i32, fit: Fit) -> String {
+        shown(Font::new("Segoe UI", 15, 400).0.into(), &units(text), width, fit)
+    }
+
+    /// Windows gives up on "..." in the middle when only a few pixels are
+    /// missing, or when the last folder alone is too wide.
+    #[test]
+    fn a_path_never_loses_letters_without_a_sign() {
+        let font = Font::new("Segoe UI", 12, 400);
+
+        for path in [r"C:\Users\Someone\Documents\project0", r"C:\Projects", r"\\server\share\folder"] {
+            for fit in [Fit::LeftPath, Fit::RightPath] {
+                let texts = texts(|| {
+                    // SAFETY: the context is deleted before the font in it.
+                    unsafe {
+                        let dc = CreateCompatibleDC(None);
+                        SelectObject(dc, font.0.into());
+                        (40..250).for_each(|width| Canvas(dc).text(path, Rect::at(0, 0, width, 20), fit, 0));
+                        let _ = DeleteDC(dc);
+                    }
+                });
+
+                let wrong: Vec<&Drawn> = texts.iter().filter(|text| text.is_cut_off()).collect();
+                assert!(wrong.is_empty(), "{} of {}, such as {:?}", wrong.len(), texts.len(), wrong[0]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_path_is_cut_in_the_middle() {
+        let path = r"Recent  ·  D:\Projects\Client work\A folder with a rather long name\2026\Reports";
+        assert_eq!(drawn(path, 1000, Fit::LeftPath), path);
+
+        let cut = drawn(path, 300, Fit::LeftPath);
+        assert!(cut.starts_with(r"Recent  ·  D:\Projects") && cut.ends_with(r"...\Reports"), "{cut}");
+    }
+
+    #[test]
+    fn a_last_folder_wider_than_the_row_shows_that_it_is_cut() {
+        let path = format!(r"D:\{}", "wide ".repeat(40));
+        let cut = drawn(&path, 300, Fit::LeftPath);
+        assert!(cut.starts_with(r"D:\") && cut.ends_with("..."), "{cut}");
     }
 }

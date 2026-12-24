@@ -1,5 +1,6 @@
 //! The ten pages, and the settings while they are being edited.
 
+use glide_core::list;
 use glide_core::placement::Rect;
 use glide_core::settings::{CustomCommand, Hotkey, SearchFilter, Settings, Theme, WebSearch};
 use glide_core::{commands, folders, text};
@@ -46,21 +47,38 @@ pub(super) struct Draft {
     pub(super) auto_start: bool,
     /// The window the Window page is about.
     pub(super) tab: Mode,
-    // The chosen rows of the lists.
-    filter: usize,
-    site: usize,
-    command: usize,
+    pub(super) filter: Place,
+    pub(super) site: Place,
+    pub(super) command: Place,
+}
+
+/// Where a list is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Place {
+    pub(super) chosen: usize,
+    /// The first row in view.
+    pub(super) first: usize,
+}
+
+impl Place {
+    /// Brings the chosen row into view, with no empty rows below the last one.
+    pub(super) fn reveal(&mut self, visible: usize, count: usize) {
+        self.chosen = self.chosen.min(count.saturating_sub(1));
+        let first = list::reveal(self.first, self.chosen, visible);
+        self.first = list::scroll(first, 0, visible, count);
+    }
 }
 
 impl Draft {
     pub(super) fn new(settings: Settings) -> Self {
         let auto_start = auto_start::is_on();
-        Self { settings, auto_start, tab: Mode::Launcher, filter: 0, site: 0, command: 0 }
+        let place = Place::default();
+        Self { settings, auto_start, tab: Mode::Launcher, filter: place, site: place, command: place }
     }
 
     fn chosen<T: Listed>(&mut self) -> Option<&mut T> {
-        let (items, at) = T::list(self);
-        items.get_mut(*at)
+        let (items, place) = T::list(self);
+        items.get_mut(place.chosen)
     }
 }
 
@@ -126,8 +144,8 @@ trait Listed: Sized + 'static {
     /// Whether the order means something.
     const HAS_ORDER: bool;
 
-    /// The entries, and which one is chosen.
-    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut usize);
+    /// The entries, and which of them are chosen and in view.
+    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut Place);
     fn cells(&self) -> [String; 3];
     /// What Add adds.
     fn sample() -> Self;
@@ -138,7 +156,7 @@ impl Listed for SearchFilter {
     const ROWS: usize = 4;
     const HAS_ORDER: bool = true;
 
-    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut usize) {
+    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut Place) {
         (&mut draft.settings.search_filters, &mut draft.filter)
     }
 
@@ -166,7 +184,7 @@ impl Listed for WebSearch {
     const ROWS: usize = 6;
     const HAS_ORDER: bool = true;
 
-    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut usize) {
+    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut Place) {
         (&mut draft.settings.web_searches, &mut draft.site)
     }
 
@@ -189,7 +207,7 @@ impl Listed for CustomCommand {
     const ROWS: usize = 5;
     const HAS_ORDER: bool = false;
 
-    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut usize) {
+    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut Place) {
         (&mut draft.settings.custom_commands, &mut draft.command)
     }
 
@@ -206,9 +224,9 @@ impl Listed for CustomCommand {
 /// is chosen now.
 fn change<T: Listed>(it: &Options, change: impl FnOnce(&mut Vec<T>, &mut usize)) {
     let mut draft = it.draft.borrow_mut();
-    let (items, at) = T::list(&mut draft);
-    change(items, at);
-    *at = (*at).min(items.len().saturating_sub(1));
+    let (items, place) = T::list(&mut draft);
+    change(items, &mut place.chosen);
+    place.reveal(T::ROWS, items.len());
     drop(draft);
     it.build();
 }
@@ -221,13 +239,13 @@ impl Form<'_> {
             columns: T::COLUMNS,
             rows: T::ROWS,
             cells: |draft| T::list(draft).0.iter().map(T::cells).collect(),
-            chosen: |draft| T::list(draft).1,
+            place: |draft| T::list(draft).1,
         });
 
         let (count, at) = {
             let mut draft = self.it.draft.borrow_mut();
-            let (items, at) = T::list(&mut draft);
-            (items.len(), *at)
+            let (items, place) = T::list(&mut draft);
+            (items.len(), place.chosen)
         };
         let when = |is_possible: bool, act: Click| is_possible.then_some(act);
         let mut buttons = vec![
@@ -333,11 +351,10 @@ fn window(form: &mut Form) {
     form.put(tabs, Kind::Tabs);
 
     // The picture is of the screen this window is on, at 100% scaling.
-    let screen = work_area(Some(it.window));
-    let work =
-        Rect::at(0, 0, (screen.width() * 96 / it.dpi).max(800), (screen.height() * 96 / it.dpi).max(500));
+    let (screen, dpi) = (work_area(Some(it.window)), it.screen_dpi.get());
+    let work = Rect::at(0, 0, (screen.width() * 96 / dpi).max(800), (screen.height() * 96 / dpi).max(500));
     let frame = form.strip(scale(250));
-    let preview = Preview { mode, frame, dpi: it.dpi, work };
+    let preview = Preview { mode, frame, dpi: it.dpi.get(), work };
     form.put(frame, Kind::Preview(preview));
 
     let strip = form.strip(scale(32));
@@ -363,28 +380,27 @@ fn window(form: &mut Form) {
         is_primary: false,
         is_enabled: true,
     };
-    form.put(Rect { left, right: left + scale(64), ..strip }, reset);
-    left += scale(72);
+    form.put(Rect { left, right: left + scale(52), ..strip }, reset);
+    left += scale(60);
 
     if mode == Mode::Dialog {
-        form.put(Rect { left, right: left + scale(128), ..strip }, Kind::UnderDialog);
-        left += scale(136);
+        form.put(Rect { left, right: left + scale(116), ..strip }, Kind::UnderDialog);
+        left += scale(124);
     }
 
     form.put(Rect { left, ..strip }, Kind::Size);
     form.note(match mode {
         Mode::Launcher => {
-            "Drag the window in the picture to place it; the side handles set the width and the bottom \
-             handle the rows. The spot is kept as a share of the screen, so it still fits at another \
-             resolution."
+            "Drag the window to place it and its edges to size it, or use the arrow keys, with Shift for \
+             the size. Its place is a share of the screen, so it still fits at another resolution."
         }
         Mode::Explorer => {
-            "The bar sits inside the Explorer window and follows it. Drag it in the picture or use the \
-             align buttons; the side handles set the width, the handle at the end of the list the rows."
+            "The bar sits inside the Explorer window and follows it. Drag it to place it and its edges to \
+             size it, or use the arrow keys, with Shift for the size."
         }
         Mode::Dialog => {
             "The bar attaches under the Open/Save dialog, or inside it over the file list, and follows it. \
-             Drag it in the picture or use the align buttons; the side handles set the width."
+             Drag it to place it and its edges to size it, or use the arrow keys, with Shift for the size."
         }
     });
 
@@ -450,7 +466,7 @@ fn hotkey(form: &mut Form) {
 
     form.section("In the search window");
     form.note(
-        "Enter open  ·  Ctrl+Enter open folder  ·  Shift+Enter copy path  ·  Ctrl+1…8 open a top result  ·  \
+        "Enter open  ·  Ctrl+Enter open folder  ·  Shift+Enter copy path  ·  Ctrl+1…9 open a top result  ·  \
          Tab browse into a folder  ·  F2 actions  ·  Alt+arrows move the window  ·  Esc hide",
     );
 }
@@ -586,6 +602,6 @@ fn about(form: &mut Form) {
 impl Options {
     /// How tall a note is when it is this wide.
     pub(super) fn note_height(&self, text: &str, width: i32) -> i32 {
-        gdi::measure(self.window, |canvas| canvas.wrapped_height(&self.fonts.small, text, width))
+        gdi::measure(self.window, |canvas| canvas.wrapped_height(&self.fonts().small, text, width))
     }
 }
