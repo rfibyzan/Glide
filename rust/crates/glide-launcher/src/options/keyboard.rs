@@ -50,9 +50,16 @@ pub(crate) fn takes(message: &MSG) -> bool {
 
     let held = Held { control: is_held(VK_CONTROL), shift: is_held(VK_SHIFT), alt: is_held(VK_MENU) };
     let is_ours = message.hwnd == options.window || options.is_inside(message.hwnd);
-    is_ours
+    let is_taken = is_ours
         && options.recording.get().is_none()
-        && options.on_key(VIRTUAL_KEY(message.wParam.0 as u16), held, is_repeat(message.lParam))
+        && options.on_key(VIRTUAL_KEY(message.wParam.0 as u16), held, is_repeat(message.lParam));
+
+    if is_taken {
+        // The window itself does not get to see this message.
+        options.access.look_again(message.message);
+    }
+
+    is_taken
 }
 
 /// Whether a key was down already.
@@ -443,18 +450,22 @@ pub(super) mod tests {
     use glide_core::placement::Rect;
     use glide_core::settings::{Settings, Theme};
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::Accessibility::UiaRootObjectId;
     use windows::Win32::UI::Controls::EM_GETSEL;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetFocus, SetFocus, VIRTUAL_KEY, VK_A, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2, VK_HOME,
         VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{MSG, SendMessageW, WM_CHAR, WM_KEYDOWN, WM_SETFOCUS};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MSG, PM_REMOVE, PeekMessageW, SendMessageW, WM_CHAR, WM_GETOBJECT, WM_KEYDOWN, WM_SETFOCUS,
+    };
 
     use super::super::controls::{Kind, Style};
     use super::super::pages::{PAGES, Page, Place};
     use super::super::tests::{SCALINGS, button, draw, draw_page, larger, odd, open, rescale, table};
     use super::super::{FOOTER, OPTIONS, Options, SIDEBAR, TITLE};
     use super::{Focus, Held, takes};
+    use crate::access::WM_TELL;
     use crate::layout::Mode;
 
     pub(in crate::options) const PLAIN: Held = Held { control: false, shift: false, alt: false };
@@ -1065,6 +1076,34 @@ pub(super) mod tests {
         let window = options.window;
         assert!(key(window, WM_KEYDOWN, VK_ESCAPE) && !is_open());
         assert!(!key(window, WM_KEYDOWN, VK_TAB));
+    }
+
+    /// These keys never reach the window itself.
+    #[test]
+    fn a_screen_reader_hears_of_a_key_at_once() {
+        let tells = || {
+            let mut message = MSG::default();
+            // SAFETY: the structure is a message.
+            let mut next = || unsafe { PeekMessageW(&mut message, None, WM_TELL, WM_TELL, PM_REMOVE) };
+            std::iter::from_fn(|| next().as_bool().then_some(())).count()
+        };
+        let options = open(Settings::default(), 96);
+        draw_page(&options, Page::General);
+        let tab = MSG {
+            hwnd: options.window,
+            message: WM_KEYDOWN,
+            wParam: WPARAM(VK_TAB.0.into()),
+            ..MSG::default()
+        };
+        assert!(takes(&tab));
+        assert_eq!(tells(), 0, "nobody asked");
+
+        options.access.handle(&*options, WM_GETOBJECT, WPARAM(0), LPARAM(UiaRootObjectId as isize));
+        options.access.handle(&*options, WM_TELL, WPARAM(0), LPARAM(0));
+        tells();
+        assert!(takes(&tab));
+        assert_eq!(tells(), 1);
+        options.close();
     }
 
     /// Nobody would find these keys otherwise.

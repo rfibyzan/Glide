@@ -268,7 +268,8 @@ impl Options {
         let (width, height) = self.size();
         let (title, sidebar, button) = (self.scale(TITLE), self.scale(SIDEBAR), self.scale(TITLE_BUTTON));
         let (controls, here) = (self.controls(), self.page_number());
-        let on_page = controls.len() - FOOTER_BUTTONS;
+        // There are none before the first page is ready.
+        let on_page = controls.len().saturating_sub(FOOTER_BUTTONS);
 
         let whole = Part::new(WINDOW, WINDOW, Role::Window, "Glide Options", Rect::at(0, 0, width, height));
         let names = Rect { left: 0, top: title, right: sidebar, bottom: height };
@@ -368,7 +369,7 @@ impl Options {
     /// The control with this number that is still there, and which of its
     /// parts.
     fn control_of(&self, [what, page, number]: Id) -> Option<(usize, Option<usize>)> {
-        let on_page = self.controls.borrow().len() - FOOTER_BUTTONS;
+        let on_page = self.controls.borrow().len().checked_sub(FOOTER_BUTTONS)?;
         let here = self.page_and_tab();
         let (number, piece) = match what {
             FOOTER_BUTTON => return Some((on_page + usize::try_from(page).ok()?, None)),
@@ -469,17 +470,22 @@ impl Described for Options {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::collections::HashSet;
     use std::rc::Rc;
 
     use glide_core::access::{Change, Part, Role, State, WINDOW, changes};
     use glide_core::settings::{Settings, Theme};
-    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetFocus, SetKeyboardState, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_F9, VK_LEFT, VK_RETURN, VK_SPACE,
         VK_TAB, VK_VOLUME_UP,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CHAR, WM_KEYDOWN};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CWPSTRUCT, CallNextHookEx, SendMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_CALLWNDPROC,
+        WM_CHAR, WM_KEYDOWN, WM_PARENTNOTIFY,
+    };
 
     use super::super::controls::{Kind, Style};
     use super::super::keyboard::tests::{PLAIN, SHIFT, go, press};
@@ -530,6 +536,46 @@ mod tests {
         unsafe {
             SendMessageW(options.window, WM_KEYDOWN, Some(WPARAM(key.0.into())), Some(LPARAM(0)));
         }
+    }
+
+    /// Windows tells the window of each text box that it makes, and passes on
+    /// what others ask while it is at it.
+    extern "system" fn ask(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        // SAFETY: that is what Windows passes to such a hook.
+        if unsafe { &*(lparam.0 as *const CWPSTRUCT) }.message == WM_PARENTNOTIFY {
+            super::super::with(|options| {
+                ASKED.set(ASKED.get() + 1);
+                let tree = options.describe();
+                assert!(tree.find(WINDOW).is_some());
+            });
+        }
+        // SAFETY: passes on what came in.
+        unsafe { CallNextHookEx(None, code, wparam, lparam) }
+    }
+
+    thread_local! { static ASKED: Cell<usize> = const { Cell::new(0) }; }
+
+    #[test]
+    fn a_page_that_is_not_ready_can_be_asked_about() {
+        // The window is there a little before its first page.
+        let options = open(Settings::default(), 96);
+        let tree = options.describe();
+        assert_eq!(names(&tree)[..2], [(Role::Window, "Glide Options"), (Role::Tab, "Pages")]);
+        assert_eq!(tree.parts.iter().filter(|part| part.role == Role::Button).count(), 2);
+        assert!(!options.act([FOOTER_BUTTON, 1, 0], Act::Press));
+
+        // SAFETY: the hook is for this thread and is gone before the test ends.
+        let hook =
+            unsafe { SetWindowsHookExW(WH_CALLWNDPROC, Some(ask), None, GetCurrentThreadId()) }.unwrap();
+
+        for (page, ..) in PAGES {
+            draw_page(&options, page);
+        }
+
+        // SAFETY: as above.
+        unsafe { UnhookWindowsHookEx(hook) }.unwrap();
+        assert!(ASKED.get() > 10, "asked {} times", ASKED.get());
+        options.close();
     }
 
     #[test]

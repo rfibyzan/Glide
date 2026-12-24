@@ -33,7 +33,7 @@ use windows::core::BSTR;
 use self::element::Element;
 use crate::{launcher, options};
 
-const WM_TELL: u32 = WM_APP + 8;
+pub(crate) const WM_TELL: u32 = WM_APP + 8;
 const WM_PRESS: u32 = WM_APP + 9;
 
 /// What a client wants done.
