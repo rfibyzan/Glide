@@ -30,12 +30,16 @@ struct Cases {
     folder: Vec<Listing>,
     lines: Vec<String>,
     slides: Vec<Slide>,
-    flashes: Vec<Moment<(bool, i32, i32, u32)>>,
+    flashes: Vec<Moment<Flash>>,
     refusals: Vec<Moment<(i32, i32, u32)>>,
     scrolls: Vec<Scroll>,
     scalings: Vec<Scaling>,
     store: Vec<Found>,
 }
+
+/// Whether the new text is there, its shift and strength, how long that stays,
+/// and from when it goes on when it is shown once more.
+type Flash = (bool, i32, i32, u32, u32);
 
 #[derive(Deserialize)]
 struct CalculatorCase {
@@ -393,7 +397,8 @@ fn movements_look_the_same() {
         let show = |is_moving| {
             let Swap { is_new, shift, strength } = motion::flash(case.elapsed, is_moving)?;
             let wait = motion::flash_wait(case.elapsed, is_moving);
-            Some((is_new, thousandths(shift), thousandths(strength), wait))
+            let again = motion::flash_again(case.elapsed, is_moving);
+            Some((is_new, thousandths(shift), thousandths(strength), wait, again))
         };
         assert_eq!((show(true), show(false)), (case.moving, case.still), "{} ms", case.elapsed);
     }

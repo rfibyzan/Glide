@@ -193,7 +193,7 @@ internal static class LauncherCases
     private static object Flash(int elapsed)
     {
         object? Show(bool isMoving) => Motion.Flash(elapsed, isMoving) is Swap swap
-            ? new object[] { swap.IsNew, Thousandths(swap.Shift), Thousandths(swap.Strength), Motion.FlashWait(elapsed, isMoving) }
+            ? new object[] { swap.IsNew, Thousandths(swap.Shift), Thousandths(swap.Strength), Motion.FlashWait(elapsed, isMoving), Motion.FlashAgain(elapsed, isMoving) }
             : null;
         return new { elapsed, moving = Show(true), still = Show(false) };
     }

@@ -1,7 +1,8 @@
 //! Draws the window: the search line, the rows, and the strip with the keys.
 
+use glide_core::motion::Swap;
 use glide_core::placement::Rect;
-use glide_core::{commands, list};
+use glide_core::{accent, commands, list};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 
@@ -15,14 +16,36 @@ const KEYS: &str = "Enter  Open        Ctrl+Enter  Open folder        Tab  Brows
 /// Rows with a digit that opens them.
 pub(crate) const NUMBERED: usize = 9;
 
-/// What stands at the right end of a row.
+/// The key for a row.
 #[derive(Clone, Copy, PartialEq)]
-enum Hint {
+enum Key {
     None,
     /// Enter opens this row.
     Enter,
     /// Ctrl with this digit does.
     Digit(usize),
+}
+
+/// What stands at the right end of a row: its key, or for a moment that it was
+/// copied.
+#[derive(Clone, Copy)]
+struct Hint {
+    key: Key,
+    copied: Option<Swap>,
+}
+
+impl Hint {
+    fn is_there(self) -> bool {
+        self.key != Key::None || self.copied.is_some()
+    }
+
+    fn key(self) -> String {
+        match self.key {
+            Key::None => String::new(),
+            Key::Enter => "Enter".into(),
+            Key::Digit(digit) => format!("Ctrl+{digit}"),
+        }
+    }
 }
 
 /// One painting: the launcher with its colors and fonts, and what to draw on.
@@ -33,6 +56,8 @@ struct Painter<'a> {
     canvas: Canvas,
     width: i32,
     height: i32,
+    /// Which row says that it was copied, and how.
+    copied: Option<(usize, Swap)>,
 }
 
 impl Launcher {
@@ -50,13 +75,14 @@ impl Launcher {
 
         let (theme, fonts) = (self.theme(), self.fonts());
         let (width, height) = self.size();
+        let copied = self.copied();
         let mut paint = PAINTSTRUCT::default();
 
         // SAFETY: the window belongs to this thread, and each begin has its
         // end.
         let target = unsafe { BeginPaint(self.window, &mut paint) };
         self.picture.borrow_mut().paint(target, width, height, |canvas| {
-            Painter { it: self, theme: &theme, fonts: &fonts, canvas, width, height }.draw(&icons);
+            Painter { it: self, theme: &theme, fonts: &fonts, canvas, width, height, copied }.draw(&icons);
         });
         let _ = unsafe { EndPaint(self.window, &paint) };
     }
@@ -213,8 +239,11 @@ impl Painter<'_> {
         if let Some(sum) = it.sum() {
             self.selection(top);
             self.glyph(glyph::CALCULATOR, top);
-            let detail = ("Calculator  ·  Enter to copy", Fit::Left);
-            self.two_lines(top, &sum, &[], detail, colors.accent, Hint::None);
+            let about = "Calculator  ·  ";
+            let hint = Hint { key: Key::None, copied: None };
+            let below = self.two_lines(top, &sum, &[], (about, Fit::Left), colors.accent, hint);
+            let rest = Rect { left: below.left + canvas.width(&units(about)), ..below };
+            self.word("Enter to copy", rest, Fit::Left, colors.selection, self.copied_at(0));
             return;
         }
 
@@ -243,7 +272,8 @@ impl Painter<'_> {
         for (at, row) in rows.iter().enumerate().skip(scroll).take(visible) {
             let is_selected = at == it.selected.get();
             let number = at - scroll + 1;
-            let digit = if number <= NUMBERED { Hint::Digit(number) } else { Hint::None };
+            let digit = if number <= NUMBERED { Key::Digit(number) } else { Key::None };
+            let copied = self.copied_at(at);
 
             if is_selected {
                 self.selection(top);
@@ -257,9 +287,9 @@ impl Painter<'_> {
             }
 
             if it.is_compact() {
-                self.one_line(top, row, digit);
+                self.one_line(top, row, Hint { key: digit, copied }, is_selected);
             } else {
-                let hint = if is_selected { Hint::Enter } else { digit };
+                let hint = Hint { key: if is_selected { Key::Enter } else { digit }, copied };
                 let fit = if row.is_file() { Fit::LeftPath } else { Fit::Left };
                 self.two_lines(top, row.name(), row.lit(), (&row.details(), fit), colors.ink, hint);
             }
@@ -290,8 +320,8 @@ impl Painter<'_> {
         self.lines(line, title, &[], self.theme.palette.ink, (detail, Fit::Left));
     }
 
-    /// Two lines of text in the height of a row.
-    fn lines(&self, area: Rect, title: &str, lit: &[u32], color: u32, (detail, fit): (&str, Fit)) {
+    /// Two lines of text in the height of a row. Returns where the second is.
+    fn lines(&self, area: Rect, title: &str, lit: &[u32], color: u32, (detail, fit): (&str, Fit)) -> Rect {
         let (it, canvas) = (self.it, self.canvas);
         let middle = area.top + it.row_height() / 2;
         canvas.font(&self.fonts.name);
@@ -300,6 +330,26 @@ impl Painter<'_> {
         canvas.font(&self.fonts.small);
         let second = Rect { top: middle, bottom: area.bottom - it.scale(6), ..area };
         canvas.text(detail, second, fit, self.theme.palette.dim);
+        second
+    }
+
+    /// How a row says that it was copied, while it does.
+    fn copied_at(&self, row: usize) -> Option<Swap> {
+        self.copied.filter(|(copied, _)| *copied == row).map(|(_, swap)| swap)
+    }
+
+    /// The key for a row on the given color, or "Copied" in its place.
+    fn word(&self, key: &str, area: Rect, fit: Fit, ground: u32, copied: Option<Swap>) {
+        let colors = &self.theme.palette;
+        let Some(Swap { is_new, shift, strength }) = copied else {
+            self.canvas.text(key, area, fit, colors.dim);
+            return;
+        };
+
+        let (word, color) = if is_new { ("Copied", colors.ink) } else { (key, colors.dim) };
+        let down = (shift * f64::from(self.it.dpi.get()) / 96.0).round_ties_even() as i32;
+        let area = Rect { top: area.top + down, bottom: area.bottom + down, ..area };
+        self.canvas.text(word, area, fit, accent::mix(color, ground, strength));
     }
 
     /// The background of the selected row.
@@ -362,16 +412,18 @@ impl Painter<'_> {
     }
 
     /// A row of a bar: the name, then the folder, then the keys.
-    fn one_line(&self, top: i32, row: &Row, hint: Hint) {
+    fn one_line(&self, top: i32, row: &Row, hint: Hint, is_selected: bool) {
         let (it, canvas, dim) = (self.it, self.canvas, self.theme.palette.dim);
         let left = self.tile(top).right + it.scale(8);
         let mut area = self.line(left, top);
         area.right -= it.scale(6);
 
-        if let Hint::Digit(digit) = hint {
+        if hint.is_there() {
+            let colors = &self.theme.palette;
+            let ground = if is_selected { colors.selection } else { colors.background };
             canvas.font(&self.fonts.small);
             let keys = Rect { left: area.right - it.scale(44), ..area };
-            canvas.text(&format!("Ctrl+{digit}"), keys, Fit::Right, dim);
+            self.word(&hint.key(), keys, Fit::Right, ground, hint.copied);
             area.right -= it.scale(50);
         }
 
@@ -390,28 +442,34 @@ impl Painter<'_> {
     }
 
     /// A row of the launcher: the name above, the place below, the keys at the
-    /// right.
-    fn two_lines(&self, top: i32, title: &str, lit: &[u32], detail: (&str, Fit), color: u32, hint: Hint) {
-        let (it, canvas, dim) = (self.it, self.canvas, self.theme.palette.dim);
+    /// right. Returns where the place is.
+    fn two_lines(
+        &self,
+        top: i32,
+        title: &str,
+        lit: &[u32],
+        detail: (&str, Fit),
+        color: u32,
+        hint: Hint,
+    ) -> Rect {
+        let (it, canvas, colors) = (self.it, self.canvas, &self.theme.palette);
         let mut area = self.line(self.tile(top).right + it.scale(12), top);
         let end = area.right - it.scale(6);
-        area.right -= it.scale(if hint == Hint::None { 4 } else { 56 });
-        self.lines(area, title, lit, color, detail);
+        area.right -= it.scale(if hint.is_there() { 56 } else { 4 });
+        let below = self.lines(area, title, lit, color, detail);
 
-        match hint {
-            Hint::None => {}
-            Hint::Enter => {
-                let (width, height, edge) = (it.scale(46), it.scale(22), it.scale(1));
-                let key = Rect::at(end - width, top + (it.row_height() - height) / 2, width, height);
-                canvas.rounded(key, it.scale(5), &self.theme.border);
-                canvas.rounded(key.inset(edge), it.scale(4), &self.theme.raised);
-                canvas.text("Enter", key, Fit::Center, dim);
-            }
-            Hint::Digit(digit) => {
-                let keys = Rect { left: area.right, right: end, ..area };
-                canvas.text(&format!("Ctrl+{digit}"), keys, Fit::Right, dim);
-            }
+        if hint.key == Key::Enter {
+            let (width, height, edge) = (it.scale(46), it.scale(22), it.scale(1));
+            let key = Rect::at(end - width, top + (it.row_height() - height) / 2, width, height);
+            canvas.rounded(key, it.scale(5), &self.theme.border);
+            canvas.rounded(key.inset(edge), it.scale(4), &self.theme.raised);
+            self.word(&hint.key(), key, Fit::Center, colors.raised, hint.copied);
+        } else if hint.is_there() {
+            let keys = Rect { left: area.right, right: end, ..area };
+            self.word(&hint.key(), keys, Fit::Right, colors.background, hint.copied);
         }
+
+        below
     }
 
     /// A name with the letters the query found in the accent color. One that

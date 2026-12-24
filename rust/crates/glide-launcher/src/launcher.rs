@@ -39,6 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
+use crate::copied::Copied;
 use crate::dialog::{self, FileDialog, NameToRestore};
 use crate::explorer::{self, Selection};
 use crate::gdi::{self, Picture};
@@ -71,6 +72,7 @@ const TRIM: usize = 4;
 const DIALOG_CHECK: usize = 5;
 const RESTORE_NAME: usize = 6;
 const SELECT_FILE: usize = 7;
+pub(crate) const COPIED: usize = 8;
 
 /// How long after opening a loss of focus is not taken for the user leaving:
 /// Windows can report one while the window is still coming to the front.
@@ -106,6 +108,7 @@ pub(crate) struct Launcher {
     /// The name of the filter in use, next to the query.
     pub(crate) filter: RefCell<Option<Rc<str>>>,
     pub(crate) notice: RefCell<Option<Rc<str>>>,
+    pub(crate) copied: Cell<Option<Copied>>,
 
     pub(crate) pointer: Pointer,
     pub(crate) place: Place,
@@ -247,6 +250,7 @@ impl Launcher {
             sum: RefCell::default(),
             filter: RefCell::default(),
             notice: RefCell::default(),
+            copied: Cell::new(None),
             pointer: Pointer::default(),
             place: Place::default(),
             is_visible: Cell::new(false),
@@ -311,12 +315,12 @@ impl Launcher {
         let _ = unsafe { InvalidateRect(Some(self.window), None, false) };
     }
 
-    fn set_timer(&self, timer: usize, milliseconds: u32) {
+    pub(crate) fn set_timer(&self, timer: usize, milliseconds: u32) {
         // SAFETY: as above.
         unsafe { SetTimer(Some(self.window), timer, milliseconds, None) };
     }
 
-    fn stop_timer(&self, timer: usize) {
+    pub(crate) fn stop_timer(&self, timer: usize) {
         // SAFETY: as above.
         let _ = unsafe { KillTimer(Some(self.window), timer) };
     }
@@ -434,6 +438,7 @@ impl Launcher {
                     self.selection.take();
                 }
             }
+            COPIED => self.go_on_saying_copied(),
             _ => self.stop_timer(timer),
         }
     }
@@ -722,6 +727,7 @@ impl Launcher {
 
         self.is_visible.set(false);
         self.place.moved.set((0, 0));
+        self.copied.set(None);
         self.searches.stop();
         self.stop_timer(FOCUS_CHECK);
         // SAFETY: as above.
@@ -1004,7 +1010,7 @@ fn saved_at(file: &std::path::Path) -> Option<SystemTime> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use glide_core::placement::Rect;
     use glide_core::settings::{DEFAULT_LAUNCHER_WIDTH, Placement};
     use glide_core::store::Store;
@@ -1016,7 +1022,7 @@ mod tests {
     use crate::{Source, rows};
 
     /// A window that is never shown, and goes with its thread.
-    fn window(area: Rect) -> HWND {
+    pub(crate) fn window(area: Rect) -> HWND {
         let Rect { left, top, .. } = area;
         let (class, style) = (w!("STATIC"), WINDOW_EX_STYLE(0));
         let (width, height) = (area.width(), area.height());
@@ -1029,7 +1035,7 @@ mod tests {
 
     /// A launcher with more rows than fit. It gets no messages but those a test
     /// hands it.
-    fn launcher(settings: Settings) -> Launcher {
+    pub(crate) fn launcher(settings: Settings) -> Launcher {
         let source = Source::Paths(Store::parse("C:\\work\\report.txt\n"));
         let it = Launcher::new(window(Rect::at(0, 0, 100, 100)), settings, source).unwrap();
         let folders: Vec<String> = (0..20).map(|number| format!(r"C:\work\{number}")).collect();

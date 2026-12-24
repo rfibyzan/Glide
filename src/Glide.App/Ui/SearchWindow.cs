@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Glide.App.Integration;
@@ -581,6 +582,7 @@ internal sealed class SearchWindow
         _results = [];
         _selected = 0;
         _scrollOffset = 0;
+        _copied = null;
         _filterLabel = null;
 
         PlaceWindow();
@@ -1137,6 +1139,12 @@ internal sealed class SearchWindow
                 if (wParam.ToInt64() == DialogRetryTimerId)
                 {
                     RetryDialog();
+                    return IntPtr.Zero;
+                }
+
+                if (wParam.ToInt64() == CopiedTimerId)
+                {
+                    GoOnSayingCopied();
                     return IntPtr.Zero;
                 }
 
@@ -1774,7 +1782,11 @@ internal sealed class SearchWindow
         // If calculator result is showing and selected, copy it
         if (_calculatorResult is not null && _selected == 0)
         {
-            CopyToClipboard(_calculatorResult);
+            if (CopyToClipboard(_calculatorResult))
+            {
+                SayCopied();
+            }
+
             return;
         }
 
@@ -2144,14 +2156,61 @@ internal sealed class SearchWindow
         }
 
         string path = _results[Math.Clamp(_selected, 0, _results.Length - 1)].Entry.Path;
-        CopyToClipboard(path);
+
+        if (CopyToClipboard(path))
+        {
+            SayCopied();
+        }
     }
 
-    private void CopyToClipboard(string text)
+    private const int CopiedTimerId = 8;
+
+    /// <summary>The row that went to the clipboard a moment ago and says so, and since when.</summary>
+    private (int Row, long Since, bool IsMoving)? _copied;
+
+    /// <summary>
+    /// The chosen row says that it was copied. It goes on saying so when the
+    /// pointer chooses another one, as it does once the menu is gone.
+    /// </summary>
+    private void SayCopied()
+    {
+        bool isMoving = NativeMethods.MayMove();
+        int elapsed = _copied is { } before && CopiedAt(_selected) is not null
+            ? Motion.FlashAgain(ElapsedMs(before.Since), isMoving)
+            : 0;
+        _copied = (_selected, Stopwatch.GetTimestamp() - (elapsed * Stopwatch.Frequency / 1000), isMoving);
+        GoOnSayingCopied();
+    }
+
+    /// <summary>How a row says that it was copied, while it does.</summary>
+    private Swap? CopiedAt(int row) =>
+        _copied is { } copied && copied.Row == row ? Motion.Flash(ElapsedMs(copied.Since), copied.IsMoving) : null;
+
+    /// <summary>Draws it as it is now, until it is over.</summary>
+    private void GoOnSayingCopied()
+    {
+        if (_copied is { } copied && CopiedAt(copied.Row) is not null)
+        {
+            int wait = Motion.FlashWait(ElapsedMs(copied.Since), copied.IsMoving);
+            NativeMethods.SetTimer(_hwnd, (UIntPtr)CopiedTimerId, (uint)wait, IntPtr.Zero);
+        }
+        else
+        {
+            _copied = null;
+            NativeMethods.KillTimer(_hwnd, (UIntPtr)CopiedTimerId);
+        }
+
+        NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+    }
+
+    private static int ElapsedMs(long since) => (int)Stopwatch.GetElapsedTime(since).TotalMilliseconds;
+
+    /// <summary>True when the text is on the clipboard.</summary>
+    private bool CopyToClipboard(string text)
     {
         if (!NativeMethods.OpenClipboard(_hwnd))
         {
-            return;
+            return false;
         }
 
         try
@@ -2163,14 +2222,14 @@ internal sealed class SearchWindow
             IntPtr hGlobal = NativeMethods.GlobalAlloc(NativeMethods.GmemMoveable, (uint)byteCount);
             if (hGlobal == IntPtr.Zero)
             {
-                return;
+                return false;
             }
 
             IntPtr ptr = NativeMethods.GlobalLock(hGlobal);
             if (ptr == IntPtr.Zero)
             {
                 NativeMethods.GlobalFree(hGlobal);
-                return;
+                return false;
             }
 
             try
@@ -2188,7 +2247,10 @@ internal sealed class SearchWindow
             if (NativeMethods.SetClipboardData(NativeMethods.CfUnicodeText, hGlobal) == IntPtr.Zero)
             {
                 NativeMethods.GlobalFree(hGlobal);
+                return false;
             }
+
+            return true;
         }
         finally
         {
@@ -2576,6 +2638,7 @@ internal sealed class SearchWindow
         _results = results;
         _selected = 0;
         _scrollOffset = 0;
+        _copied = null;
         UpdateWindowSize();
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
@@ -2908,6 +2971,7 @@ internal sealed class SearchWindow
     {
         _visible = false;
         ResetMove();
+        _copied = null;
         _searchCancel?.Cancel();
         _searchCancel = null;
         _searching = false;
@@ -3639,17 +3703,16 @@ internal sealed class SearchWindow
     /// lit, the folder in grey to the right (shortened in the middle), and the
     /// Ctrl+N hint. Same layout as Listary's Explorer and dialog bar.
     /// </summary>
-    private void PaintCompactRow(IntPtr dc, int width, int top, SearchResult result, string name, string? hint)
+    private void PaintCompactRow(IntPtr dc, int width, int top, SearchResult result, string name, string? hint, bool isSelected, Swap? copied)
     {
         int left = IconLeft + IconSize + Scale(8);
         int right = width - SidePadding - Scale(6);
 
-        if (hint is not null)
+        if (hint is not null || copied is not null)
         {
             NativeMethods.SelectObject(dc, _fontPath);
-            SetColor(dc, _palette.Dim);
             var hintRect = new NativeMethods.Rect { Left = right - Scale(44), Top = top, Right = right, Bottom = top + RowHeight };
-            NativeMethods.DrawTextW(dc, hint, hint.Length, ref hintRect, NativeMethods.DtRight | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
+            PaintWord(dc, hint, hintRect, NativeMethods.DtRight, isSelected ? _palette.Selection : _palette.Background, copied);
             right -= Scale(50);
         }
 
@@ -3679,6 +3742,27 @@ internal sealed class SearchWindow
             SetColor(dc, _palette.Dim);
             var rect = new NativeMethods.Rect { Left = folderLeft, Top = top, Right = right, Bottom = top + RowHeight };
             NativeMethods.DrawTextW(dc, folder, folder.Length, ref rect, NativeMethods.DtRight | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix | PathEllipsis);
+        }
+    }
+
+    /// <summary>The key for a row on the given color, or "Copied" in its place.</summary>
+    private void PaintWord(IntPtr dc, string? key, NativeMethods.Rect area, uint align, int ground, Swap? copied)
+    {
+        (string? word, int color) = (key, _palette.Dim);
+
+        if (copied is { } swap)
+        {
+            (word, color) = swap.IsNew ? ("Copied", _palette.Ink) : (key, _palette.Dim);
+            color = AccentPresets.Mix(color, ground, swap.Strength);
+            int down = (int)Math.Round(swap.Shift * _dpi / 96.0);
+            area.Top += down;
+            area.Bottom += down;
+        }
+
+        if (word is not null)
+        {
+            SetColor(dc, color);
+            NativeMethods.DrawTextW(dc, word, word.Length, ref area, align | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
         }
     }
 
@@ -3732,7 +3816,17 @@ internal sealed class SearchWindow
         {
             PaintRowBackground(dc, width, top, selected: _selected == 0);
             PaintGlyphIcon(dc, UiNative.GlyphCalculator, top);
-            PaintTwoLines(dc, width, top, _calculatorResult, [], "Calculator  ·  Enter to copy", isPath: false, _palette.Accent, hint: null);
+            const string About = "Calculator  ·  ";
+            PaintTwoLines(dc, width, top, _calculatorResult, [], About, isPath: false, _palette.Accent, hint: null, copied: null);
+            NativeMethods.GetTextExtentPoint32W(dc, About, About.Length, out NativeMethods.Size about);
+            var rest = new NativeMethods.Rect
+            {
+                Left = IconLeft + IconSize + Scale(12) + about.Cx,
+                Top = top + (rowHeight / 2),
+                Right = width - pad - Scale(4),
+                Bottom = top + rowHeight - Scale(6),
+            };
+            PaintWord(dc, "Enter to copy", rest, NativeMethods.DtEndEllipsis, _palette.Selection, CopiedAt(0));
             return;
         }
 
@@ -3803,13 +3897,13 @@ internal sealed class SearchWindow
 
             if (IsCompact)
             {
-                PaintCompactRow(dc, width, top, result, name, hint);
+                PaintCompactRow(dc, width, top, result, name, hint, i == _selected, CopiedAt(i));
                 continue;
             }
 
             int[] highlight = result.Title is null ? result.NamePositions : [];
             bool isPath = result.Kind is not (SearchResultKind.WebSearch or SearchResultKind.Command);
-            PaintTwoLines(dc, width, top, name, highlight, subtitle, isPath, _palette.Ink, i == _selected ? EnterHint : hint);
+            PaintTwoLines(dc, width, top, name, highlight, subtitle, isPath, _palette.Ink, i == _selected ? EnterHint : hint, CopiedAt(i));
         }
 
         // A thin rounded scroll thumb when the list is longer than the window.
@@ -3909,10 +4003,10 @@ internal sealed class SearchWindow
     }
 
     /// <summary>Name on the first line, location on the second, shortcut hint on the right.</summary>
-    private void PaintTwoLines(IntPtr dc, int width, int top, string title, int[] highlight, string subtitle, bool isPath, int titleColor, string? hint)
+    private void PaintTwoLines(IntPtr dc, int width, int top, string title, int[] highlight, string subtitle, bool isPath, int titleColor, string? hint, Swap? copied)
     {
         int left = IconLeft + IconSize + Scale(12);
-        int right = width - SidePadding - (hint is null ? Scale(4) : Scale(56));
+        int right = width - SidePadding - (hint is null && copied is null ? Scale(4) : Scale(56));
         int mid = top + (RowHeight / 2);
 
         NativeMethods.SelectObject(dc, _fontName);
@@ -3923,7 +4017,7 @@ internal sealed class SearchWindow
         // A last folder wider than the row is cut at its end as well.
         DrawText(dc, subtitle, left, mid, right, top + RowHeight - Scale(6), isPath ? PathEllipsis | NativeMethods.DtEndEllipsis : NativeMethods.DtEndEllipsis);
 
-        if (hint is not null)
+        if (hint is not null || copied is not null)
         {
             int hintRight = width - SidePadding - Scale(6);
 
@@ -3936,15 +4030,13 @@ internal sealed class SearchWindow
                 int chipTop = top + ((RowHeight - chipHeight) / 2);
                 UiNative.FillRounded(dc, chipLeft, chipTop, hintRight, chipTop + chipHeight, Scale(5), _brushBorder);
                 UiNative.FillRounded(dc, chipLeft + Scale(1), chipTop + Scale(1), hintRight - Scale(1), chipTop + chipHeight - Scale(1), Scale(4), _brushRaised);
-                SetColor(dc, _palette.Dim);
                 var chipRect = new NativeMethods.Rect { Left = chipLeft, Top = chipTop, Right = hintRight, Bottom = chipTop + chipHeight };
-                NativeMethods.DrawTextW(dc, hint, hint.Length, ref chipRect, NativeMethods.DtCenter | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
+                PaintWord(dc, hint, chipRect, NativeMethods.DtCenter, _palette.Raised, copied);
                 return;
             }
 
-            SetColor(dc, _palette.Dim);
             var hintRect = new NativeMethods.Rect { Left = right, Top = top, Right = hintRight, Bottom = top + RowHeight };
-            NativeMethods.DrawTextW(dc, hint, hint.Length, ref hintRect, NativeMethods.DtRight | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
+            PaintWord(dc, hint, hintRect, NativeMethods.DtRight, _palette.Background, copied);
         }
     }
 

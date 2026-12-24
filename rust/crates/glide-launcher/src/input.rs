@@ -78,7 +78,11 @@ impl Launcher {
             VK_C if control => {
                 let selected = self.editor.borrow().selected();
 
-                if selected.is_empty() { self.copy_path() } else { shell::copy(self.window, &selected) }
+                if selected.is_empty() {
+                    self.copy_path();
+                } else {
+                    shell::copy(self.window, &selected);
+                }
             }
 
             VK_UP => self.select_by(-1),

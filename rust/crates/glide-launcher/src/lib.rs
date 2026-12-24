@@ -2,6 +2,7 @@
 //! the shortcuts and the tray icon. Drawn with GDI, without a UI framework.
 
 mod actions;
+mod copied;
 mod dialog;
 mod explorer;
 mod gdi;

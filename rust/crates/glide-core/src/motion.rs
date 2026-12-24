@@ -83,6 +83,12 @@ pub fn flash_wait(elapsed: u32, is_moving: bool) -> u32 {
     wait(elapsed, if is_moving { 2 * HALF_SWAP_MS } else { 0 }, FLASH_MS)
 }
 
+/// From when a text of [`flash`] goes on that is to be shown once more: it
+/// stays where it is, and its time starts anew.
+pub fn flash_again(elapsed: u32, is_moving: bool) -> u32 {
+    if is_moving { elapsed.min(2 * HALF_SWAP_MS) } else { 0 }
+}
+
 /// How long a field of [`refusal`] stays as it is.
 pub fn refusal_wait(elapsed: u32, is_moving: bool) -> u32 {
     wait(elapsed, if is_moving { SHAKE_MS } else { 0 }, REFUSAL_MS)

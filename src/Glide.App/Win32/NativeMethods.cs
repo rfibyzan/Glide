@@ -298,6 +298,14 @@ public static class NativeMethods
     [DllImport("user32.dll")]
     public static extern bool KillTimer(IntPtr hWnd, UIntPtr id);
 
+    private const uint SpiGetClientAreaAnimation = 0x1042;
+
+    [DllImport("user32.dll")]
+    private static extern bool SystemParametersInfoW(uint action, uint parameter, out int value, uint change);
+
+    /// <summary>Whether anything may move: "Animation effects" in the settings of Windows.</summary>
+    public static bool MayMove() => SystemParametersInfoW(SpiGetClientAreaAnimation, 0, out int isOn, 0) && isOn != 0;
+
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
 

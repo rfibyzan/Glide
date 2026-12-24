@@ -10,6 +10,7 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
 use windows::core::{PCWSTR, w};
 
 use crate::gdi::{Brush, Font, color_ref};
@@ -120,6 +121,21 @@ impl Palette {
 /// Whether the taskbar is light. It has a setting of its own.
 pub(crate) fn taskbar_is_light() -> bool {
     personal(w!("SystemUsesLightTheme")) == Some(1)
+}
+
+/// Whether anything may move: "Animation effects" in the settings of Windows.
+pub(crate) fn may_move() -> bool {
+    let mut is_on = 0i32;
+    // SAFETY: the answer takes the four bytes there is room for.
+    let asked = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut is_on).cast()),
+            Default::default(),
+        )
+    };
+    asked.is_ok() && is_on != 0
 }
 
 fn personal(name: PCWSTR) -> Option<u32> {

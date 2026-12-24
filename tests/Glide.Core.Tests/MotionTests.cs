@@ -45,6 +45,18 @@ public sealed class MotionTests
         Assert.Equal(0.5, swap.Strength, 6);
     }
 
+    /// <summary>A row that is copied twice goes on saying so: the word does not leave and come back.</summary>
+    [Theory]
+    [InlineData(100, 100)]
+    [InlineData(299, 299)]
+    [InlineData(900, 300)]
+    [InlineData(1700, 300)]
+    public void Flash_ShownOnceMore_GoesOnFromWhereItIs(int elapsed, int from)
+    {
+        Assert.Equal(from, Motion.FlashAgain(elapsed, isMoving: true));
+        Assert.Equal(0, Motion.FlashAgain(elapsed, isMoving: false));
+    }
+
     [Theory]
     [InlineData(80, 6)]
     [InlineData(160, -6)]

@@ -51,7 +51,10 @@ impl Launcher {
 
     pub(crate) fn open_selected(&self) {
         if let Some(sum) = self.sum() {
-            shell::copy(self.window, &sum);
+            if shell::copy(self.window, &sum) {
+                self.say_copied();
+            }
+
             return;
         }
 
@@ -181,8 +184,8 @@ impl Launcher {
     }
 
     pub(crate) fn copy_path(&self) {
-        if let Some(row) = self.selected_row() {
-            shell::copy(self.window, &row.path);
+        if self.selected_row().is_some_and(|row| shell::copy(self.window, &row.path)) {
+            self.say_copied();
         }
     }
 

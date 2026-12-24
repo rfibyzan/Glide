@@ -86,6 +86,12 @@ public static class Motion
     public static int FlashWait(int elapsed, bool isMoving) =>
         Wait(elapsed, isMoving ? 2 * HalfSwapMs : 0, FlashMs);
 
+    /// <summary>
+    /// From when a text of <see cref="Flash"/> goes on that is to be shown once
+    /// more: it stays where it is, and its time starts anew.
+    /// </summary>
+    public static int FlashAgain(int elapsed, bool isMoving) => isMoving ? Math.Min(elapsed, 2 * HalfSwapMs) : 0;
+
     /// <summary>How long a field of <see cref="Refuse"/> stays as it is, in milliseconds.</summary>
     public static int RefusalWait(int elapsed, bool isMoving) => Wait(elapsed, isMoving ? ShakeMs : 0, RefusalMs);
 

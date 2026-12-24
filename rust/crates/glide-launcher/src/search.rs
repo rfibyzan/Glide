@@ -377,6 +377,7 @@ impl Launcher {
         self.rows.replace(rows.into());
         self.selected.set(0);
         self.scroll.set(0);
+        self.copied.set(None);
         self.fit_window(false);
         self.redraw();
     }
@@ -388,6 +389,7 @@ impl Launcher {
         self.rows.replace(Rc::default());
         self.selected.set(0);
         self.scroll.set(0);
+        self.copied.set(None);
         self.sum.take();
         self.filter.take();
     }
