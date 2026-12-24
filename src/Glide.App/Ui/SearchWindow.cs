@@ -3492,7 +3492,10 @@ internal sealed class SearchWindow
     internal static NativeMethods.Rect? SuggestedArea(IntPtr lParam) =>
         lParam == IntPtr.Zero ? null : Marshal.PtrToStructure<NativeMethods.Rect>(lParam);
 
-    /// <summary>Resizes the window to its content, keeping the anchored edge still.</summary>
+    /// <summary>
+    /// Resizes the window to its content, keeping the anchored edge still. By
+    /// <paramref name="force"/> it also gets its place, above all other windows.
+    /// </summary>
     private void UpdateWindowSize(bool force = false)
     {
         int rows = ContentRows();
@@ -3506,17 +3509,33 @@ internal sealed class SearchWindow
 
         int y = _inputAtBottom ? _anchorY - height : _anchorY;
 
+        // Not to the top in the same call: while a window of another program
+        // comes or goes, Windows may drop such a call as a whole, and still
+        // says that it is done.
+        //
+        // And never activate: this runs while the docked dialog is being
+        // dragged, and taking activation then ends the drag. Showing the
+        // launcher takes the foreground on its own (ForceForeground).
         NativeMethods.SetWindowPos(
             _hwnd,
-            NativeMethods.HwndTopmost,
+            IntPtr.Zero,
             _anchorX,
             y,
             _windowWidth,
             height,
-            // Never activate: this runs while the docked dialog is being
-            // dragged, and taking activation then ends the drag. Showing the
-            // launcher takes the foreground on its own (ForceForeground).
-            NativeMethods.SwpNoActivate);
+            NativeMethods.SwpNoActivate | NativeMethods.SwpNoZOrder);
+
+        if (force)
+        {
+            NativeMethods.SetWindowPos(
+                _hwnd,
+                NativeMethods.HwndTopmost,
+                0,
+                0,
+                0,
+                0,
+                NativeMethods.SwpNoActivate | NativeMethods.SwpNoMove | NativeMethods.SwpNoSize);
+        }
     }
 
     private void Paint()

@@ -124,6 +124,8 @@ public static class NativeMethods
     public const int FwNormal = 400;
     public const int FwSemiBold = 600;
 
+    public const int SwpNoSize = 0x0001;
+    public const int SwpNoMove = 0x0002;
     public const int SwpNoZOrder = 0x0004;
     public const int SwpNoActivate = 0x0010;
     public const int SwpShowWindow = 0x0040;

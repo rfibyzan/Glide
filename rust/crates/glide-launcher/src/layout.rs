@@ -18,8 +18,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_LEFT, VK_RIGHT, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetCursorPos, HTCAPTION, HWND_TOPMOST, SWP_NOACTIVATE, SendMessageW, SetWindowPos,
-    WM_NCLBUTTONDOWN,
+    GetClientRect, GetCursorPos, HTCAPTION, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SendMessageW, SetWindowPos, WM_NCLBUTTONDOWN,
 };
 
 use crate::dialog::{self, FileDialog};
@@ -321,7 +321,7 @@ impl Launcher {
     }
 
     /// Gives the window the height of what it shows. The anchor stays where it
-    /// is.
+    /// is. By `force` it also gets its place, above all other windows.
     pub(crate) fn fit_window(&self, force: bool) {
         let rows = self.content_rows();
         let list =
@@ -335,10 +335,22 @@ impl Launcher {
         let (x, anchor) = self.place.anchor.get();
         let y = if self.is_input_at_bottom() { anchor - height } else { anchor };
 
-        // Never to the front: this also runs while the user drags the dialog
-        // the bar belongs to, and would end that drag.
+        // Not to the top in the same call: while a window of another program
+        // comes or goes, Windows may drop such a call as a whole, and still
+        // says that it is done.
+        //
+        // And never to the front: this also runs while the user drags the
+        // dialog the bar belongs to, and would end that drag.
         // SAFETY: the window belongs to this thread.
-        let _ = unsafe { SetWindowPos(self.window, Some(HWND_TOPMOST), x, y, width, height, SWP_NOACTIVATE) };
+        unsafe {
+            let flags = SWP_NOACTIVATE | SWP_NOZORDER;
+            let _ = SetWindowPos(self.window, None, x, y, width, height, flags);
+
+            if force {
+                let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+                let _ = SetWindowPos(self.window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            }
+        }
     }
 
     // Moving the window by hand: with the search line outside its text, or with
