@@ -410,6 +410,15 @@ impl Preview {
         (x, (!scene.is_below).then_some(y))
     }
 
+    /// Where the window is and how big, for those who do not see it.
+    pub(crate) fn in_words(&self, settings: &Settings) -> String {
+        let percent = |share: f64| (share * 100.0).round_ties_even() as i32;
+        let (x, y) = self.shares(settings);
+        let down = y.map_or("under the dialog".to_owned(), |y| format!("{}% down", percent(y)));
+        let size = describe(settings, self.mode).replace("  ·  ", ", ").to_lowercase();
+        format!("{}% across, {down}, {size}", percent(x))
+    }
+
     pub(crate) fn is_at(&self, settings: &Settings, side: Side) -> bool {
         let (x, y) = self.shares(settings);
         let is_met = |wanted: Option<f64>, share: Option<f64>| {

@@ -317,7 +317,7 @@ impl Painter<'_> {
         let chosen = accent::find(&self.draft.settings.accent);
 
         for (number, accent) in (0..).zip(&accent::ALL) {
-            let circle = Rect::at(start + number * step, area.top + (area.height() - size) / 2, size, size);
+            let circle = it.accent_area(area, number);
 
             let ring = match it.touch(Target::Part(control, number as usize)) {
                 _ if accent == chosen => Some(theme.palette.ink),
@@ -591,6 +591,12 @@ impl Options {
     fn accent_places(&self, area: Rect) -> (i32, i32, i32) {
         let size = self.scale(24);
         (size, size + self.scale(12), area.left + self.scale(5))
+    }
+
+    /// The circle of an accent.
+    pub(super) fn accent_area(&self, area: Rect, number: i32) -> Rect {
+        let (size, step, start) = self.accent_places(area);
+        Rect::at(start + number * step, area.top + (area.height() - size) / 2, size, size)
     }
 
     /// The line around all circles, as far from them as from a button.

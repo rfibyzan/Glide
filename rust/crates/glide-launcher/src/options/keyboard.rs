@@ -85,7 +85,7 @@ fn led(key: VIRTUAL_KEY, at: usize, count: usize, page: usize) -> Option<usize> 
 
 /// The controls that share a stop with this one: the themes, or the align
 /// buttons.
-fn group(controls: &[Control], number: usize) -> Range<usize> {
+pub(super) fn group(controls: &[Control], number: usize) -> Range<usize> {
     let is_in = |control: &Control| match controls[number].kind {
         Kind::Theme(..) => matches!(control.kind, Kind::Theme(..)),
         Kind::Align(..) => matches!(control.kind, Kind::Align(..)),
@@ -438,7 +438,7 @@ impl Options {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use glide_core::accent;
     use glide_core::placement::Rect;
     use glide_core::settings::{Settings, Theme};
@@ -457,12 +457,12 @@ mod tests {
     use super::{Focus, Held, takes};
     use crate::layout::Mode;
 
-    const PLAIN: Held = Held { control: false, shift: false, alt: false };
-    const SHIFT: Held = Held { shift: true, ..PLAIN };
+    pub(in crate::options) const PLAIN: Held = Held { control: false, shift: false, alt: false };
+    pub(in crate::options) const SHIFT: Held = Held { shift: true, ..PLAIN };
     const CONTROL: Held = Held { control: true, ..PLAIN };
     const BOTH: Held = Held { control: true, ..SHIFT };
 
-    fn press(options: &Options, key: VIRTUAL_KEY, held: Held) -> bool {
+    pub(in crate::options) fn press(options: &Options, key: VIRTUAL_KEY, held: Held) -> bool {
         let is_taken = options.on_key(key, held, false);
         draw(options);
         is_taken
@@ -495,7 +495,7 @@ mod tests {
     }
 
     /// Opens a page and goes to a stop on it with the Tab key.
-    fn go(options: &Options, page: Page, stop: &str) {
+    pub(in crate::options) fn go(options: &Options, page: Page, stop: &str) {
         options.focus.set(Focus::Pages);
         draw_page(options, page);
 

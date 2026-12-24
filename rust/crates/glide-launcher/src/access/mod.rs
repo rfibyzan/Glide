@@ -31,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::BSTR;
 
 use self::element::Element;
-use crate::launcher;
+use crate::{launcher, options};
 
 const WM_TELL: u32 = WM_APP + 8;
 const WM_PRESS: u32 = WM_APP + 9;
@@ -82,6 +82,7 @@ fn with<T>(window: isize, act: impl FnOnce(&dyn Described) -> T) -> Option<T> {
     };
 
     launcher::with(|it| look(it));
+    options::with_described(|it| look(it));
     answer
 }
 
