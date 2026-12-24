@@ -1,5 +1,6 @@
 using Glide.App.Win32;
 using Glide.Core.Settings;
+using Glide.Core.Ui;
 
 namespace Glide.App.Ui;
 
@@ -38,6 +39,7 @@ internal sealed unsafe partial class SettingsWindow
         _hover = target;
         _recording = null;
         _showsFocus = false;
+        ForgetRefusal();
 
         if (target is Target { Button: TitleButton.None } clicked)
         {
@@ -130,29 +132,48 @@ internal sealed unsafe partial class SettingsWindow
 
         private int SegmentWidth => (Bounds.Width - (2 * Pad)) / labels.Length;
 
+        private NativeMethods.Rect Area(int number)
+        {
+            int left = Bounds.Left + Pad + (number * SegmentWidth);
+            return Rect(left, Bounds.Top + Pad, left + SegmentWidth, Bounds.Bottom - Pad);
+        }
+
+        /// <summary>What marks the chosen one.</summary>
+        private NativeMethods.Rect Marker()
+        {
+            NativeMethods.Rect place = Area(get());
+            int left = Owner.MarkerAt(Owner._tabSlide, place.Left);
+            return Rect(left, place.Top, left + place.Width, place.Bottom);
+        }
+
         public override void Paint(IntPtr dc)
         {
-            int edge = Owner.Scale(1);
-            UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(8), Owner._brushBorder);
-            UiNative.FillRounded(dc, Bounds.Left + edge, Bounds.Top + edge, Bounds.Right - edge, Bounds.Bottom - edge, Owner.Scale(7), Owner._brushBackground);
+            Palette palette = Owner._palette;
+            Framed(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(8), Owner.Scale(1), palette.Border, palette.Background);
+
+            void Lit(NativeMethods.Rect area, int ground, Touch touch) =>
+                FillRoundedBox(dc, area.Left, area.Top, area.Right, area.Bottom, Owner.Scale(6), palette.Shaded(ground, touch));
+
+            NativeMethods.Rect marker = Marker();
+
+            // At rest the marker covers all of its segment.
+            for (int i = 0; i < labels.Length; i++)
+            {
+                if (TouchOf(i) != Touch.None && Area(i).Left != marker.Left)
+                {
+                    Lit(Area(i), palette.Background, TouchOf(i));
+                }
+            }
+
+            Lit(marker, palette.Raised, TouchOf(get()));
 
             for (int i = 0; i < labels.Length; i++)
             {
-                int left = Bounds.Left + Pad + (i * SegmentWidth);
-                int right = left + SegmentWidth;
-                bool selected = i == get();
-                Touch touch = TouchOf(i);
-                bool lit = selected || touch != Touch.None;
-
-                if (lit)
-                {
-                    int ground = Owner._palette.Shaded(selected ? Owner._palette.Raised : Owner._palette.Background, touch);
-                    FillRoundedBox(dc, left, Bounds.Top + Pad, right, Bounds.Bottom - Pad, Owner.Scale(6), ground);
-                }
-
-                NativeMethods.SelectObject(dc, selected ? Owner._fontSection : Owner._fontBody);
-                SetColor(dc, lit ? Owner._palette.Ink : Owner._palette.Dim);
-                DrawCentered(dc, labels[i], left, Bounds.Top, right, Bounds.Bottom);
+                NativeMethods.Rect area = Area(i);
+                double share = TouchOf(i) != Touch.None ? 1 : Motion.Cover(marker.Left, area.Left, area.Width);
+                NativeMethods.SelectObject(dc, i == get() ? Owner._fontSection : Owner._fontBody);
+                SetColor(dc, AccentPresets.Mix(palette.Ink, palette.Dim, share));
+                DrawCentered(dc, labels[i], area.Left, area.Top, area.Right, area.Bottom);
             }
         }
 
@@ -163,7 +184,9 @@ internal sealed unsafe partial class SettingsWindow
         {
             if (part >= 0 && part != get())
             {
+                NativeMethods.Rect marker = Marker();
                 set(part);
+                Owner.SlideTab(marker);
             }
         }
 

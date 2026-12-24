@@ -38,6 +38,13 @@ impl Rect {
     pub fn contains(&self, (x, y): (i32, i32)) -> bool {
         (self.left..self.right).contains(&x) && (self.top..self.bottom).contains(&y)
     }
+
+    pub fn overlaps(&self, other: Self) -> bool {
+        self.left < other.right
+            && other.left < self.right
+            && self.top < other.bottom
+            && other.top < self.bottom
+    }
 }
 
 /// A window at the shares `x` and `y` of the room around it: 0 against the

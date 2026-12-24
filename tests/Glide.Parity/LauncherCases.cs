@@ -105,6 +105,8 @@ internal static class LauncherCases
             string[] lines = Lines(random);
             text.WriteLine($"\"lines\": {Json(lines)},");
             Section(text, "slides", Enumerable.Range(0, 27), i => Slide(i * 10));
+            var covers = new Random(20261224);
+            Section(text, "covers", Enumerable.Range(0, 40), _ => Cover(covers));
             Section(text, "flashes", Enumerable.Range(0, 95), i => Flash(i * 20));
             Section(text, "refusals", Enumerable.Range(0, 60), i => Refuse(i < 30 ? i * 10 : 2850 + ((i - 30) * 15)));
             var other = new Random(20261224);
@@ -188,6 +190,14 @@ internal static class LauncherCases
 
     private static object Slide(int elapsed) =>
         new { elapsed, right = Motion.Slide(-20, 1980, elapsed), up = Motion.Slide(342, 38, elapsed) };
+
+    private static object Cover(Random random)
+    {
+        int size = random.Next(20, 200);
+        int place = random.Next(-50, 500);
+        int marker = place + random.Next(-size * 5 / 4, size * 5 / 4);
+        return new { marker, place, size, share = Thousandths(Motion.Cover(marker, place, size)) };
+    }
 
     /// <summary>In thousandths, with movement and without.</summary>
     private static object Flash(int elapsed)

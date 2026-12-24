@@ -22,6 +22,17 @@ public sealed class MotionTests
         Assert.All(Enumerable.Range(0, 300), ms => Assert.Equal(400 - Motion.Slide(0, 300, ms), Motion.Slide(400, 100, ms)));
     }
 
+    [Theory]
+    [InlineData(100, 1)]
+    [InlineData(110, 0.75)]
+    [InlineData(80, 0.5)]
+    [InlineData(60, 0)]
+    [InlineData(900, 0)]
+    public void Cover_IsTheShareOfAPlace_UnderTheMarker(int marker, double share)
+    {
+        Assert.Equal(share, Motion.Cover(marker, 100, 40), 6);
+    }
+
     [Fact]
     public void Flash_ShowsTheNewText_ForAWhile()
     {

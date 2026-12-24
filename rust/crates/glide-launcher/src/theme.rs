@@ -123,8 +123,19 @@ pub(crate) fn taskbar_is_light() -> bool {
     personal(w!("SystemUsesLightTheme")) == Some(1)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What a test has in place of the setting of the PC it runs on.
+    pub(crate) static MAY_MOVE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(Some(true)) };
+}
+
 /// Whether anything may move: "Animation effects" in the settings of Windows.
 pub(crate) fn may_move() -> bool {
+    #[cfg(test)]
+    if let Some(may_move) = MAY_MOVE.get() {
+        return may_move;
+    }
+
     let mut is_on = 0i32;
     // SAFETY: the answer takes the four bytes there is room for.
     let asked = unsafe {

@@ -2,7 +2,7 @@
 
 use glide_core::placement::Rect;
 use glide_core::settings::Theme as Choice;
-use glide_core::{accent, list, shortcut::Shortcut};
+use glide_core::{accent, list, motion, shortcut::Shortcut};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -181,7 +181,7 @@ impl Painter<'_> {
                 self.text(&fonts.body, text, area, Fit::Center, color);
             }
             Kind::Choice { label, choices, chosen, .. } => {
-                let field = self.field(label, control);
+                let field = self.field(number, label, control);
                 let chosen = chosen(self.draft).min(choices.len() - 1);
                 let sign = it.scale(30);
                 self.boxed(field, touch);
@@ -196,14 +196,14 @@ impl Painter<'_> {
                 self.text(&fonts.glyph_small, glyph::DOWN, sign, Fit::Center, colors.dim);
             }
             Kind::Shortcut { label, name, .. } => {
-                let field = self.field(label, control);
+                let field = self.field(number, label, control);
                 let is_waiting = it.recording.get() == Some(number);
-
-                if is_waiting {
-                    self.framed(field, it.scale(5), it.scale(1), colors.accent, colors.accent_soft);
+                let (line, ground, color) = if is_waiting {
+                    (colors.accent, colors.accent_soft, colors.accent)
                 } else {
-                    self.boxed(field, touch);
-                }
+                    (colors.dim, colors.shaded(colors.background, touch), colors.ink)
+                };
+                self.framed(field, it.scale(5), it.scale(1), it.line_color(number, line), ground);
 
                 let text = Rect {
                     left: field.left + it.scale(12),
@@ -212,12 +212,9 @@ impl Painter<'_> {
                     bottom: area.bottom,
                 };
 
-                if is_waiting {
-                    let hint = "Press the new shortcut…   Esc cancels";
-                    self.text(&fonts.body, hint, text, Fit::Left, colors.accent);
-                } else {
-                    self.text(&fonts.body, &name(self.draft), text, Fit::Left, colors.ink);
-                }
+                let hint = "Press the new shortcut…   Esc cancels";
+                let words = if is_waiting { hint } else { &name(self.draft) };
+                self.text(&fonts.body, words, text, Fit::Left, color);
             }
             Kind::Table(table) => self.table(number, area, table),
             Kind::TextBox { label, label_area, window } => {
@@ -303,10 +300,10 @@ impl Painter<'_> {
     }
 
     /// Draws the label of a row and returns the box after it.
-    fn field(&self, label: &str, Control { area, kind }: &Control) -> Rect {
+    fn field(&self, number: usize, label: &str, control: &Control) -> Rect {
         let it = self.it;
-        let field = it.field_area(kind, *area);
-        let label_area = Rect { right: field.left - it.scale(12), ..*area };
+        let field = it.field_area(number, control);
+        let label_area = Rect { right: field.left - it.scale(12), ..control.area };
         self.text(&self.fonts.body, label, label_area, Fit::Left, self.theme.palette.ink);
         field
     }
@@ -417,22 +414,30 @@ impl Painter<'_> {
         let (it, colors) = (self.it, &self.theme.palette);
         self.framed(area, it.scale(8), it.scale(1), colors.border, colors.background);
 
-        for (number, (text, mode)) in (0..).zip(TABS) {
-            let (edge, width) = it.tab_places(area);
-            let tab = Rect { left: area.left + edge + number * width, ..area };
-            let tab = Rect { right: tab.left + width, ..tab };
-            let touch = it.touch(Target::Part(control, number as usize));
-            let is_chosen = mode == self.draft.tab;
-            let is_lit = is_chosen || touch != Touch::None;
+        let marker = it.tab_marker(area, self.draft.tab);
+        let touch = |tab| it.touch(Target::Part(control, tab));
+        let lit = |area: Rect, ground: u32, touch: Touch| {
+            self.canvas.rounded(area, it.scale(6), &Brush::new(colors.shaded(ground, touch)));
+        };
 
-            if is_lit {
-                let back = Rect { top: tab.top + edge, bottom: tab.bottom - edge, ..tab };
-                let ground = if is_chosen { colors.raised } else { colors.background };
-                self.canvas.rounded(back, it.scale(6), &Brush::new(colors.shaded(ground, touch)));
+        // At rest the marker covers all of its tab.
+        for (number, (_, mode)) in TABS.into_iter().enumerate() {
+            let tab = it.tab_area(area, mode);
+
+            if touch(number) != Touch::None && tab != marker {
+                lit(tab, colors.background, touch(number));
             }
+        }
 
-            let font = if is_chosen { &self.fonts.section } else { &self.fonts.body };
-            self.text(font, text, tab, Fit::Center, if is_lit { colors.ink } else { colors.dim });
+        let chosen = TABS.iter().position(|(_, mode)| *mode == self.draft.tab).unwrap_or_default();
+        lit(marker, colors.raised, touch(chosen));
+
+        for (number, (text, mode)) in TABS.into_iter().enumerate() {
+            let tab = it.tab_area(area, mode);
+            let is_touched = touch(number) != Touch::None;
+            let share = if is_touched { 1.0 } else { motion::cover(marker.left, tab.left, tab.width()) };
+            let font = if number == chosen { &self.fonts.section } else { &self.fonts.body };
+            self.text(font, text, tab, Fit::Center, accent::mix(colors.ink, colors.dim, share));
         }
     }
 
@@ -534,9 +539,12 @@ impl Options {
                 let Some((_, mode)) = part.and_then(|part| TABS.get(part)) else {
                     return;
                 };
+                let before = std::mem::replace(&mut self.draft.borrow_mut().tab, *mode);
 
-                if std::mem::replace(&mut self.draft.borrow_mut().tab, *mode) != *mode {
+                if before != *mode {
+                    let marker = self.tab_marker(area, before);
                     self.build();
+                    self.slide_tab(marker);
                 }
             }
             Kind::Align(side, preview) => preview.align(&mut self.draft.borrow_mut().settings, *side),
@@ -548,16 +556,21 @@ impl Options {
         }
     }
 
-    /// The box after the label of a choice or a shortcut.
-    pub(super) fn field_area(&self, kind: &Kind, area: Rect) -> Rect {
+    /// The box after the label of a choice or a shortcut. That of a shortcut is
+    /// beside its place while it shakes.
+    pub(super) fn field_area(&self, number: usize, Control { area, kind }: &Control) -> Rect {
         let width = if let Kind::Choice { .. } = kind { 260 } else { 320 };
         let (left, edge) = (area.left + self.scale(LABEL_WIDTH), self.scale(2));
-        Rect {
-            left,
-            top: area.top + edge,
-            right: area.right.min(left + self.scale(width)),
-            bottom: area.bottom - edge,
-        }
+        let right = area.right.min(left + self.scale(width));
+        let shift = self.refusal(number).map_or(0.0, |refusal| refusal.shift);
+        let shift = (shift * f64::from(self.dpi.get()) / 96.0).round_ties_even() as i32;
+        Rect { left: left + shift, top: area.top + edge, right: right + shift, bottom: area.bottom - edge }
+    }
+
+    /// The line around a control: that of an error while it refuses something.
+    pub(super) fn line_color(&self, number: usize, color: u32) -> u32 {
+        let share = self.refusal(number).map_or(0.0, |refusal| refusal.color);
+        accent::mix(self.theme.borrow().palette.warning, color, share)
     }
 
     /// Moves the rows of a list, with the same one chosen.
@@ -596,6 +609,12 @@ impl Options {
     fn tab_places(&self, area: Rect) -> (i32, i32) {
         let edge = self.scale(3);
         (edge, (area.width() - 2 * edge) / TABS.len() as i32)
+    }
+
+    pub(super) fn tab_area(&self, strip: Rect, tab: Mode) -> Rect {
+        let (edge, width) = self.tab_places(strip);
+        let number = TABS.iter().position(|(_, mode)| *mode == tab).unwrap_or_default() as i32;
+        Rect::at(strip.left + edge + number * width, strip.top + edge, width, strip.height() - 2 * edge)
     }
 
     /// Shows a menu at a place in the window and waits for the user.

@@ -43,6 +43,13 @@ public static class Motion
     public static int Slide(int from, int to, int elapsed) =>
         from + (int)Math.Round((to - from) * SmoothOut(elapsed / (double)SlideMs));
 
+    /// <summary>
+    /// How much of a place is under a marker that slides over it, from 0 to 1.
+    /// Both have the same size.
+    /// </summary>
+    public static double Cover(int marker, int place, int size) =>
+        Math.Max(0, 1 - (Math.Abs(marker - place) / (double)size));
+
     /// <summary>A text shown for a while in the place of another, as "Copied" is; null when it is over.</summary>
     public static Swap? Flash(int elapsed, bool isMoving)
     {

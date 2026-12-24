@@ -43,6 +43,12 @@ pub fn slide(from: i32, to: i32, elapsed: u32) -> i32 {
     from + (f64::from(to - from) * smooth_out(share(elapsed, SLIDE_MS))).round_ties_even() as i32
 }
 
+/// How much of a place is under a marker that slides over it, from 0 to 1. Both
+/// have the same size.
+pub fn cover(marker: i32, place: i32, size: i32) -> f64 {
+    (1.0 - share(marker.abs_diff(place), size.unsigned_abs())).max(0.0)
+}
+
 /// A text shown for a while in the place of another, as "Copied" is; none when
 /// it is over.
 pub fn flash(elapsed: u32, is_moving: bool) -> Option<Swap> {

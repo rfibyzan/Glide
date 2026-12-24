@@ -230,6 +230,7 @@ impl Options {
     /// Opens a page. On the page before, the keyboard goes to the first thing
     /// on this one.
     pub(super) fn go_to(&self, page: usize) {
+        let (before, marker) = (self.page_number(), self.page_marker());
         let was_on_page = matches!(self.focus.get(), Focus::Control(_));
 
         if was_on_page {
@@ -243,6 +244,10 @@ impl Options {
         if was_on_page {
             self.step(false);
         }
+
+        if page != before {
+            self.slide_page(marker);
+        }
     }
 
     pub(super) fn page_number(&self) -> usize {
@@ -252,6 +257,10 @@ impl Options {
     /// Whether a key that came to the window or to one of its text boxes meant
     /// something here, and nothing more is to be done about it.
     pub(super) fn on_key(&self, key: VIRTUAL_KEY, held: Held, is_repeat: bool) -> bool {
+        if !is_repeat {
+            self.forget_refusal();
+        }
+
         if held.alt || held.control && key != VK_TAB {
             return false;
         }
@@ -399,9 +408,10 @@ impl Options {
         let controls = self.controls();
         let scale = |pixels| self.scale(pixels);
         let Some(number) = self.focused() else {
-            return Some((self.page_area(self.page_number()), scale(6)));
+            return Some((self.page_marker(), scale(6)));
         };
-        let Control { area, kind } = &controls[number];
+        let control = &controls[number];
+        let Control { area, kind } = control;
 
         Some(match kind {
             Kind::TextBox { .. } => return None,
@@ -416,7 +426,7 @@ impl Options {
                 (area, scale(6))
             }
             Kind::Accents => self.accents_line(*area),
-            Kind::Choice { .. } | Kind::Shortcut { .. } => (self.field_area(kind, *area), scale(5)),
+            Kind::Choice { .. } | Kind::Shortcut { .. } => (self.field_area(number, control), scale(5)),
             Kind::Table(_) => (*area, scale(6)),
             Kind::Tabs | Kind::Preview(_) => (*area, scale(8)),
             // There is no room between these.

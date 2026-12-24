@@ -10,6 +10,7 @@ mod auto_start;
 mod controls;
 mod form;
 mod keyboard;
+mod moves;
 mod pages;
 mod preview;
 mod scene;
@@ -18,10 +19,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Once;
 
-use glide_core::accent;
 use glide_core::placement::{self, Rect};
 use glide_core::settings::Settings;
 use glide_core::shortcut::Shortcut;
+use glide_core::{accent, motion};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, HBRUSH, HDC, InvalidateRect, PAINTSTRUCT, ScreenToClient,
@@ -43,8 +44,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE,
     WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCDESTROY,
     WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR,
-    WM_SYSKEYDOWN, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_MINIMIZEBOX,
-    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW,
+    WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -52,6 +53,7 @@ use self::controls::{Click, Control, Kind, Painter};
 use self::form::Form;
 pub(crate) use self::keyboard::takes;
 use self::keyboard::{Focus, is_repeat};
+use self::moves::{MOVING, Moves};
 use self::pages::{Draft, PAGES, Page, Slot};
 use self::preview::{Drag, Grip, Preview};
 use crate::dialog::window_rect;
@@ -154,6 +156,7 @@ struct Options {
     /// The control that waits for a shortcut.
     recording: Cell<Option<usize>>,
     status: RefCell<Option<Status>>,
+    moves: Moves,
 }
 
 thread_local!(static OPTIONS: RefCell<Option<Rc<Options>>> = const { RefCell::new(None) });
@@ -300,6 +303,7 @@ impl Options {
             drag: Cell::new(None),
             recording: Cell::new(None),
             status: RefCell::default(),
+            moves: Moves::new(),
         }
     }
 
@@ -328,6 +332,9 @@ impl Options {
         if before == (screen_dpi, dpi) {
             return false;
         }
+
+        // Everything that moves has another place now.
+        self.moves.stop();
 
         // The text boxes have the old fonts until they are made anew.
         let _old = self.fonts.replace(Rc::new(Fonts::new(dpi)));
@@ -432,6 +439,8 @@ impl Options {
                 self.look_at_screen();
             }
 
+            WM_TIMER if wparam.0 == MOVING => self.go_on_moving(),
+
             // The one that asked for a shortcut may still be down.
             WM_KEYDOWN | WM_SYSKEYDOWN if self.recording.get().is_some() => {
                 if !is_repeat(lparam) {
@@ -472,6 +481,7 @@ impl Options {
         self.pressed.set(None);
         self.drag.set(None);
         self.recording.set(None);
+        self.forget_refusal();
 
         let (width, height) = self.size();
         let left = self.scale(SIDEBAR) + self.scale(PADDING);
@@ -603,7 +613,19 @@ impl Options {
 
         let mut answer = (None, Ok(()));
         launcher::with(|launcher| answer = launcher.save_settings(settings));
-        let has_entry = auto_start::set(auto_start);
+        self.say_how_it_went(answer, auto_start::set(auto_start))
+    }
+
+    /// Whether all of it is in use and saved, which it also says in words.
+    fn say_how_it_went(&self, answer: (Option<String>, std::io::Result<()>), has_entry: bool) -> bool {
+        // It is the first one on its page.
+        let is_field = |control: &Control| matches!(control.kind, Kind::Shortcut { .. });
+
+        if answer.0.is_some()
+            && let Some(field) = self.controls().iter().position(is_field)
+        {
+            self.refuse(field);
+        }
 
         let error = match answer {
             (Some(error), _) => Some(format!("{error} Pick another shortcut.")),
@@ -752,6 +774,7 @@ impl Options {
         self.pressed.set(target.filter(|_| drag.is_none()));
         self.recording.set(None);
         self.shows_focus.set(false);
+        self.forget_refusal();
 
         match target {
             Some(Target::Page(_)) => self.focus_clicked(None),
@@ -822,6 +845,8 @@ impl Options {
 
     /// Takes the keys that are down as the shortcut that was asked for.
     fn record(&self, key: u16) {
+        self.forget_refusal();
+
         match VIRTUAL_KEY(key) {
             VK_ESCAPE => {
                 self.recording.set(None);
@@ -844,6 +869,10 @@ impl Options {
 
         // Only what can be read back from the settings.
         if Shortcut::from_spec(&shortcut.to_string()) != Some(shortcut) {
+            if let Some(field) = self.recording.get() {
+                self.refuse(field);
+            }
+
             let text = "That combination cannot be a shortcut. Hold Ctrl, Alt, Shift or Win with a letter, \
                         digit, F-key, Space or /.";
             return self.set_status(text.to_owned(), true);
@@ -864,17 +893,25 @@ impl Options {
     // Painting
 
     fn paint(&self) {
-        let (width, height) = self.size();
         let mut paint = PAINTSTRUCT::default();
 
         // SAFETY: the window belongs to this thread, and each begin has its
         // end.
         let target = unsafe { BeginPaint(self.window, &mut paint) };
-        self.picture.borrow_mut().paint(target, width, height, |canvas| self.draw(canvas, width, height));
+        self.draw_part(target, gdi::from_win(paint.rcPaint));
         let _ = unsafe { EndPaint(self.window, &paint) };
     }
 
-    fn draw(&self, canvas: Canvas, width: i32, height: i32) {
+    /// Draws what is in `area` anew, and copies the window to `target`.
+    fn draw_part(&self, target: HDC, area: Rect) {
+        let (width, height) = self.size();
+        self.picture.borrow_mut().paint(target, width, height, |canvas| {
+            canvas.clipped(area, || self.draw(canvas, area, width, height));
+        });
+    }
+
+    /// Draws all that reaches into `area`.
+    fn draw(&self, canvas: Canvas, area: Rect, width: i32, height: i32) {
         let (theme, fonts) = (self.theme(), self.fonts());
         let colors = &theme.palette;
         canvas.fill(Rect::at(0, 0, width, height), &theme.background);
@@ -892,21 +929,29 @@ impl Options {
         canvas.rounded(panel, self.scale(10), &theme.border);
         canvas.rounded(inside, self.scale(9), &theme.surface);
 
-        self.draw_title(canvas, &theme, &fonts, width);
-        self.draw_pages(canvas, &theme, &fonts);
+        if area.top < panel.top {
+            self.draw_title(canvas, &theme, &fonts, width);
+        }
+
+        if area.left < panel.left {
+            self.draw_pages(canvas, &theme, &fonts);
+        }
 
         let mut draft = self.draft.borrow_mut();
         let mut painter = Painter { it: self, theme: &theme, fonts: &fonts, canvas, draft: &mut draft };
 
         for (number, control) in self.controls.borrow().iter().enumerate() {
-            painter.draw(number, control);
+            if control.area.overlaps(area) {
+                painter.draw(number, control);
+            }
         }
 
         let top = height - self.scale(FOOTER);
         canvas.fill(Rect { left: panel.left, top, right: width, bottom: top + edge }, &theme.border);
 
         if let Some((area, radius)) = self.focus_line().filter(|_| self.shows_focus.get()) {
-            canvas.ring(area, radius, self.scale(2), colors.accent);
+            let color = self.focused().map_or(colors.accent, |number| self.line_color(number, colors.accent));
+            canvas.ring(area, radius, self.scale(2), color);
         }
 
         if let Some(Status { text, is_error }) = &*self.status.borrow() {
@@ -958,35 +1003,40 @@ impl Options {
 
     fn draw_pages(&self, canvas: Canvas, theme: &Theme, fonts: &Fonts) {
         let colors = &theme.palette;
+        let marker = self.page_marker();
+        let touched = (0..PAGES.len()).find(|&number| self.touch(Target::Page(number)) != Touch::None);
 
-        for (number, (page, sign, label)) in PAGES.into_iter().enumerate() {
+        // At rest the marker covers all of its row.
+        if let Some(number) = touched
+            && self.page_area(number) != marker
+        {
+            let ground = colors.shaded(colors.background, self.touch(Target::Page(number)));
+            canvas.rounded(self.page_area(number), self.scale(6), &Brush::new(ground));
+        }
+
+        let ground = colors.shaded(colors.selection, self.touch(Target::Page(self.page_number())));
+        canvas.rounded(marker, self.scale(6), &Brush::new(ground));
+
+        let gap = self.scale(11) - self.scale(2);
+        let bar = Rect {
+            left: marker.left,
+            top: marker.top + gap,
+            right: marker.left + self.scale(3),
+            bottom: marker.bottom - gap,
+        };
+        canvas.rounded(bar, self.scale(2), &theme.accent);
+
+        for (number, (_, sign, label)) in PAGES.into_iter().enumerate() {
             let row = self.page_area(number);
-            let is_chosen = page == self.page.get();
-            let touch = self.touch(Target::Page(number));
-            let is_lit = is_chosen || touch != Touch::None;
-
-            if is_lit {
-                let ground = if is_chosen { colors.selection } else { colors.background };
-                canvas.rounded(row, self.scale(6), &Brush::new(colors.shaded(ground, touch)));
-            }
-
-            if is_chosen {
-                let gap = self.scale(11) - self.scale(2);
-                let bar = Rect {
-                    left: row.left,
-                    top: row.top + gap,
-                    right: row.left + self.scale(3),
-                    bottom: row.bottom - gap,
-                };
-                canvas.rounded(bar, self.scale(2), &theme.accent);
-            }
+            let share = motion::cover(marker.top, row.top, row.height());
 
             let sign_area = Rect { left: row.left + self.scale(10), right: row.left + self.scale(32), ..row };
             canvas.font(&fonts.glyph);
-            canvas.text(sign, sign_area, Fit::Center, if is_chosen { colors.accent } else { colors.dim });
+            canvas.text(sign, sign_area, Fit::Center, accent::mix(colors.accent, colors.dim, share));
             canvas.font(&fonts.body);
             let label_area = Rect { left: row.left + self.scale(42), ..row };
-            canvas.text(label, label_area, Fit::Left, if is_lit { colors.ink } else { colors.dim });
+            let share = if touched == Some(number) { 1.0 } else { share };
+            canvas.text(label, label_area, Fit::Left, accent::mix(colors.ink, colors.dim, share));
         }
     }
 }
@@ -1034,7 +1084,8 @@ mod tests {
 
     pub(super) fn draw(options: &Options) {
         let (width, height) = options.size();
-        gdi::measure(options.window, |canvas| options.draw(canvas, width, height));
+        let whole = Rect::at(0, 0, width, height);
+        gdi::measure(options.window, |canvas| options.draw(canvas, whole, width, height));
     }
 
     pub(super) fn draw_page(options: &Options, page: Page) {

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Glide.App.Win32;
@@ -250,6 +251,9 @@ internal sealed unsafe partial class SettingsWindow
             return false;
         }
 
+        // Everything that moves has another place now.
+        StopMoving();
+
         // The text boxes have the old fonts until they are made anew.
         IntPtr[] oldFonts = Fonts;
         (_screenDpi, _dpi) = (screenDpi, dpi);
@@ -471,6 +475,10 @@ internal sealed unsafe partial class SettingsWindow
                 LookAtScreen();
                 return IntPtr.Zero;
 
+            case NativeMethods.WmTimer when wParam == MovingTimerId:
+                GoOnMoving(Stopwatch.GetTimestamp());
+                return IntPtr.Zero;
+
             case NativeMethods.WmKeyDown or NativeMethods.WmSysKeyDown when _recording is HotkeyField field:
                 // The one that asked for a shortcut may still be down.
                 if (!IsRepeat(lParam))
@@ -579,6 +587,12 @@ internal sealed unsafe partial class SettingsWindow
 
         if (error is not null)
         {
+            // It is the first one on its page.
+            if (_controls.Find(control => control is HotkeyField) is HotkeyField field)
+            {
+                Refuse(field);
+            }
+
             SetStatus(error + " Pick another shortcut.", isError: true);
             return false;
         }
@@ -630,6 +644,7 @@ internal sealed unsafe partial class SettingsWindow
         _controls.Clear();
         _hover = null;
         _recording = null;
+        ForgetRefusal();
         LetGo();
 
         var layout = new Layout(this, ContentLeft, Scale(TitleHeight) + Scale(22), ContentRight);
@@ -1157,6 +1172,8 @@ internal sealed unsafe partial class SettingsWindow
     /// <summary>A key for the field that is waiting for a shortcut.</summary>
     private void Record(HotkeyField field, uint vk)
     {
+        ForgetRefusal();
+
         switch (vk)
         {
             case 0x1B: // Escape cancels
@@ -1200,6 +1217,7 @@ internal sealed unsafe partial class SettingsWindow
             !HotkeyParser.TryParse(parsed, out uint checkMods, out uint checkVk) ||
             checkMods != mods || checkVk != vk)
         {
+            Refuse(field);
             SetStatus("That combination cannot be a shortcut. Hold Ctrl, Alt, Shift or Win with a letter, digit, F-key, Space or /.", isError: true);
             return;
         }
@@ -1263,7 +1281,12 @@ internal sealed unsafe partial class SettingsWindow
         NativeMethods.GetClientRect(_hwnd, out NativeMethods.Rect client);
         EnsureBackBuffer(paint.Hdc, client.Width, client.Height);
         IntPtr dc = _backDc;
-        IntPtr previousFont = NativeMethods.SelectObject(dc, _fontBody);
+
+        // Only what reaches into the part that is asked for.
+        NativeMethods.Rect part = paint.Paint;
+        int saved = NativeMethods.SaveDC(dc);
+        NativeMethods.IntersectClipRect(dc, part.Left, part.Top, part.Right, part.Bottom);
+        NativeMethods.SelectObject(dc, _fontBody);
 
         Fill(dc, 0, 0, client.Width, client.Height, _brushBackground);
 
@@ -1276,12 +1299,22 @@ internal sealed unsafe partial class SettingsWindow
         UiNative.FillRounded(dc, panelLeft + Scale(1), panelTop + Scale(1), client.Width + overhang, client.Height + overhang, Scale(9), _brushSurface);
         NativeMethods.SetBkMode(dc, NativeMethods.Transparent);
 
-        PaintTitleBar(dc, client.Width);
-        PaintNavigation(dc);
+        if (part.Top < panelTop)
+        {
+            PaintTitleBar(dc, client.Width);
+        }
+
+        if (part.Left < panelLeft)
+        {
+            PaintNavigation(dc);
+        }
 
         foreach (Control control in _controls)
         {
-            control.Paint(dc);
+            if (control.Bounds.Overlaps(part))
+            {
+                control.Paint(dc);
+            }
         }
 
         // Footer rule and status line.
@@ -1290,7 +1323,7 @@ internal sealed unsafe partial class SettingsWindow
 
         if (_showsFocus && FocusLine() is (NativeMethods.Rect area, int radius))
         {
-            UiNative.DrawRing(dc, area, radius, Scale(2), _palette.Accent);
+            UiNative.DrawRing(dc, area, radius, Scale(2), LineColor(Focused, _palette.Accent));
         }
 
         if (_status is not null)
@@ -1301,7 +1334,7 @@ internal sealed unsafe partial class SettingsWindow
             NativeMethods.DrawTextW(dc, _status, _status.Length, ref rect, NativeMethods.DtLeft | DtWordBreak | NativeMethods.DtNoPrefix);
         }
 
-        NativeMethods.SelectObject(dc, previousFont);
+        NativeMethods.RestoreDC(dc, saved);
         NativeMethods.BitBlt(paint.Hdc, 0, 0, client.Width, client.Height, dc, 0, 0, NativeMethods.Srccopy);
         NativeMethods.EndPaint(_hwnd, ref paint);
     }
@@ -1353,31 +1386,33 @@ internal sealed unsafe partial class SettingsWindow
 
     private void PaintNavigation(IntPtr dc)
     {
+        NativeMethods.Rect marker = PageMarker();
+        int touched = Enumerable.Range(0, Pages.Length).FirstOrDefault(i => TouchOf(Target.Of(i)) != Touch.None, -1);
+
+        // At rest the marker covers all of its row.
+        if (touched >= 0 && PageArea(touched) is var under && under.Top != marker.Top)
+        {
+            int color = _palette.Shaded(_palette.Background, TouchOf(Target.Of(touched)));
+            FillRoundedBox(dc, under.Left, under.Top, under.Right, under.Bottom, Scale(6), color);
+        }
+
+        int ground = _palette.Shaded(_palette.Selection, TouchOf(Target.Of(PageNumber)));
+        FillRoundedBox(dc, marker.Left, marker.Top, marker.Right, marker.Bottom, Scale(6), ground);
+
+        int gap = Scale(11) - Scale(2);
+        UiNative.FillRounded(dc, marker.Left, marker.Top + gap, marker.Left + Scale(3), marker.Bottom - gap, Scale(2), _brushAccent);
+
         for (int i = 0; i < Pages.Length; i++)
         {
             NativeMethods.Rect row = PageArea(i);
-            bool selected = Pages[i].Page == _page;
-            Touch touch = TouchOf(Target.Of(i));
-            bool lit = selected || touch != Touch.None;
-
-            if (lit)
-            {
-                int ground = _palette.Shaded(selected ? _palette.Selection : _palette.Background, touch);
-                FillRoundedBox(dc, row.Left, row.Top, row.Right, row.Bottom, Scale(6), ground);
-            }
-
-            if (selected)
-            {
-                int gap = Scale(11) - Scale(2);
-                UiNative.FillRounded(dc, row.Left, row.Top + gap, row.Left + Scale(3), row.Bottom - gap, Scale(2), _brushAccent);
-            }
+            double share = Motion.Cover(marker.Top, row.Top, row.Height);
 
             NativeMethods.SelectObject(dc, _fontGlyph);
-            SetColor(dc, selected ? _palette.Accent : _palette.Dim);
+            SetColor(dc, AccentPresets.Mix(_palette.Accent, _palette.Dim, share));
             DrawCentered(dc, Pages[i].Glyph, row.Left + Scale(10), row.Top, row.Left + Scale(32), row.Bottom);
 
             NativeMethods.SelectObject(dc, _fontBody);
-            SetColor(dc, lit ? _palette.Ink : _palette.Dim);
+            SetColor(dc, AccentPresets.Mix(_palette.Ink, _palette.Dim, i == touched ? 1 : share));
             DrawText(dc, Pages[i].Label, row.Left + Scale(42), row.Top, row.Right, row.Bottom);
         }
     }
@@ -1857,32 +1892,34 @@ internal sealed unsafe partial class SettingsWindow
     {
         public void Set(string spec) => set(spec);
 
-        private NativeMethods.Rect Box => Owner.FieldArea(Bounds, boxLeft, 320);
+        /// <summary>It is beside its place while it shakes.</summary>
+        private NativeMethods.Rect Box
+        {
+            get
+            {
+                NativeMethods.Rect place = Owner.FieldArea(Bounds, boxLeft, 320);
+                int shift = (int)Math.Round((Owner.RefusalOf(this)?.Shift ?? 0) * Owner._dpi / 96.0);
+                return Rect(place.Left + shift, place.Top, place.Right + shift, place.Bottom);
+            }
+        }
 
         public override void Paint(IntPtr dc)
         {
+            Palette palette = Owner._palette;
             bool recording = Owner._recording == this;
             NativeMethods.Rect box = Box;
-            int right = box.Right;
-            int top = box.Top;
-            int bottom = box.Bottom;
 
             NativeMethods.SelectObject(dc, Owner._fontBody);
-            SetColor(dc, Owner._palette.Ink);
+            SetColor(dc, palette.Ink);
             DrawText(dc, label, Bounds.Left, Bounds.Top, boxLeft - Owner.Scale(12), Bounds.Bottom);
 
-            if (recording)
-            {
-                Framed(dc, boxLeft, top, right, bottom, Owner.Scale(5), Owner.Scale(1), Owner._palette.Accent, Owner._palette.AccentSoft);
-            }
-            else
-            {
-                Owner.Boxed(dc, boxLeft, top, right, bottom, TouchOf());
-            }
+            int line = Owner.LineColor(this, recording ? palette.Accent : palette.Dim);
+            int ground = recording ? palette.AccentSoft : palette.Shaded(palette.Background, TouchOf());
+            Framed(dc, box.Left, box.Top, box.Right, box.Bottom, Owner.Scale(5), Owner.Scale(1), line, ground);
 
-            SetColor(dc, recording ? Owner._palette.Accent : Owner._palette.Ink);
+            SetColor(dc, recording ? palette.Accent : palette.Ink);
             string text = recording ? "Press the new shortcut…   Esc cancels" : get();
-            DrawText(dc, text, boxLeft + Owner.Scale(12), Bounds.Top, right - Owner.Scale(8), Bounds.Bottom);
+            DrawText(dc, text, box.Left + Owner.Scale(12), Bounds.Top, box.Right - Owner.Scale(8), Bounds.Bottom);
         }
 
         public override void Click(int part)

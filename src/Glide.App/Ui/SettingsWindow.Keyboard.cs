@@ -227,6 +227,8 @@ internal sealed unsafe partial class SettingsWindow
     /// </summary>
     private void GoTo(int number)
     {
+        int before = PageNumber;
+        NativeMethods.Rect marker = PageMarker();
         bool wasOnPage = IsOnPage;
 
         if (wasOnPage)
@@ -242,6 +244,11 @@ internal sealed unsafe partial class SettingsWindow
         {
             Step(isBack: false);
         }
+
+        if (number != before)
+        {
+            SlidePage(marker);
+        }
     }
 
     /// <summary>
@@ -250,6 +257,11 @@ internal sealed unsafe partial class SettingsWindow
     /// </summary>
     private bool OnKey(int key, bool control, bool shift, bool alt, bool isRepeat)
     {
+        if (!isRepeat)
+        {
+            ForgetRefusal();
+        }
+
         if (alt || (control && key != NativeMethods.VkTab))
         {
             return false;
@@ -370,7 +382,7 @@ internal sealed unsafe partial class SettingsWindow
 
     /// <summary>The line around what has the keyboard, and how round its corners are.</summary>
     private (NativeMethods.Rect Area, int Radius)? FocusLine() =>
-        Focused is Control control ? control.FocusLine() : (PageArea(PageNumber), Scale(6));
+        Focused is Control control ? control.FocusLine() : (PageMarker(), Scale(6));
 
     /// <summary>A place with some space around it, or taken from it where that is less than none.</summary>
     private static NativeMethods.Rect Around(NativeMethods.Rect area, int x, int y) =>

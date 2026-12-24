@@ -226,6 +226,9 @@ public static class NativeMethods
 
         public int Width => Right - Left;
         public int Height => Bottom - Top;
+
+        public bool Overlaps(Rect other) =>
+            Left < other.Right && other.Left < Right && Top < other.Bottom && other.Top < Bottom;
     }
 
     [StructLayout(LayoutKind.Sequential)]

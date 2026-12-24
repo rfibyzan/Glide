@@ -30,6 +30,7 @@ struct Cases {
     folder: Vec<Listing>,
     lines: Vec<String>,
     slides: Vec<Slide>,
+    covers: Vec<Cover>,
     flashes: Vec<Moment<Flash>>,
     refusals: Vec<Moment<(i32, i32, u32)>>,
     scrolls: Vec<Scroll>,
@@ -126,6 +127,14 @@ struct Slide {
     elapsed: u32,
     right: i32,
     up: i32,
+}
+
+#[derive(Deserialize)]
+struct Cover {
+    marker: i32,
+    place: i32,
+    size: i32,
+    share: i32,
 }
 
 /// What is on screen after a while, with movement and without.
@@ -391,6 +400,10 @@ fn movements_look_the_same() {
     for case in &CASES.slides {
         assert_eq!(motion::slide(-20, 1980, case.elapsed), case.right, "{} ms", case.elapsed);
         assert_eq!(motion::slide(342, 38, case.elapsed), case.up, "{} ms", case.elapsed);
+    }
+
+    for &Cover { marker, place, size, share } in &CASES.covers {
+        assert_eq!(thousandths(motion::cover(marker, place, size)), share, "{marker} over {place}, {size}");
     }
 
     for case in &CASES.flashes {
