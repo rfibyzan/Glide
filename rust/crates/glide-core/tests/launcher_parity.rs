@@ -5,13 +5,14 @@ use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
 
 use glide_core::editor::LineEditor;
+use glide_core::motion::{self, Refusal, Swap};
 use glide_core::path_list::PathList;
 use glide_core::placement::{self, Rect};
 use glide_core::priority::Priorities;
 use glide_core::settings::{FileSearch, Placement, Settings};
 use glide_core::shortcut::Shortcut;
 use glide_core::store::Store;
-use glide_core::{accent, browse, calculator, commands};
+use glide_core::{accent, browse, calculator, commands, list};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -28,6 +29,11 @@ struct Cases {
     names: Vec<String>,
     folder: Vec<Listing>,
     lines: Vec<String>,
+    slides: Vec<Slide>,
+    flashes: Vec<Moment<(bool, i32, i32, u32)>>,
+    refusals: Vec<Moment<(i32, i32, u32)>>,
+    scrolls: Vec<Scroll>,
+    scalings: Vec<Scaling>,
     store: Vec<Found>,
 }
 
@@ -109,6 +115,41 @@ struct Resaved {
 struct ListCase {
     steps: Vec<String>,
     saved: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Slide {
+    elapsed: u32,
+    right: i32,
+    up: i32,
+}
+
+/// What is on screen after a while, with movement and without.
+#[derive(Deserialize)]
+struct Moment<T> {
+    elapsed: u32,
+    moving: Option<T>,
+    still: Option<T>,
+}
+
+#[derive(Deserialize)]
+struct Scroll {
+    visible: usize,
+    count: usize,
+    first: usize,
+    at: usize,
+    by: isize,
+    track: i32,
+    revealed: usize,
+    scrolled: usize,
+    thumb: Option<(i32, i32)>,
+}
+
+#[derive(Deserialize)]
+struct Scaling {
+    work: Sides,
+    dpi: i32,
+    fitted: i32,
 }
 
 #[derive(Deserialize)]
@@ -197,10 +238,12 @@ fn accents_and_their_mixes_are_the_same() {
     }
 }
 
+fn rect([left, top, right, bottom]: Sides) -> Rect {
+    Rect { left, top, right, bottom }
+}
+
 #[test]
 fn windows_go_to_the_same_place() {
-    let rect = |[left, top, right, bottom]: Sides| Rect { left, top, right, bottom };
-
     for case in &CASES.placements {
         let room = rect(case.room);
         let (width, height) = (case.width, case.height);
@@ -334,5 +377,49 @@ fn paths_in_memory_are_found_the_same() {
         let rows: Vec<_> =
             rows.into_iter().map(|row| (row.path, row.score, row.is_directory, row.positions)).collect();
         assert_eq!(rows, case.rows, "{:?}, {}", case.query, case.limit);
+    }
+}
+
+#[test]
+fn movements_look_the_same() {
+    let thousandths = |value: f64| (value * 1000.0).round_ties_even() as i32;
+
+    for case in &CASES.slides {
+        assert_eq!(motion::slide(-20, 1980, case.elapsed), case.right, "{} ms", case.elapsed);
+        assert_eq!(motion::slide(342, 38, case.elapsed), case.up, "{} ms", case.elapsed);
+    }
+
+    for case in &CASES.flashes {
+        let show = |is_moving| {
+            let Swap { is_new, shift, strength } = motion::flash(case.elapsed, is_moving)?;
+            let wait = motion::flash_wait(case.elapsed, is_moving);
+            Some((is_new, thousandths(shift), thousandths(strength), wait))
+        };
+        assert_eq!((show(true), show(false)), (case.moving, case.still), "{} ms", case.elapsed);
+    }
+
+    for case in &CASES.refusals {
+        let show = |is_moving| {
+            let Refusal { shift, color } = motion::refusal(case.elapsed, is_moving)?;
+            Some((thousandths(shift), thousandths(color), motion::refusal_wait(case.elapsed, is_moving)))
+        };
+        assert_eq!((show(true), show(false)), (case.moving, case.still), "{} ms", case.elapsed);
+    }
+}
+
+#[test]
+fn lists_scroll_the_same() {
+    for case in &CASES.scrolls {
+        let &Scroll { visible, count, first, at, by, track, .. } = case;
+        assert_eq!(list::reveal(first, at, visible), case.revealed);
+        assert_eq!(list::scroll(first, by, visible, count), case.scrolled);
+        assert_eq!(list::thumb(track, 24, first, visible, count), case.thumb);
+    }
+}
+
+#[test]
+fn a_window_that_must_be_seen_whole_gets_the_same_scaling() {
+    for case in &CASES.scalings {
+        assert_eq!(placement::fit_dpi(rect(case.work), (800, 580), case.dpi), case.fitted);
     }
 }

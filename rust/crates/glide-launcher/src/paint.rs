@@ -1,7 +1,7 @@
 //! Draws the window: the search line, the rows, and the strip with the keys.
 
-use glide_core::commands;
 use glide_core::placement::Rect;
+use glide_core::{commands, list};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 
@@ -264,13 +264,10 @@ impl Painter<'_> {
             top += height;
         }
 
-        if rows.len() > visible {
-            let track = visible as i32 * height;
-            let (scroll, visible, all) = (scroll as i32, visible as i32, rows.len() as i32);
-            let thumb = it.scale(24).max(track * visible / all);
-            let top = it.list_top()
-                + if is_notice { height } else { 0 }
-                + scroll * (track - thumb) / (all - visible);
+        let track = visible as i32 * height;
+
+        if let Some((offset, thumb)) = list::thumb(track, it.scale(24), scroll, visible, rows.len()) {
+            let top = it.list_top() + if is_notice { height } else { 0 } + offset;
             let width = it.scale(3);
             let area = Rect::at(self.width - it.scale(4) - width, top, width, thumb);
             canvas.rounded(area, it.scale(2), &self.theme.thumb);

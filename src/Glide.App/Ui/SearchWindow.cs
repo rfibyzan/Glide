@@ -9,7 +9,7 @@ using Glide.Core.Search;
 using Glide.Core.Snapshot;
 using Glide.Core.Text;
 using Glide.Core.Settings;
-using Glide.App.Ui;
+using Glide.Core.Ui;
 
 namespace Glide.App.Ui;
 
@@ -1388,24 +1388,9 @@ internal sealed class SearchWindow
             return;
         }
 
-        int prevSelected = _selected;
         _selected = Math.Clamp(_selected + delta, 0, _results.Length - 1);
-
-        int visibleCount = GetVisibleRowCount();
-
-        if (_selected < _scrollOffset)
-        {
-            _scrollOffset = _selected;
-        }
-        else if (_selected >= _scrollOffset + visibleCount)
-        {
-            _scrollOffset = _selected - visibleCount + 1;
-        }
-
-        if (_selected != prevSelected)
-        {
-            NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
-        }
+        _scrollOffset = ListScroll.Reveal(_scrollOffset, _selected, GetVisibleRowCount());
+        NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
 
     private void PageSelection(int direction)
@@ -1451,9 +1436,7 @@ internal sealed class SearchWindow
             return;
         }
 
-        int visibleCount = GetVisibleRowCount();
-        int maxScroll = Math.Max(0, _results.Length - visibleCount);
-        int newOffset = Math.Clamp(_scrollOffset + delta, 0, maxScroll);
+        int newOffset = ListScroll.Scroll(_scrollOffset, delta, GetVisibleRowCount(), _results.Length);
         if (newOffset != _scrollOffset)
         {
             _scrollOffset = newOffset;
@@ -3738,16 +3721,12 @@ internal sealed class SearchWindow
         }
 
         // A thin rounded scroll thumb when the list is longer than the window.
-        if (_results.Length > visibleCount)
+        if (ListScroll.Thumb(visibleCount * rowHeight, Scale(24), _scrollOffset, visibleCount, _results.Length) is (int offset, int height))
         {
-            int trackTop = ListTop + (_notice is null ? 0 : rowHeight);
-            int trackHeight = visibleCount * rowHeight;
-            int thumbHeight = Math.Max(Scale(24), trackHeight * visibleCount / _results.Length);
-            int maxScroll = _results.Length - visibleCount;
-            int thumbTop = trackTop + (int)((long)_scrollOffset * (trackHeight - thumbHeight) / maxScroll);
+            int thumbTop = ListTop + (_notice is null ? 0 : rowHeight) + offset;
             int right = width - Scale(4);
 
-            UiNative.FillRounded(dc, right - Scale(3), thumbTop, right, thumbTop + thumbHeight, Scale(2), _brushThumb);
+            UiNative.FillRounded(dc, right - Scale(3), thumbTop, right, thumbTop + height, Scale(2), _brushThumb);
         }
     }
 
