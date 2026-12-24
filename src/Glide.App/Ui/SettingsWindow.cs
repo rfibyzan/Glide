@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Glide.App.Win32;
 using Glide.Core.Search;
 using Glide.Core.Settings;
+using Glide.Core.Ui;
 
 namespace Glide.App.Ui;
 
@@ -62,9 +63,12 @@ internal sealed unsafe partial class SettingsWindow
     private bool _statusIsError;
     private bool _trackingMouse;
 
-    private int _filterIndex;
-    private int _webIndex;
-    private int _commandIndex;
+    // What the wheel turned that is not a whole row yet.
+    private int _wheel;
+
+    private readonly Place _filterPlace = new();
+    private readonly Place _sitePlace = new();
+    private readonly Place _commandPlace = new();
 
     private IntPtr _fontTitle;
     private IntPtr _fontSection;
@@ -118,6 +122,21 @@ internal sealed unsafe partial class SettingsWindow
         public static Target Of(int page) => new(TitleButton.None, page, null, -1);
 
         public static Target Of(Control control, int part) => new(TitleButton.None, -1, control, part);
+    }
+
+    /// <summary>Where a list is: the row that is chosen, -1 without any, and the first one in view.</summary>
+    private sealed class Place
+    {
+        public int Chosen { get; set; }
+
+        public int First { get; set; }
+
+        /// <summary>Brings the chosen row into view, with no empty rows below the last one.</summary>
+        public void Reveal(int visible, int count)
+        {
+            Chosen = Math.Clamp(Chosen, count == 0 ? -1 : 0, count - 1);
+            First = ListScroll.Scroll(ListScroll.Reveal(First, Chosen, visible), 0, visible, count);
+        }
     }
 
     private static readonly (Page Page, string Glyph, string Label)[] Pages =
@@ -347,6 +366,11 @@ internal sealed unsafe partial class SettingsWindow
                 SetHover(null);
                 return IntPtr.Zero;
 
+            case NativeMethods.WmMouseWheel:
+                NativeMethods.Point turnedAt = FromScreen(lParam);
+                OnWheel((short)((wParam.ToInt64() >> 16) & 0xFFFF), turnedAt.X, turnedAt.Y);
+                return IntPtr.Zero;
+
             case NativeMethods.WmLButtonDown:
                 OnPress(X(lParam), Y(lParam));
                 return IntPtr.Zero;
@@ -419,10 +443,16 @@ internal sealed unsafe partial class SettingsWindow
         return NativeMethods.DefWindowProcW(_hwnd, message, wParam, lParam);
     }
 
-    private IntPtr HitTest(IntPtr lParam)
+    private NativeMethods.Point FromScreen(IntPtr lParam)
     {
         var point = new NativeMethods.Point { X = X(lParam), Y = Y(lParam) };
         ScreenToClient(_hwnd, ref point);
+        return point;
+    }
+
+    private IntPtr HitTest(IntPtr lParam)
+    {
+        NativeMethods.Point point = FromScreen(lParam);
 
         if (point.Y >= 0 && point.Y < Scale(TitleHeight) && TitleButtonAt(point.X, point.Y) == TitleButton.None)
         {
@@ -730,8 +760,11 @@ internal sealed unsafe partial class SettingsWindow
         layout.Section("Search filters");
         layout.Note("Type a keyword with a colon, such as doc: report, to search one kind of file.");
 
+        const int Rows = 4;
         List<SearchFilterSettings> filters = [.. _draft.SearchFilters];
-        _filterIndex = Math.Clamp(_filterIndex, -1, filters.Count - 1);
+        int chosen = _filterPlace.Chosen = Math.Min(_filterPlace.Chosen, filters.Count - 1);
+
+        void Store() => _draft.SearchFilters = [.. filters];
 
         layout.List(
             [("Keyword", 0.18), ("Name", 0.27), ("Finds", 0.55)],
@@ -744,29 +777,20 @@ internal sealed unsafe partial class SettingsWindow
                     : filters[row].Extensions.Length == 0 ? "files"
                     : string.Join(", ", filters[row].Extensions),
             },
-            () => _filterIndex,
-            i => _filterIndex = i,
-            rows: 4);
+            _filterPlace,
+            Rows);
 
         layout.ListButtons(
-            add: () =>
-            {
-                filters.Add(new SearchFilterSettings { Keyword = "new", Name = "New filter", Extensions = ["txt"] });
-                _draft.SearchFilters = [.. filters];
-                _filterIndex = filters.Count - 1;
-            },
-            remove: _filterIndex < 0 ? null : () =>
-            {
-                filters.RemoveAt(_filterIndex);
-                _draft.SearchFilters = [.. filters];
-                _filterIndex = Math.Min(_filterIndex, filters.Count - 1);
-            },
-            up: _filterIndex <= 0 ? null : () => Swap(filters, _filterIndex, --_filterIndex, f => _draft.SearchFilters = f),
-            down: _filterIndex < 0 || _filterIndex >= filters.Count - 1 ? null : () => Swap(filters, _filterIndex, ++_filterIndex, f => _draft.SearchFilters = f));
+            filters,
+            _filterPlace,
+            Rows,
+            () => new SearchFilterSettings { Keyword = "new", Name = "New filter", Extensions = ["txt"] },
+            hasOrder: true,
+            Store);
 
-        if (_filterIndex >= 0)
+        if (chosen >= 0)
         {
-            SearchFilterSettings filter = filters[_filterIndex];
+            SearchFilterSettings filter = filters[chosen];
             layout.TextPair(
                 ("Keyword", () => filter.Keyword, v => filter.Keyword = v.Trim().TrimEnd(':')),
                 ("Name", () => filter.Name, v => filter.Name = v));
@@ -803,8 +827,11 @@ internal sealed unsafe partial class SettingsWindow
         layout.Title("Web Search");
         layout.Note("Type the keyword, a space and your search: gg weather. {query} in the URL is replaced by your search. The first site is also offered when nothing on disk matches.");
 
+        const int Rows = 6;
         List<WebSearchSettings> sites = [.. _draft.WebSearches];
-        _webIndex = Math.Clamp(_webIndex, -1, sites.Count - 1);
+        int chosen = _sitePlace.Chosen = Math.Min(_sitePlace.Chosen, sites.Count - 1);
+
+        void Store() => _draft.WebSearches = [.. sites];
 
         layout.List(
             [("Keyword", 0.16), ("Name", 0.24), ("URL", 0.60)],
@@ -815,29 +842,20 @@ internal sealed unsafe partial class SettingsWindow
                 1 => sites[row].Name,
                 _ => sites[row].Url,
             },
-            () => _webIndex,
-            i => _webIndex = i,
-            rows: 6);
+            _sitePlace,
+            Rows);
 
         layout.ListButtons(
-            add: () =>
-            {
-                sites.Add(new WebSearchSettings { Keyword = "new", Name = "New site", Url = "https://example.com/search?q={query}" });
-                _draft.WebSearches = [.. sites];
-                _webIndex = sites.Count - 1;
-            },
-            remove: _webIndex < 0 ? null : () =>
-            {
-                sites.RemoveAt(_webIndex);
-                _draft.WebSearches = [.. sites];
-                _webIndex = Math.Min(_webIndex, sites.Count - 1);
-            },
-            up: _webIndex <= 0 ? null : () => Swap(sites, _webIndex, --_webIndex, s => _draft.WebSearches = s),
-            down: _webIndex < 0 || _webIndex >= sites.Count - 1 ? null : () => Swap(sites, _webIndex, ++_webIndex, s => _draft.WebSearches = s));
+            sites,
+            _sitePlace,
+            Rows,
+            () => new WebSearchSettings { Keyword = "new", Name = "New site", Url = "https://example.com/search?q={query}" },
+            hasOrder: true,
+            Store);
 
-        if (_webIndex >= 0)
+        if (chosen >= 0)
         {
-            WebSearchSettings site = sites[_webIndex];
+            WebSearchSettings site = sites[chosen];
             layout.TextPair(
                 ("Keyword", () => site.Keyword, v => site.Keyword = v.Trim()),
                 ("Name", () => site.Name, v => site.Name = v));
@@ -851,8 +869,11 @@ internal sealed unsafe partial class SettingsWindow
         layout.Note("Built in: " + string.Join(", ", CommandCatalog.BuiltIn.Select(c => c.Title)) + ". Type a few letters of a name to run it.");
 
         layout.Section("Your commands");
+        const int Rows = 5;
         List<CustomCommandSettings> commands = [.. _draft.CustomCommands];
-        _commandIndex = Math.Clamp(_commandIndex, -1, commands.Count - 1);
+        int chosen = _commandPlace.Chosen = Math.Min(_commandPlace.Chosen, commands.Count - 1);
+
+        void Store() => _draft.CustomCommands = [.. commands];
 
         layout.List(
             [("Name", 0.28), ("Program, file or URL", 0.47), ("Arguments", 0.25)],
@@ -863,29 +884,20 @@ internal sealed unsafe partial class SettingsWindow
                 1 => commands[row].Target,
                 _ => commands[row].Arguments,
             },
-            () => _commandIndex,
-            i => _commandIndex = i,
-            rows: 5);
+            _commandPlace,
+            Rows);
 
         layout.ListButtons(
-            add: () =>
-            {
-                commands.Add(new CustomCommandSettings { Title = "Notepad", Target = "notepad.exe" });
-                _draft.CustomCommands = [.. commands];
-                _commandIndex = commands.Count - 1;
-            },
-            remove: _commandIndex < 0 ? null : () =>
-            {
-                commands.RemoveAt(_commandIndex);
-                _draft.CustomCommands = [.. commands];
-                _commandIndex = Math.Min(_commandIndex, commands.Count - 1);
-            },
-            up: null,
-            down: null);
+            commands,
+            _commandPlace,
+            Rows,
+            () => new CustomCommandSettings { Title = "Notepad", Target = "notepad.exe" },
+            hasOrder: false,
+            Store);
 
-        if (_commandIndex >= 0)
+        if (chosen >= 0)
         {
-            CustomCommandSettings command = commands[_commandIndex];
+            CustomCommandSettings command = commands[chosen];
             layout.Text("Name", () => command.Title, v => command.Title = v);
             layout.Text("Program, file or URL", () => command.Target, v => command.Target = v.Trim());
             layout.Text("Arguments", () => command.Arguments, v => command.Arguments = v);
@@ -948,12 +960,6 @@ internal sealed unsafe partial class SettingsWindow
         { Bounds = Rect(right - buttonWidth, top, right, top + height) });
     }
 
-    private static void Swap<T>(List<T> items, int from, int to, Action<T[]> store)
-    {
-        (items[from], items[to]) = (items[to], items[from]);
-        store([.. items]);
-    }
-
     private static string Lines(string[] values) => string.Join("\r\n", values);
 
     private static string[] SplitLines(string text) =>
@@ -980,6 +986,23 @@ internal sealed unsafe partial class SettingsWindow
         }
 
         SetHover(TargetAt(x, y));
+    }
+
+    /// <summary><paramref name="turned"/> is 120 for a notch away from the user, and less for a touchpad.</summary>
+    private void OnWheel(int turned, int x, int y)
+    {
+        const int Notch = 120;
+        const int Rows = 3;
+
+        if (ControlAt(x, y) is ListTable list)
+        {
+            _wheel -= turned * Rows;
+            list.Scroll(_wheel / Notch);
+            _wheel %= Notch;
+
+            // Another row is under the pointer now.
+            OnMouseMove(x, y);
+        }
     }
 
     private void SetHover(Target? target)
@@ -1678,18 +1701,27 @@ internal sealed unsafe partial class SettingsWindow
         (string Header, double Share)[] columns,
         int count,
         Func<int, int, string> cell,
-        Func<int> selected,
-        Action<int> select,
+        Place place,
         int rows) : Control(owner)
     {
         private int RowHeight => Owner.Scale(28);
 
-        private int First => Math.Max(0, Math.Min(selected(), count - 1) - (rows - 1));
+        /// <summary>Moves the rows, with the same one chosen.</summary>
+        public void Scroll(int by)
+        {
+            place.First = ListScroll.Scroll(place.First, by, rows, count);
+            NativeMethods.InvalidateRect(Owner._hwnd, IntPtr.Zero, false);
+        }
 
         public override void Paint(IntPtr dc)
         {
             Palette colors = Owner._palette;
             Framed(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(6), Owner.Scale(1), colors.Dim, colors.Background);
+
+            // The mark of a long list takes a little from the end of its rows.
+            (int Offset, int Height)? mark = ListScroll.Thumb(RowHeight * rows, Owner.Scale(24), place.First, rows, count);
+            int right = Bounds.Right - (mark is null ? 0 : Owner.Scale(6));
+            int textRight = right - Owner.Scale(12);
 
             int width = Bounds.Right - Bounds.Left - Owner.Scale(16);
             int top = Bounds.Top;
@@ -1700,25 +1732,30 @@ internal sealed unsafe partial class SettingsWindow
             foreach ((string header, double share) in columns)
             {
                 int columnWidth = (int)(width * share);
-                DrawText(dc, header, x, top, x + columnWidth - Owner.Scale(8), top + RowHeight);
+                DrawText(dc, header, x, top, Math.Min(x + columnWidth - Owner.Scale(8), textRight), top + RowHeight);
                 x += columnWidth;
             }
 
             Fill(dc, Bounds.Left + Owner.Scale(6), top + RowHeight, Bounds.Right - Owner.Scale(6), top + RowHeight + Owner.Scale(1), Owner._brushBorder);
             top += RowHeight + Owner.Scale(2);
 
-            NativeMethods.SelectObject(dc, Owner._fontBody);
-            int first = First;
-
-            for (int row = first; row < Math.Min(count, first + rows); row++, top += RowHeight)
+            if (mark is (int offset, int height))
             {
-                bool chosen = row == selected();
+                int markRight = Bounds.Right - Owner.Scale(4);
+                FillRoundedBox(dc, markRight - Owner.Scale(3), top + offset, markRight, top + offset + height, Owner.Scale(2), colors.Placeholder);
+            }
+
+            NativeMethods.SelectObject(dc, Owner._fontBody);
+
+            for (int row = place.First; row < Math.Min(count, place.First + rows); row++, top += RowHeight)
+            {
+                bool chosen = row == place.Chosen;
                 Touch touch = TouchOf(row);
 
                 if (chosen || touch != Touch.None)
                 {
                     int ground = colors.Shaded(chosen ? colors.Selection : colors.Background, touch);
-                    FillRoundedBox(dc, Bounds.Left + Owner.Scale(4), top, Bounds.Right - Owner.Scale(4), top + RowHeight, Owner.Scale(4), ground);
+                    FillRoundedBox(dc, Bounds.Left + Owner.Scale(4), top, right - Owner.Scale(4), top + RowHeight, Owner.Scale(4), ground);
                 }
 
                 if (chosen)
@@ -1731,7 +1768,7 @@ internal sealed unsafe partial class SettingsWindow
                 {
                     int columnWidth = (int)(width * columns[column].Share);
                     SetColor(dc, column == 0 || touch != Touch.None ? colors.Ink : colors.Dim);
-                    DrawText(dc, cell(row, column), x, top, x + columnWidth - Owner.Scale(8), top + RowHeight);
+                    DrawText(dc, cell(row, column), x, top, Math.Min(x + columnWidth - Owner.Scale(8), textRight), top + RowHeight);
                     x += columnWidth;
                 }
             }
@@ -1746,15 +1783,15 @@ internal sealed unsafe partial class SettingsWindow
         public override int PartAt(int x, int y)
         {
             int offset = y - Bounds.Top - RowHeight - Owner.Scale(2);
-            int row = First + (offset / RowHeight);
+            int row = place.First + (offset / RowHeight);
             return offset >= 0 && offset / RowHeight < rows && row < count ? row : -1;
         }
 
         public override void Click(int part)
         {
-            if (part >= 0 && part != selected())
+            if (part >= 0 && part != place.Chosen)
             {
-                select(part);
+                place.Chosen = part;
                 Owner.BuildPage();
             }
         }
@@ -1992,44 +2029,66 @@ internal sealed unsafe partial class SettingsWindow
             _y += labelHeight + boxHeight + Gap;
         }
 
-        public void List((string Header, double Share)[] columns, int count, Func<int, int, string> cell, Func<int> selected, Action<int> select, int rows)
+        public void List((string Header, double Share)[] columns, int count, Func<int, int, string> cell, Place place, int rows)
         {
             EndGroup();
             int height = (owner.Scale(28) * (rows + 1)) + owner.Scale(8);
-            Add(new ListTable(owner, columns, count, cell, selected, select, rows), height);
+            Add(new ListTable(owner, columns, count, cell, place, rows), height);
         }
 
-        public void ListButtons(Action add, Action? remove, Action? up, Action? down)
+        /// <summary>The buttons that change a list, and move its entries where the order means something.</summary>
+        public void ListButtons<T>(List<T> items, Place place, int rows, Func<T> sample, bool hasOrder, Action store)
         {
+            int at = place.Chosen;
+
             EndGroup();
             int x = left;
             int width = owner.Scale(92);
             int height = owner.Scale(28);
 
-            void Place(string text, Action? action)
+            // Each says which entry is chosen afterwards.
+            void Put(string text, bool isEnabled, Func<int> change)
             {
                 owner._controls.Add(new Button(
                     owner,
                     text,
                     () =>
                     {
-                        action?.Invoke();
+                        place.Chosen = change();
+                        place.Reveal(rows, items.Count);
+                        store();
                         owner.BuildPage();
                     },
                     primary: false)
                 {
                     Bounds = SettingsWindow.Rect(x, _y, x + width, _y + height),
-                    IsEnabled = action is not null,
+                    IsEnabled = isEnabled,
                 });
                 x += width + owner.Scale(6);
             }
 
-            Place("Add", add);
-            Place("Remove", remove);
-            if (up is not null || down is not null)
+            int Move(int to)
             {
-                Place("Move up", up);
-                Place("Move down", down);
+                (items[at], items[to]) = (items[to], items[at]);
+                return to;
+            }
+
+            Put("Add", true, () =>
+            {
+                items.Add(sample());
+                return items.Count - 1;
+            });
+            Put("Remove", at >= 0, () =>
+            {
+                items.RemoveAt(at);
+                return at;
+            });
+
+            // Without an entry to move, there are no buttons for it.
+            if (hasOrder && items.Count > 1)
+            {
+                Put("Move up", at > 0, () => Move(at - 1));
+                Put("Move down", at + 1 < items.Count, () => Move(at + 1));
             }
 
             _y += height + Gap + owner.Scale(4);

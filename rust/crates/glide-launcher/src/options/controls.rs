@@ -2,7 +2,7 @@
 
 use glide_core::placement::Rect;
 use glide_core::settings::Theme as Choice;
-use glide_core::{accent, shortcut::Shortcut};
+use glide_core::{accent, list, shortcut::Shortcut};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -11,7 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::HSTRING;
 
-use super::pages::Draft;
+use super::pages::{Draft, Place};
 use super::preview::{self, Preview, Side};
 use super::{Options, Target, scene};
 use crate::gdi::{Brush, Canvas, Fit, Font};
@@ -90,14 +90,7 @@ pub(super) struct Table {
     /// How many rows are in view.
     pub(super) rows: usize,
     pub(super) cells: fn(&mut Draft) -> Vec<[String; 3]>,
-    pub(super) chosen: fn(&mut Draft) -> &mut usize,
-}
-
-impl Table {
-    /// The first row in view: the chosen one is the last, or above it.
-    fn first(&self, draft: &mut Draft) -> usize {
-        (*(self.chosen)(draft) + 1).saturating_sub(self.rows)
-    }
+    pub(super) place: fn(&mut Draft) -> &mut Place,
 }
 
 impl Control {
@@ -352,14 +345,22 @@ impl Painter<'_> {
         let (it, theme, canvas) = (self.it, self.theme, self.canvas);
         let colors = &theme.palette;
         let height = it.scale(28);
+        let rows = (table.cells)(self.draft);
+        let Place { chosen, first } = *(table.place)(self.draft);
+
+        // The mark of a long list takes a little from the end of its rows.
+        let mark = list::thumb(height * table.rows as i32, it.scale(24), first, table.rows, rows.len());
+        let right = area.right - if mark.is_some() { it.scale(6) } else { 0 };
+
         let width = f64::from(area.width() - it.scale(16));
         let line = |top: i32, cells: [&str; 3], color: [u32; 3]| {
             let mut left = area.left + it.scale(12);
 
             for ((text, color), (_, share)) in cells.into_iter().zip(color).zip(table.columns) {
-                let column = (width * share) as i32;
-                canvas.text(text, Rect::at(left, top, column - it.scale(8), height), Fit::Left, color);
-                left += column;
+                let next = left + (width * share) as i32;
+                let end = (next - it.scale(8)).min(right - it.scale(12));
+                canvas.text(text, Rect { left, top, right: end, bottom: top + height }, Fit::Left, color);
+                left = next;
             }
         };
 
@@ -373,16 +374,19 @@ impl Painter<'_> {
         top += it.scale(2);
         canvas.font(&it.fonts.body);
 
-        let rows = (table.cells)(self.draft);
-        let chosen = *(table.chosen)(self.draft);
+        if let Some((offset, height)) = mark {
+            let width = it.scale(3);
+            let area = Rect::at(area.right - it.scale(4) - width, top + offset, width, height);
+            canvas.rounded(area, it.scale(2), &theme.thumb);
+        }
 
-        for (row, cells) in rows.iter().enumerate().skip(table.first(self.draft)).take(table.rows) {
+        for (row, cells) in rows.iter().enumerate().skip(first).take(table.rows) {
             let touch = it.touch(Target::Part(control, row));
             let is_chosen = row == chosen;
 
             if is_chosen || touch != Touch::None {
                 let edge = it.scale(4);
-                let row = Rect::at(area.left + edge, top, area.width() - 2 * edge, height);
+                let row = Rect { left: area.left + edge, top, right: right - edge, bottom: top + height };
                 let ground = if is_chosen { colors.selection } else { colors.background };
                 canvas.rounded(row, it.scale(4), &Brush::new(colors.shaded(ground, touch)));
             }
@@ -475,7 +479,8 @@ impl Options {
                 let row = usize::try_from(y - area.top - height - self.scale(2)).ok()? / height as usize;
                 let mut draft = self.draft.borrow_mut();
                 let count = (table.cells)(&mut draft).len();
-                (row < table.rows).then(|| table.first(&mut draft) + row).filter(|&row| row < count)
+                let first = (table.place)(&mut draft).first;
+                (row < table.rows).then_some(first + row).filter(|&row| row < count)
             }
             Kind::Tabs => {
                 let (edge, width) = self.tab_places(area);
@@ -520,7 +525,7 @@ impl Options {
                     return;
                 };
 
-                if std::mem::replace((table.chosen)(&mut self.draft.borrow_mut()), row) != row {
+                if std::mem::replace(&mut (table.place)(&mut self.draft.borrow_mut()).chosen, row) != row {
                     self.build();
                 }
             }
@@ -539,6 +544,19 @@ impl Options {
                 bar.inside = !bar.inside;
             }
             Kind::Label(..) | Kind::Panel(_) | Kind::TextBox { .. } | Kind::Preview(_) | Kind::Size => {}
+        }
+    }
+
+    /// Moves the rows of a list, with the same one chosen.
+    pub(super) fn scroll_list(&self, number: usize, rows: isize) {
+        let controls = self.controls();
+
+        if let Some(Control { kind: Kind::Table(table), .. }) = controls.get(number) {
+            let mut draft = self.draft.borrow_mut();
+            let count = (table.cells)(&mut draft).len();
+            let place = (table.place)(&mut draft);
+            place.first = list::scroll(place.first, rows, table.rows, count);
+            self.redraw();
         }
     }
 

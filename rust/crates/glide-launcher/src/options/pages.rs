@@ -1,5 +1,6 @@
 //! The ten pages, and the settings while they are being edited.
 
+use glide_core::list;
 use glide_core::placement::Rect;
 use glide_core::settings::{CustomCommand, Hotkey, SearchFilter, Settings, Theme, WebSearch};
 use glide_core::{commands, folders, text};
@@ -46,21 +47,38 @@ pub(super) struct Draft {
     pub(super) auto_start: bool,
     /// The window the Window page is about.
     pub(super) tab: Mode,
-    // The chosen rows of the lists.
-    filter: usize,
-    site: usize,
-    command: usize,
+    pub(super) filter: Place,
+    pub(super) site: Place,
+    pub(super) command: Place,
+}
+
+/// Where a list is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Place {
+    pub(super) chosen: usize,
+    /// The first row in view.
+    pub(super) first: usize,
+}
+
+impl Place {
+    /// Brings the chosen row into view, with no empty rows below the last one.
+    pub(super) fn reveal(&mut self, visible: usize, count: usize) {
+        self.chosen = self.chosen.min(count.saturating_sub(1));
+        let first = list::reveal(self.first, self.chosen, visible);
+        self.first = list::scroll(first, 0, visible, count);
+    }
 }
 
 impl Draft {
     pub(super) fn new(settings: Settings) -> Self {
         let auto_start = auto_start::is_on();
-        Self { settings, auto_start, tab: Mode::Launcher, filter: 0, site: 0, command: 0 }
+        let place = Place::default();
+        Self { settings, auto_start, tab: Mode::Launcher, filter: place, site: place, command: place }
     }
 
     fn chosen<T: Listed>(&mut self) -> Option<&mut T> {
-        let (items, at) = T::list(self);
-        items.get_mut(*at)
+        let (items, place) = T::list(self);
+        items.get_mut(place.chosen)
     }
 }
 
@@ -126,8 +144,8 @@ trait Listed: Sized + 'static {
     /// Whether the order means something.
     const HAS_ORDER: bool;
 
-    /// The entries, and which one is chosen.
-    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut usize);
+    /// The entries, and which of them are chosen and in view.
+    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut Place);
     fn cells(&self) -> [String; 3];
     /// What Add adds.
     fn sample() -> Self;
@@ -138,7 +156,7 @@ impl Listed for SearchFilter {
     const ROWS: usize = 4;
     const HAS_ORDER: bool = true;
 
-    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut usize) {
+    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut Place) {
         (&mut draft.settings.search_filters, &mut draft.filter)
     }
 
@@ -166,7 +184,7 @@ impl Listed for WebSearch {
     const ROWS: usize = 6;
     const HAS_ORDER: bool = true;
 
-    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut usize) {
+    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut Place) {
         (&mut draft.settings.web_searches, &mut draft.site)
     }
 
@@ -189,7 +207,7 @@ impl Listed for CustomCommand {
     const ROWS: usize = 5;
     const HAS_ORDER: bool = false;
 
-    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut usize) {
+    fn list(draft: &mut Draft) -> (&mut Vec<Self>, &mut Place) {
         (&mut draft.settings.custom_commands, &mut draft.command)
     }
 
@@ -206,9 +224,9 @@ impl Listed for CustomCommand {
 /// is chosen now.
 fn change<T: Listed>(it: &Options, change: impl FnOnce(&mut Vec<T>, &mut usize)) {
     let mut draft = it.draft.borrow_mut();
-    let (items, at) = T::list(&mut draft);
-    change(items, at);
-    *at = (*at).min(items.len().saturating_sub(1));
+    let (items, place) = T::list(&mut draft);
+    change(items, &mut place.chosen);
+    place.reveal(T::ROWS, items.len());
     drop(draft);
     it.build();
 }
@@ -221,13 +239,13 @@ impl Form<'_> {
             columns: T::COLUMNS,
             rows: T::ROWS,
             cells: |draft| T::list(draft).0.iter().map(T::cells).collect(),
-            chosen: |draft| T::list(draft).1,
+            place: |draft| T::list(draft).1,
         });
 
         let (count, at) = {
             let mut draft = self.it.draft.borrow_mut();
-            let (items, at) = T::list(&mut draft);
-            (items.len(), *at)
+            let (items, place) = T::list(&mut draft);
+            (items.len(), place.chosen)
         };
         let when = |is_possible: bool, act: Click| is_possible.then_some(act);
         let mut buttons = vec![

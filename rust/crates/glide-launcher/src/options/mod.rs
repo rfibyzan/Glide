@@ -21,7 +21,7 @@ use glide_core::accent;
 use glide_core::placement::Rect;
 use glide_core::settings::Settings;
 use glide_core::shortcut::Shortcut;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, HBRUSH, HDC, InvalidateRect, PAINTSTRUCT, ScreenToClient,
 };
@@ -40,10 +40,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LR_DEFAULTCOLOR, LoadCursorW, LoadImageW, RegisterClassExW, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
     SWP_FRAMECHANGED, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetWindowPos, ShowWindow,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCALCSIZE,
-    WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SETFONT, WM_SYSCHAR, WM_SYSKEYDOWN, WNDCLASSEXW,
-    WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP,
-    WS_VISIBLE, WS_VSCROLL,
+    WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SETFONT, WM_SYSCHAR, WM_SYSKEYDOWN,
+    WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_SYSMENU,
+    WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -133,6 +133,8 @@ struct Options {
     /// comes up there too.
     pressed: Cell<Option<Target>>,
     is_pointer_watched: Cell<bool>,
+    /// What the wheel turned that is not a whole row yet.
+    wheel: Cell<i32>,
     /// The window in the picture, while it is being dragged.
     drag: Cell<Option<Drag>>,
     /// The control that waits for a shortcut.
@@ -268,6 +270,7 @@ impl Options {
             hover: Cell::new(None),
             pressed: Cell::new(None),
             is_pointer_watched: Cell::new(false),
+            wheel: Cell::new(0),
             drag: Cell::new(None),
             recording: Cell::new(None),
             status: RefCell::default(),
@@ -328,6 +331,7 @@ impl Options {
                 self.is_pointer_watched.set(false);
                 self.set_hover(None);
             }
+            WM_MOUSEWHEEL => self.on_wheel((wparam.0 >> 16) as i16, self.window_point(point(lparam))),
             WM_LBUTTONDOWN => self.on_press(point(lparam)),
             WM_LBUTTONUP => self.on_release(point(lparam)),
             // The button comes up in another window, or not at all.
@@ -526,12 +530,21 @@ impl Options {
 
     // Input
 
-    fn hit_test(&self, (x, y): (i32, i32)) -> u32 {
-        let mut at = windows::Win32::Foundation::POINT { x, y };
+    fn window_point(&self, (x, y): (i32, i32)) -> (i32, i32) {
+        let mut at = POINT { x, y };
         // SAFETY: the window belongs to this thread.
         let _ = unsafe { ScreenToClient(self.window, &mut at) };
-        let is_title = (0..self.scale(TITLE)).contains(&at.y) && self.target((at.x, at.y)).is_none();
+        (at.x, at.y)
+    }
+
+    fn hit_test(&self, at: (i32, i32)) -> u32 {
+        let at = self.window_point(at);
+        let is_title = (0..self.scale(TITLE)).contains(&at.1) && self.target(at).is_none();
         if is_title { HTCAPTION } else { HTCLIENT }
+    }
+
+    fn control_at(&self, at: (i32, i32)) -> Option<usize> {
+        self.controls().iter().position(|control| control.is_live() && control.area.contains(at))
     }
 
     fn target(&self, (x, y): (i32, i32)) -> Option<Target> {
@@ -558,11 +571,9 @@ impl Options {
             return usize::try_from(page).ok().filter(|&page| page < PAGES.len()).map(Target::Page);
         }
 
-        let controls = self.controls();
-        let number =
-            controls.iter().position(|control| control.is_live() && control.area.contains((x, y)))?;
+        let number = self.control_at((x, y))?;
 
-        Some(match self.part_at(&controls[number], (x, y)) {
+        Some(match self.part_at(&self.controls()[number], (x, y)) {
             Some(part) => Target::Part(number, part),
             None => Target::Control(number),
         })
@@ -607,6 +618,23 @@ impl Options {
         }
 
         self.set_hover(self.target(at));
+    }
+
+    /// `turned` is 120 for a notch away from the user, and less for a touchpad.
+    fn on_wheel(&self, turned: i16, at: (i32, i32)) {
+        const NOTCH: i32 = 120;
+        const ROWS: i32 = 3;
+
+        let controls = self.controls();
+        let is_list = |number: &usize| matches!(controls[*number].kind, Kind::Table(_));
+
+        if let Some(number) = self.control_at(at).filter(is_list) {
+            let turned = self.wheel.get() - i32::from(turned) * ROWS;
+            self.wheel.set(turned % NOTCH);
+            self.scroll_list(number, (turned / NOTCH) as isize);
+            // Another row is under the pointer now.
+            self.on_mouse_move(at);
+        }
     }
 
     /// The picture of the Window page.
@@ -655,10 +683,8 @@ impl Options {
     /// Shows with the pointer what a press would take hold of.
     fn show_grip(&self) -> bool {
         let grip = self.drag.get().map(|drag| drag.grip).or_else(|| {
-            let mut at = pointer_position();
-            // SAFETY: as above.
-            let _ = unsafe { ScreenToClient(self.window, &mut at) };
-            let at = (at.x, at.y);
+            let POINT { x, y } = pointer_position();
+            let at = self.window_point((x, y));
             let preview = self.preview().filter(|preview| preview.frame.contains(at))?;
             preview.grip_at(&self.draft.borrow().settings, at)
         });
@@ -879,6 +905,7 @@ mod tests {
     use windows::Win32::UI::Controls::EM_REPLACESEL;
     use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, SetWindowLongPtrW, WS_POPUP};
 
+    use super::pages::Place;
     use super::*;
 
     const SCALINGS: [i32; 4] = [96, 120, 144, 192];
@@ -1031,6 +1058,102 @@ mod tests {
         options.on_release(add);
         assert_eq!(count(), before + 1);
         options.close();
+    }
+
+    fn click(options: &Options, name: &str) {
+        let at = button(options, name);
+        options.on_press(at);
+        options.on_release(at);
+        draw(options);
+    }
+
+    /// The list on the page: its number among the controls, and where it is.
+    fn table(options: &Options) -> (usize, Rect) {
+        let controls = options.controls();
+        let number = controls.iter().position(|control| matches!(control.kind, Kind::Table(_))).unwrap();
+        (number, controls[number].area)
+    }
+
+    #[test]
+    fn the_wheel_reaches_every_row() {
+        let options = open(Settings::default(), 96);
+        draw_page(&options, Page::FileSearch);
+        let (number, area) = table(&options);
+        let first = || options.draft.borrow().filter.first;
+        let first_row = (area.left + 40, area.top + 35);
+        let last_row = (area.left + 40, area.bottom - 15);
+        let turn = |delta, at| {
+            options.on_wheel(delta, at);
+            draw(&options);
+            first()
+        };
+
+        // A notch is three rows, and nine filters have four in view.
+        assert_eq!(options.target(last_row), Some(Target::Part(number, 3)));
+        assert_eq!(turn(-120, first_row), 3);
+        assert_eq!(turn(-120, last_row), 5);
+        assert_eq!(turn(-120, last_row), 5);
+        assert_eq!(options.target(last_row), Some(Target::Part(number, 8)));
+        assert_eq!(options.hover.get(), Some(Target::Part(number, 8)));
+
+        // The parts of a notch that touchpads send add up.
+        assert_eq!(turn(20, first_row), 5);
+        assert_eq!(turn(20, first_row), 4);
+        assert_eq!(turn(40, first_row), 3);
+
+        // Beside the list there is nothing to move.
+        assert_eq!(turn(120, (area.left, area.bottom + 10)), 3);
+        assert_eq!(turn(120, (-50, -50)), 3);
+        assert_eq!(options.draft.borrow().filter.chosen, 0);
+        options.close();
+    }
+
+    #[test]
+    fn the_chosen_row_comes_into_view() {
+        let options = open(Settings::default(), 96);
+        draw_page(&options, Page::FileSearch);
+        let place = || {
+            let Place { chosen, first } = options.draft.borrow().filter;
+            (chosen, first)
+        };
+
+        click(&options, "Add");
+        assert_eq!(place(), (9, 6));
+
+        for expected in [(8, 6), (7, 6), (6, 6), (5, 5)] {
+            click(&options, "Move up");
+            assert_eq!(place(), expected);
+        }
+
+        options.scroll_list(table(&options).0, -5);
+        assert_eq!(place(), (5, 0));
+        click(&options, "Move down");
+        assert_eq!(place(), (6, 3));
+
+        // A shorter list has no empty rows at its end.
+        options.scroll_list(table(&options).0, 5);
+        assert_eq!(place(), (6, 6));
+        click(&options, "Remove");
+        assert_eq!(place(), (6, 5));
+        options.close();
+    }
+
+    #[test]
+    fn a_list_that_fits_stays_where_it_is() {
+        for count in [0, 1, 5] {
+            let custom_commands = vec![CustomCommand::default(); count];
+            let options = open(Settings { custom_commands, ..Settings::default() }, 96);
+            draw_page(&options, Page::Commands);
+            let (_, area) = table(&options);
+
+            for delta in [-120, 120, -1200, -40, 1] {
+                options.on_wheel(delta, (area.left + 40, area.top + 40));
+                draw(&options);
+            }
+
+            assert_eq!(options.draft.borrow().command, Place::default(), "{count}");
+            options.close();
+        }
     }
 
     #[test]
