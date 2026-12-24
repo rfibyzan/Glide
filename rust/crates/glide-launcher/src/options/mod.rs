@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Once;
 
 use glide_core::accent;
-use glide_core::placement::Rect;
+use glide_core::placement::{self, Rect};
 use glide_core::settings::Settings;
 use glide_core::shortcut::Shortcut;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -28,7 +28,6 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{SetWindowTheme, WM_MOUSELEAVE};
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE,
     TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
@@ -38,11 +37,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS,
     ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN, GetClientRect, GetWindowTextLengthW,
     GetWindowTextW, HICON, HTCAPTION, HTCLIENT, IDC_ARROW, IDC_SIZEALL, IDC_SIZENS, IDC_SIZEWE, IMAGE_ICON,
-    LR_DEFAULTCOLOR, LoadCursorW, LoadImageW, RegisterClassExW, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
-    SWP_FRAMECHANGED, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetWindowPos, ShowWindow,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_SYSCHAR,
+    LR_DEFAULTCOLOR, LoadCursorW, LoadImageW, RegisterClassExW, SIZE_MINIMIZED, SPI_SETWORKAREA, SW_MINIMIZE,
+    SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetCursor,
+    SetForegroundWindow, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CAPTURECHANGED, WM_CHAR,
+    WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCDESTROY,
+    WM_NCHITTEST, WM_PAINT, WM_SETCURSOR, WM_SETFOCUS, WM_SETFONT, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR,
     WM_SYSKEYDOWN, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_MINIMIZEBOX,
     WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
@@ -54,10 +54,11 @@ pub(crate) use self::keyboard::takes;
 use self::keyboard::{Focus, is_repeat};
 use self::pages::{Draft, PAGES, Page, Slot};
 use self::preview::{Drag, Grip, Preview};
+use crate::dialog::window_rect;
 use crate::gdi::{self, Brush, Canvas, Fit, Font, Picture};
 use crate::input::is_held;
 use crate::launcher::{self, point};
-use crate::layout::{pointer_position, work_area};
+use crate::layout::{dpi_at, pointer_position, suggested, work_area};
 use crate::theme::{Faces, NORMAL, Palette, SEMIBOLD, Theme, Touch, glyph};
 
 const CLASS: PCWSTR = w!("Glide.Options");
@@ -120,9 +121,13 @@ impl Fonts {
 /// during a call that lets Windows send messages.
 struct Options {
     window: HWND,
-    dpi: i32,
-    fonts: Fonts,
-    logo: HICON,
+    /// The scaling of its screen, or the largest at which all of it fits there.
+    dpi: Cell<i32>,
+    screen_dpi: Cell<i32>,
+    is_dragged: Cell<bool>,
+    is_minimized: Cell<bool>,
+    fonts: RefCell<Rc<Fonts>>,
+    logo: RefCell<Logo>,
     theme: RefCell<Rc<Theme>>,
     picture: RefCell<Picture>,
 
@@ -167,15 +172,11 @@ pub(crate) fn show(settings: &Settings) {
                 return;
             }
         };
-        // SAFETY: the window exists.
-        let dpi = match unsafe { GetDpiForWindow(window) } {
-            dpi @ 72.. => dpi as i32,
-            _ => 96,
-        };
-        let options = Rc::new(Options::new(window, dpi, settings.clone()));
+        let screen = work_area(None);
+        let options = Rc::new(Options::new(window, screen, dpi_at(None), settings.clone()));
         OPTIONS.set(Some(options.clone()));
         options.theme().palette.style(window);
-        options.place();
+        options.place(screen);
         options.build();
         (options, SW_SHOW)
     };
@@ -253,22 +254,36 @@ extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lpara
         .unwrap_or_else(|| unsafe { DefWindowProcW(window, message, wparam, lparam) })
 }
 
-impl Drop for Options {
+/// The one in the title bar.
+struct Logo(HICON);
+
+impl Logo {
+    fn new(dpi: i32) -> Self {
+        Self(logo(gdi::scale(16, dpi)))
+    }
+}
+
+impl Drop for Logo {
     fn drop(&mut self) {
-        if !self.logo.is_invalid() {
+        if !self.0.is_invalid() {
             // SAFETY: made by `new`, and no longer drawn.
-            let _ = unsafe { DestroyIcon(self.logo) };
+            let _ = unsafe { DestroyIcon(self.0) };
         }
     }
 }
 
 impl Options {
-    fn new(window: HWND, dpi: i32, settings: Settings) -> Self {
+    fn new(window: HWND, screen: Rect, screen_dpi: i32, settings: Settings) -> Self {
+        let dpi = placement::fit_dpi(screen, SIZE, screen_dpi);
+
         Self {
             window,
-            dpi,
-            fonts: Fonts::new(dpi),
-            logo: logo(gdi::scale(16, dpi)),
+            dpi: Cell::new(dpi),
+            screen_dpi: Cell::new(screen_dpi),
+            is_dragged: Cell::new(false),
+            is_minimized: Cell::new(false),
+            fonts: RefCell::new(Rc::new(Fonts::new(dpi))),
+            logo: RefCell::new(Logo::new(dpi)),
             theme: RefCell::new(Rc::new(Theme::new(Palette::of(&settings)))),
             picture: RefCell::default(),
             draft: RefCell::new(Draft::new(settings)),
@@ -288,23 +303,70 @@ impl Options {
         }
     }
 
-    /// In the middle of the screen with the pointer.
-    fn place(&self) {
-        let screen = work_area(None);
+    /// In the middle of a screen.
+    fn place(&self, screen: Rect) {
         let (width, height) = (self.scale(SIZE.0), self.scale(SIZE.1));
         let left = screen.left + (screen.width() - width) / 2;
-        let top = screen.top + (screen.height() - height) / 2;
-        let flags = SWP_NOZORDER | SWP_FRAMECHANGED;
+        self.move_to(left, screen.top + (screen.height() - height) / 2);
+    }
+
+    fn move_to(&self, left: i32, top: i32) {
+        let (width, height) = (self.scale(SIZE.0), self.scale(SIZE.1));
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
         // SAFETY: the window belongs to this thread.
         let _ = unsafe { SetWindowPos(self.window, None, left, top, width, height, flags) };
     }
 
+    /// Takes over the scaling of its screen, as far as all of it still fits
+    /// there. `near` is where Windows would have it, and nothing if that is
+    /// where it is. Returns whether anything changed.
+    fn set_dpi(&self, screen_dpi: i32, near: Option<Rect>) -> bool {
+        let screen = work_area(Some(self.window));
+        let dpi = placement::fit_dpi(screen, SIZE, screen_dpi);
+        let before = (self.screen_dpi.replace(screen_dpi), self.dpi.replace(dpi));
+
+        if before == (screen_dpi, dpi) {
+            return false;
+        }
+
+        // The text boxes have the old fonts until they are made anew.
+        let _old = self.fonts.replace(Rc::new(Fonts::new(dpi)));
+        self.logo.replace(Logo::new(dpi));
+
+        let near = near.or_else(|| window_rect(self.window)).unwrap_or(screen);
+        let mut left = near.left + (near.width() - self.scale(SIZE.0)) / 2;
+        let mut top = near.top;
+
+        if !self.is_dragged.get() {
+            left = placement::clamp_x(screen, left, self.scale(SIZE.0));
+            top = placement::clamp_top(screen, top, self.scale(SIZE.1));
+        }
+
+        self.move_to(left, top);
+        self.build_again();
+        true
+    }
+
+    /// It may be on another screen now, or have more or less room on this one.
+    fn look_at_screen(&self) {
+        let has_changed = self.set_dpi(dpi_at(Some(self.window)), None);
+
+        // The picture there is of the screen.
+        if !has_changed && self.page.get() == Page::Window {
+            self.build();
+        }
+    }
+
     fn scale(&self, pixels: i32) -> i32 {
-        gdi::scale(pixels, self.dpi)
+        gdi::scale(pixels, self.dpi.get())
     }
 
     fn theme(&self) -> Rc<Theme> {
         self.theme.borrow().clone()
+    }
+
+    fn fonts(&self) -> Rc<Fonts> {
+        self.fonts.borrow().clone()
     }
 
     fn controls(&self) -> Rc<[Control]> {
@@ -354,8 +416,21 @@ impl Options {
             WM_SETCURSOR if lparam.0 as u32 & 0xFFFF == HTCLIENT && self.show_grip() => {
                 return Some(LRESULT(1));
             }
-            // It may be on another screen now, which the picture shows.
-            WM_EXITSIZEMOVE if self.page.get() == Page::Window => self.build(),
+
+            // Minimized it has no size. It looks at its screen when it is back.
+            WM_DPICHANGED | WM_SETTINGCHANGE if self.is_minimized.get() => {}
+            WM_DPICHANGED => {
+                self.set_dpi((wparam.0 & 0xFFFF) as i32, suggested(lparam));
+            }
+            // So it is after a change of resolution, or when the taskbar moves.
+            WM_SETTINGCHANGE if wparam.0 == SPI_SETWORKAREA.0 as usize => self.look_at_screen(),
+            WM_SIZE if wparam.0 == SIZE_MINIMIZED as usize => self.is_minimized.set(true),
+            WM_SIZE if self.is_minimized.take() => self.look_at_screen(),
+            WM_ENTERSIZEMOVE => self.is_dragged.set(true),
+            WM_EXITSIZEMOVE => {
+                self.is_dragged.set(false);
+                self.look_at_screen();
+            }
 
             // The one that asked for a shortcut may still be down.
             WM_KEYDOWN | WM_SYSKEYDOWN if self.recording.get().is_some() => {
@@ -473,7 +548,7 @@ impl Options {
             )
             .unwrap_or_default();
 
-            let font = WPARAM(self.fonts.body.0.0 as usize);
+            let font = WPARAM(self.fonts().body.0.0 as usize);
             SendMessageW(text_box, WM_SETFONT, Some(font), Some(LPARAM(1)));
             let is_dark = self.theme().palette.is_dark;
             let theme = if is_dark { w!("DarkMode_Explorer") } else { w!("Explorer") };
@@ -800,7 +875,7 @@ impl Options {
     }
 
     fn draw(&self, canvas: Canvas, width: i32, height: i32) {
-        let theme = self.theme();
+        let (theme, fonts) = (self.theme(), self.fonts());
         let colors = &theme.palette;
         canvas.fill(Rect::at(0, 0, width, height), &theme.background);
 
@@ -817,11 +892,11 @@ impl Options {
         canvas.rounded(panel, self.scale(10), &theme.border);
         canvas.rounded(inside, self.scale(9), &theme.surface);
 
-        self.draw_title(canvas, &theme, width);
-        self.draw_pages(canvas, &theme);
+        self.draw_title(canvas, &theme, &fonts, width);
+        self.draw_pages(canvas, &theme, &fonts);
 
         let mut draft = self.draft.borrow_mut();
-        let mut painter = Painter { it: self, theme: &theme, canvas, draft: &mut draft };
+        let mut painter = Painter { it: self, theme: &theme, fonts: &fonts, canvas, draft: &mut draft };
 
         for (number, control) in self.controls.borrow().iter().enumerate() {
             painter.draw(number, control);
@@ -841,22 +916,22 @@ impl Options {
                 right: width - self.scale(350),
                 bottom: height - self.scale(6),
             };
-            canvas.font(&self.fonts.small);
+            canvas.font(&fonts.small);
             canvas.text(text, area, Fit::Wrapped, if *is_error { colors.warning } else { colors.accent });
         }
     }
 
-    fn draw_title(&self, canvas: Canvas, theme: &Theme, width: i32) {
+    fn draw_title(&self, canvas: Canvas, theme: &Theme, fonts: &Fonts, width: i32) {
         let height = self.scale(TITLE);
         let logo = self.scale(16);
-        canvas.icon(self.logo, self.scale(14), (height - logo) / 2, logo);
+        canvas.icon(self.logo.borrow().0, self.scale(14), (height - logo) / 2, logo);
 
         let title = Rect { left: self.scale(40), top: 0, right: width / 2, bottom: height };
-        canvas.font(&self.fonts.small);
+        canvas.font(&fonts.small);
         canvas.text("Glide Options", title, Fit::Left, theme.palette.ink);
 
         let button = self.scale(TITLE_BUTTON);
-        canvas.font(&self.fonts.glyph_small);
+        canvas.font(&fonts.glyph_small);
 
         for (place, target, sign) in
             [(1, Target::Close, glyph::CLOSE), (2, Target::Minimize, glyph::MINIMIZE)]
@@ -881,7 +956,7 @@ impl Options {
         Rect { left: edge, top: top + gap, right: self.scale(SIDEBAR) - edge, bottom: top + height - gap }
     }
 
-    fn draw_pages(&self, canvas: Canvas, theme: &Theme) {
+    fn draw_pages(&self, canvas: Canvas, theme: &Theme, fonts: &Fonts) {
         let colors = &theme.palette;
 
         for (number, (page, sign, label)) in PAGES.into_iter().enumerate() {
@@ -907,9 +982,9 @@ impl Options {
             }
 
             let sign_area = Rect { left: row.left + self.scale(10), right: row.left + self.scale(32), ..row };
-            canvas.font(&self.fonts.glyph);
+            canvas.font(&fonts.glyph);
             canvas.text(sign, sign_area, Fit::Center, if is_chosen { colors.accent } else { colors.dim });
-            canvas.font(&self.fonts.body);
+            canvas.font(&fonts.body);
             let label_area = Rect { left: row.left + self.scale(42), ..row };
             canvas.text(label, label_area, Fit::Left, if is_lit { colors.ink } else { colors.dim });
         }
@@ -929,22 +1004,31 @@ fn text_of(window: HWND) -> String {
 #[cfg(test)]
 mod tests {
     use glide_core::settings::{CustomCommand, Hotkey, Theme as Choice};
+    use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::Controls::EM_REPLACESEL;
-    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, SetWindowLongPtrW, WS_POPUP};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, SPI_SETDESKWALLPAPER, SetWindowLongPtrW, WM_GETFONT, WS_POPUP,
+    };
 
     use super::pages::Place;
     use super::*;
 
-    pub(super) const SCALINGS: [i32; 4] = [96, 120, 144, 192];
+    /// The one at 170 is what fits on a screen of 1080 lines at 200%.
+    pub(super) const SCALINGS: [i32; 6] = [96, 120, 144, 170, 192, 288];
 
+    /// On a screen with room for it at every scaling.
     pub(super) fn open(settings: Settings, dpi: i32) -> Rc<Options> {
+        open_on(Rect::at(0, 0, 4000, 3000), settings, dpi)
+    }
+
+    fn open_on(screen: Rect, settings: Settings, dpi: i32) -> Rc<Options> {
         let window = create_window().unwrap();
         // Windows makes one with a caption no larger than the screen.
         // SAFETY: the window belongs to this thread.
         unsafe { SetWindowLongPtrW(window, GWL_STYLE, (WS_POPUP | WS_CLIPCHILDREN).0 as isize) };
-        let options = Rc::new(Options::new(window, dpi, settings));
+        let options = Rc::new(Options::new(window, screen, dpi, settings));
         OPTIONS.set(Some(options.clone()));
-        options.place();
+        options.place(screen);
         options
     }
 
@@ -1000,6 +1084,139 @@ mod tests {
                 options.close();
             }
         }
+    }
+
+    #[test]
+    fn it_is_no_larger_than_its_screen() {
+        for screen in [work_area(None), Rect::at(1920, -200, 1920, 984), Rect::at(0, 0, 1024, 720)] {
+            for dpi in [96, 144, 192, 288] {
+                let options = open_on(screen, Settings::default(), dpi);
+                let area = window_rect(options.window).unwrap();
+                assert!(area.left >= screen.left && area.right <= screen.right, "{dpi}: {area:?}");
+                assert!(area.top >= screen.top && area.bottom <= screen.bottom, "{dpi}: {area:?}");
+
+                // Only as much smaller as it has to be.
+                let is_whole = area.width() == gdi::scale(SIZE.0, dpi);
+                let is_full = (screen.width() - area.width()).min(screen.height() - area.height()) < 20;
+                assert!(is_whole || is_full, "{dpi}: {area:?}");
+                options.close();
+            }
+        }
+    }
+
+    /// Tells the window that its screen has this scaling now, as Windows does.
+    pub(super) fn rescale(options: &Options, dpi: i32, place: Option<Rect>) {
+        let place = place.map(|Rect { left, top, right, bottom }| RECT { left, top, right, bottom });
+        let place = place.as_ref().map_or(0, |place| place as *const RECT as isize);
+        options.handle(WM_DPICHANGED, WPARAM((dpi << 16 | dpi) as usize), LPARAM(place));
+    }
+
+    /// The largest scaling up to 150% at which it fits on the screen of a test.
+    pub(super) fn larger() -> i32 {
+        placement::fit_dpi(work_area(None), SIZE, 144)
+    }
+
+    /// How big everything is. Notes are as tall as their text.
+    fn sizes(options: &Options) -> ((i32, i32), Vec<Rect>, i32) {
+        let areas = options.controls().iter().map(|control| control.area).collect();
+        let line =
+            gdi::measure(options.window, |canvas| canvas.wrapped_height(&options.fonts().title, "A", 99));
+        (options.size(), areas, line)
+    }
+
+    #[test]
+    fn it_follows_a_change_of_scaling() {
+        let at = |dpi| {
+            let options = open(Settings::default(), dpi);
+            draw_page(&options, Page::FileSearch);
+            let sizes = sizes(&options);
+            options.close();
+            sizes
+        };
+        let (small, large) = (at(96), at(larger()));
+        assert_ne!(small, large);
+
+        let options = open(Settings::default(), 96);
+        draw_page(&options, Page::FileSearch);
+
+        for _ in 0..2 {
+            rescale(&options, 144, None);
+            draw(&options);
+            assert!(options.page.get() == Page::FileSearch);
+            assert_eq!(sizes(&options), large);
+
+            for (text_box, _) in &*options.boxes.borrow() {
+                // SAFETY: the box belongs to this thread.
+                let font = unsafe { SendMessageW(*text_box, WM_GETFONT, None, None) }.0;
+                assert_eq!(font, options.fonts().body.0.0 as isize);
+            }
+
+            rescale(&options, 96, None);
+            draw(&options);
+            assert_eq!(sizes(&options), small);
+        }
+
+        options.close();
+    }
+
+    #[test]
+    fn it_goes_where_windows_wants_it() {
+        let screen = work_area(None);
+        let options = open_on(screen, Settings::default(), 96);
+        let place = || window_rect(options.window).unwrap();
+        // This has some room around it on the smallest of screens.
+        const DPI: i32 = 108;
+        let (width, height) = (gdi::scale(SIZE.0, DPI), gdi::scale(SIZE.1, DPI));
+
+        // The middle and the top of what is proposed, which may be larger than
+        // what fits.
+        let wanted = Rect::at(screen.left + 5, screen.top + 3, width + 40, height + 200);
+        rescale(&options, DPI, Some(wanted));
+        assert_eq!(place(), Rect::at(screen.left + 25, screen.top + 3, width, height));
+
+        // Off the screen only when the user drags it there.
+        let wanted = Rect::at(screen.right - 100, screen.top - 50, 800, 580);
+        rescale(&options, 96, Some(wanted));
+        assert_eq!(place(), Rect::at(screen.right - 800, screen.top, 800, 580));
+
+        let wanted = Rect::at(screen.right - 100, screen.top - 50, width, height);
+        options.handle(WM_ENTERSIZEMOVE, WPARAM(0), LPARAM(0));
+        rescale(&options, DPI, Some(wanted));
+        assert_eq!(place(), wanted);
+        options.close();
+    }
+
+    /// A screen can change in ways that come without a word about scaling.
+    #[test]
+    fn it_looks_again_when_its_screen_may_be_another() {
+        let screen = work_area(None);
+        let size = |dpi| (gdi::scale(SIZE.0, dpi), gdi::scale(SIZE.1, dpi));
+        // What Windows says of the screens of a test.
+        let real = size(placement::fit_dpi(screen, SIZE, dpi_at(None)));
+        let tell = |options: &Options, message, what: u32| {
+            options.handle(message, WPARAM(what as usize), LPARAM(0));
+            options.size()
+        };
+
+        // The taskbar takes another part of the screen.
+        let options = open(Settings::default(), 120);
+        assert_eq!(tell(&options, WM_SETTINGCHANGE, SPI_SETDESKWALLPAPER.0), size(120));
+        assert_eq!(tell(&options, WM_SETTINGCHANGE, SPI_SETWORKAREA.0), real);
+        options.close();
+
+        // It was dragged to a smaller one of the same scaling.
+        let options = open(Settings::default(), 120);
+        tell(&options, WM_ENTERSIZEMOVE, 0);
+        assert_eq!(tell(&options, WM_EXITSIZEMOVE, 0), real);
+        options.close();
+
+        // Minimized it has no size, and waits until it comes back.
+        let options = open(Settings::default(), 120);
+        tell(&options, WM_SIZE, SIZE_MINIMIZED);
+        rescale(&options, 144, None);
+        assert_eq!(options.size(), size(120));
+        assert_eq!(tell(&options, WM_SIZE, 0), real);
+        options.close();
     }
 
     /// Everything but the buttons that save or open something.

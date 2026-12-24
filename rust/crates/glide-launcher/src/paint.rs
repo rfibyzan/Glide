@@ -8,7 +8,7 @@ use windows::Win32::UI::WindowsAndMessaging::HICON;
 use crate::gdi::{Canvas, Fit, units};
 use crate::launcher::Launcher;
 use crate::rows::{Kind, Row};
-use crate::theme::{Theme, glyph};
+use crate::theme::{Fonts, Theme, glyph};
 
 const KEYS: &str = "Enter  Open        Ctrl+Enter  Open folder        Tab  Browse        F2  Actions";
 
@@ -25,10 +25,11 @@ enum Hint {
     Digit(usize),
 }
 
-/// One painting: the launcher with its colors, and what to draw on.
+/// One painting: the launcher with its colors and fonts, and what to draw on.
 struct Painter<'a> {
     it: &'a Launcher,
     theme: &'a Theme,
+    fonts: &'a Fonts,
     canvas: Canvas,
     width: i32,
     height: i32,
@@ -47,7 +48,7 @@ impl Launcher {
             Vec::new()
         };
 
-        let theme = self.theme();
+        let (theme, fonts) = (self.theme(), self.fonts());
         let (width, height) = self.size();
         let mut paint = PAINTSTRUCT::default();
 
@@ -55,7 +56,7 @@ impl Launcher {
         // end.
         let target = unsafe { BeginPaint(self.window, &mut paint) };
         self.picture.borrow_mut().paint(target, width, height, |canvas| {
-            Painter { it: self, theme: &theme, canvas, width, height }.draw(&icons);
+            Painter { it: self, theme: &theme, fonts: &fonts, canvas, width, height }.draw(&icons);
         });
         let _ = unsafe { EndPaint(self.window, &paint) };
     }
@@ -80,7 +81,7 @@ impl Painter<'_> {
             let top = self.height - footer;
             self.canvas.fill(Rect::at(0, top, self.width, footer), &theme.surface);
             self.canvas.fill(Rect::at(0, top, self.width, it.scale(1)), &theme.border);
-            self.canvas.font(&it.fonts.small);
+            self.canvas.font(&self.fonts.small);
             let area = Rect {
                 left: it.side_padding() + it.scale(4),
                 top,
@@ -98,7 +99,7 @@ impl Painter<'_> {
         let (pad, height, bottom) = (it.side_padding(), it.header_height(), top + it.header_height());
 
         let lens = it.sized(16, 22);
-        canvas.font(if it.is_compact() { &it.fonts.glyph } else { &it.fonts.glyph_large });
+        canvas.font(if it.is_compact() { &self.fonts.glyph } else { &self.fonts.glyph_large });
         let color = if is_empty { colors.placeholder } else { colors.accent };
         canvas.text(glyph::SEARCH, Rect::at(pad, top, lens, height), Fit::Center, color);
 
@@ -108,7 +109,7 @@ impl Painter<'_> {
         if !it.is_compact() {
             let gear = it.scale(22);
             right -= gear;
-            canvas.font(&it.fonts.glyph);
+            canvas.font(&self.fonts.glyph);
             let color = if it.pointer.is_on_gear.get() { colors.accent } else { colors.placeholder };
             canvas.text(glyph::SETTINGS, Rect::at(right, top, gear, height), Fit::Center, color);
         }
@@ -120,7 +121,7 @@ impl Painter<'_> {
         if let Some(filter) = &*it.filter.borrow()
             && !is_empty
         {
-            canvas.font(&it.fonts.small);
+            canvas.font(&self.fonts.small);
             let pill = it.scale(24);
             let width = canvas.width(&units(filter)) + it.scale(20);
             let area = Rect::at(right - width, top + (height - pill) / 2, width, pill);
@@ -132,7 +133,7 @@ impl Painter<'_> {
 
         it.place.text_left.set(left);
         it.place.text_right.set(right);
-        canvas.font(it.query_font());
+        canvas.font(it.query_font(self.fonts));
 
         let line = Rect { left, top, right, bottom };
         let inset = (height - it.sized(16, 20)) / 2;
@@ -187,7 +188,7 @@ impl Painter<'_> {
             let (title, detail) = notice.split_once(". ").unwrap_or((&notice, ""));
 
             if it.is_compact() {
-                canvas.font(&it.fonts.small);
+                canvas.font(&self.fonts.small);
                 canvas.text(&notice, self.line(pad, top), Fit::Left, colors.accent);
             } else {
                 self.message(top, title, detail);
@@ -200,7 +201,7 @@ impl Painter<'_> {
             let title = it.searches.progress();
 
             if it.is_compact() {
-                canvas.font(&it.fonts.small);
+                canvas.font(&self.fonts.small);
                 canvas.text(&title, self.line(pad, top), Fit::Left, colors.dim);
             } else {
                 self.message(top, &title, "Results show up here when the scan finishes.");
@@ -225,7 +226,7 @@ impl Painter<'_> {
             }
 
             if it.is_compact() {
-                canvas.font(&it.fonts.small);
+                canvas.font(&self.fonts.small);
                 canvas.text("No matches", self.line(pad + it.scale(44), top), Fit::Left, colors.dim);
             } else {
                 let advice =
@@ -293,10 +294,10 @@ impl Painter<'_> {
     fn lines(&self, area: Rect, title: &str, lit: &[u32], color: u32, (detail, fit): (&str, Fit)) {
         let (it, canvas) = (self.it, self.canvas);
         let middle = area.top + it.row_height() / 2;
-        canvas.font(&it.fonts.name);
+        canvas.font(&self.fonts.name);
         let first = Rect { top: area.top + it.scale(5), bottom: middle + it.scale(2), ..area };
         self.highlighted(title, lit, first, color);
-        canvas.font(&it.fonts.small);
+        canvas.font(&self.fonts.small);
         let second = Rect { top: middle, bottom: area.bottom - it.scale(6), ..area };
         canvas.text(detail, second, fit, self.theme.palette.dim);
     }
@@ -356,7 +357,7 @@ impl Painter<'_> {
             self.canvas.rounded(tile, it.scale(8), &self.theme.raised);
         }
 
-        self.canvas.font(if it.is_compact() { &it.fonts.glyph_small } else { &it.fonts.glyph });
+        self.canvas.font(if it.is_compact() { &self.fonts.glyph_small } else { &self.fonts.glyph });
         self.canvas.text(sign, tile, Fit::Center, self.theme.palette.accent);
     }
 
@@ -368,7 +369,7 @@ impl Painter<'_> {
         area.right -= it.scale(6);
 
         if let Hint::Digit(digit) = hint {
-            canvas.font(&it.fonts.small);
+            canvas.font(&self.fonts.small);
             let keys = Rect { left: area.right - it.scale(44), ..area };
             canvas.text(&format!("Ctrl+{digit}"), keys, Fit::Right, dim);
             area.right -= it.scale(50);
@@ -376,14 +377,14 @@ impl Painter<'_> {
 
         // The name may take two thirds; the folder gets the rest.
         let name = row.name();
-        canvas.font(&it.fonts.row);
+        canvas.font(&self.fonts.row);
         let width = (canvas.width(&units(name)) + it.scale(2)).min(area.width() * 2 / 3);
         self.highlighted(name, row.lit(), Rect { right: left + width, ..area }, self.theme.palette.ink);
 
         let place = Rect { left: left + width + it.scale(12), ..area };
 
         if place.width() > it.scale(40) {
-            canvas.font(&it.fonts.small);
+            canvas.font(&self.fonts.small);
             canvas.text(row.place(), place, Fit::RightPath, dim);
         }
     }

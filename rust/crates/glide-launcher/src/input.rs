@@ -141,7 +141,7 @@ impl Launcher {
     }
 
     /// Moves the selection, and the list as little as needed to show it.
-    fn select_by(&self, rows: isize) {
+    pub(crate) fn select_by(&self, rows: isize) {
         let count = self.rows.borrow().len();
 
         if count == 0 {

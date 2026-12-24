@@ -404,7 +404,7 @@ internal sealed unsafe partial class SettingsWindow
                     header = 54;
                     rowHeight = 50;
                     fixedHeight = 54 + 12 + 1 + 34;
-                    rows = Math.Clamp(Owner._draft.MaxResults, 1, 9);
+                    rows = WindowGeometry.FitRows(area.Height, fixedHeight, rowHeight, 1, Math.Clamp(Owner._draft.MaxResults, 1, 9));
                     int width = Math.Min(p.Width > 0 ? p.Width : WindowLayoutSettings.DefaultLauncherWidth, area.Width - 40);
                     bar = WindowGeometry.Launcher(area, p, width, fixedHeight + (rows * rowHeight));
                     break;

@@ -150,7 +150,8 @@ impl Preview {
         if self.mode == Mode::Launcher {
             let (header, row_height) = (54, 50);
             let fixed = header + 12 + 1 + 34;
-            let rows = settings.max_results.clamp(1, MOST_ROWS);
+            let wanted = settings.max_results.clamp(1, MOST_ROWS);
+            let rows = placement::fit_rows(self.work.height(), fixed, row_height, 1, wanted);
             let width = width(DEFAULT_LAUNCHER_WIDTH, self.work.width() - 40);
             return Scene {
                 area: self.work,
@@ -680,6 +681,31 @@ mod tests {
                 if mode == Mode::Launcher { settings.max_results } else { spot(&settings.layout, mode).rows };
             assert_eq!(rows, MOST_ROWS, "{mode:?}");
         }
+    }
+
+    /// A screen of 1080 lines at 200%.
+    #[test]
+    fn a_launcher_shows_only_the_rows_that_fit() {
+        let (large, mut settings) = preview(Mode::Launcher);
+        let small = Preview { work: Rect::at(0, 0, 960, 500), ..large };
+        let rows = |settings: &Settings| (small.scene(settings).rows, settings.max_results);
+        assert_eq!((large.scene(&settings).rows, rows(&settings)), (9, (7, 9)));
+
+        for side in [None, Some(Side::Top), Some(Side::Bottom)] {
+            if let Some(side) = side {
+                small.align(&mut settings, side);
+            }
+
+            let window = real(&small, &settings);
+            assert!(window.top >= 0 && window.bottom <= 500, "{side:?}: {window:?}");
+        }
+
+        // One fewer than can be seen, and one more than were asked for.
+        small.add_rows(&mut settings, -1);
+        assert_eq!(rows(&settings), (6, 6));
+        small.add_rows(&mut settings, 1);
+        small.add_rows(&mut settings, 1);
+        assert_eq!(rows(&settings), (7, 8));
     }
 
     #[test]

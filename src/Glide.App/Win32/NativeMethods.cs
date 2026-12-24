@@ -33,6 +33,10 @@ public static class NativeMethods
     public const uint WmMouseLeave = 0x02A3;
     public const uint TmeLeave = 0x00000002;
     public const uint WmHotkey = 0x0312;
+    public const uint WmSettingChange = 0x001A;
+    public const uint WmEnterSizeMove = 0x0231;
+    public const uint WmExitSizeMove = 0x0232;
+    public const uint WmDpiChanged = 0x02E0;
     public const uint WmTimer = 0x0113;
     public const uint WmApp = 0x8000;
     public const uint WmSysKeyDown = 0x0104;
@@ -430,8 +434,8 @@ public static class NativeMethods
     [DllImport("shell32.dll")]
     public static extern int SHOpenFolderAndSelectItems(IntPtr folder, uint count, IntPtr items, uint flags);
 
-    [DllImport("user32.dll")]
-    public static extern uint GetDpiForWindow(IntPtr hWnd);
+    [DllImport("shcore.dll")]
+    public static extern int GetDpiForMonitor(IntPtr monitor, int kind, out uint across, out uint down);
 
     [DllImport("user32.dll")]
     public static extern bool SetProcessDpiAwarenessContext(IntPtr context);

@@ -10,7 +10,9 @@ namespace Glide.App.Ui;
 internal sealed unsafe partial class SettingsWindow
 {
     private const uint WmSetFocus = 0x0007;
+    private const uint EmGetSel = 0x00B0;
     private const uint EmSetSel = 0x00B1;
+    private const uint EmScrollCaret = 0x00B7;
 
     // OK, Cancel and Apply, the last controls of every page.
     private const int FooterButtons = 3;
@@ -92,6 +94,32 @@ internal sealed unsafe partial class SettingsWindow
     {
         int onPage = _controls.Count - FooterButtons;
         return number < onPage ? number : OnFooter + number - onPage;
+    }
+
+    private IEnumerable<IntPtr> TextBoxes => _controls.OfType<TextFrame>().Select(frame => frame.Edit);
+
+    /// <summary>
+    /// Makes the controls of the page anew. What is chosen in the text boxes, or
+    /// where their caret is, stays the same.
+    /// </summary>
+    private void BuildAgain()
+    {
+        (int Start, int End)[] chosen = [.. TextBoxes.Select(ChosenIn)];
+        BuildPage();
+
+        foreach ((IntPtr edit, (int start, int end)) in TextBoxes.Zip(chosen))
+        {
+            NativeMethods.SendMessageW(edit, EmSetSel, start, end);
+            NativeMethods.SendMessageW(edit, EmScrollCaret, 0, 0);
+        }
+    }
+
+    private static (int Start, int End) ChosenIn(IntPtr edit)
+    {
+        int start = 0;
+        int end = 0;
+        NativeMethods.SendMessageW(edit, EmGetSel, (IntPtr)(&start), (IntPtr)(&end));
+        return (start, end);
     }
 
     /// <summary>

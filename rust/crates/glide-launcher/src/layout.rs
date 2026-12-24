@@ -5,13 +5,15 @@
 
 use std::cell::{Cell, RefCell};
 
+use glide_core::list;
 use glide_core::placement::{self, Rect};
 use glide_core::settings::{DEFAULT_LAUNCHER_WIDTH, MOST_ROWS, Placement};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
     ScreenToClient,
 };
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_LEFT, VK_RIGHT, VK_SHIFT, VK_UP,
 };
@@ -24,6 +26,10 @@ use crate::dialog::{self, FileDialog};
 use crate::gdi::{self, Font};
 use crate::input::is_held;
 use crate::launcher::Launcher;
+use crate::theme::Fonts;
+
+/// The strip that names the keys, under the launcher's results.
+const FOOTER: i32 = 34;
 
 /// The bars are small, with a line per row, to leave their window in view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,7 +72,7 @@ pub(crate) struct Place {
 
 impl Launcher {
     pub(crate) fn scale(&self, pixels: i32) -> i32 {
-        gdi::scale(pixels, self.dpi)
+        gdi::scale(pixels, self.dpi.get())
     }
 
     pub(crate) fn is_compact(&self) -> bool {
@@ -93,12 +99,11 @@ impl Launcher {
         self.sized(10, 16)
     }
 
-    /// The strip that names the keys, under the launcher's results. In a bar,
-    /// or under a message, it would be a third of the window.
+    /// In a bar, or under a message, the strip would be a third of the window.
     pub(crate) fn footer_height(&self) -> i32 {
         let has_results = !self.rows.borrow().is_empty() && self.sum.borrow().is_none();
         let is_shown = !self.is_compact() && has_results && self.searches.is_ready();
-        if is_shown { self.scale(34) } else { 0 }
+        if is_shown { self.scale(FOOTER) } else { 0 }
     }
 
     pub(crate) fn header_top(&self, window_height: i32) -> i32 {
@@ -154,25 +159,25 @@ impl Launcher {
 
     /// Puts the window where the settings want it, plus what the user moved it.
     pub(crate) fn place_window(&self) {
+        let owner = Some(self.place.owner.get()).filter(|owner| !owner.is_invalid());
+        self.place_on(work_area(owner), dpi_at(owner));
+    }
+
+    /// The same on a screen with a work area and a scaling.
+    pub(crate) fn place_on(&self, screen: Rect, dpi: i32) {
+        self.set_dpi(dpi);
         let place = &self.place;
         let was_below = place.is_below_dialog.replace(false);
-        place.most_rows.set(MOST_ROWS);
         place.is_input_at_bottom.set(false);
 
-        let owner = Some(place.owner.get()).filter(|owner| !owner.is_invalid());
-        let screen = work_area(owner);
-        let owner = owner.filter(|_| self.is_compact()).and_then(dialog::window_rect);
-
-        let area = if let Some(owner) = owner {
+        let area = if self.is_compact()
+            && let Some(owner) = dialog::window_rect(place.owner.get())
+        {
             self.place_bar(screen, owner)
         } else {
             place.mode.set(Mode::Launcher);
-            let wanted = &self.settings().layout.launcher;
-            let width = if wanted.width > 0 { wanted.width } else { DEFAULT_LAUNCHER_WIDTH };
-            let width = self.scale(width).min(screen.width() - self.scale(40));
-            let height = self.fixed_height() + self.max_results() * self.row_height() + self.scale(34);
-            place.width.set(width);
-            placement::launcher(screen, wanted, width, height)
+            let (width, height) = self.fit_launcher(screen);
+            placement::launcher(screen, &self.settings().layout.launcher, width, height)
         };
 
         // Under a dialog and inside it are different spots: a move made in one
@@ -186,6 +191,58 @@ impl Launcher {
         place.base.set(base);
         place.anchor.set((base.0 + moved.0, base.1 + moved.1));
         self.keep_on_screen(screen);
+        self.fit_window(true);
+    }
+
+    /// Makes the launcher as wide as the settings want, with as many of their
+    /// rows as a screen has room for. Returns its size at its tallest.
+    fn fit_launcher(&self, screen: Rect) -> (i32, i32) {
+        let place = &self.place;
+        let wanted = self.settings().layout.launcher.width;
+        let width = if wanted > 0 { wanted } else { DEFAULT_LAUNCHER_WIDTH };
+        place.width.set(self.scale(width).min(screen.width() - self.scale(40)));
+
+        let (row, fixed) = (self.row_height(), self.fixed_height() + self.scale(FOOTER));
+        let rows = placement::fit_rows(screen.height(), fixed, row, 1, self.max_results());
+        self.set_most_rows(rows);
+        (place.width.get(), fixed + rows * row)
+    }
+
+    /// Where fewer rows fit than before, the chosen one stays in view. Where
+    /// more do, none is empty.
+    fn set_most_rows(&self, rows: i32) {
+        if self.place.most_rows.replace(rows) != rows {
+            let (visible, count) = (self.visible_rows(), self.rows.borrow().len());
+            let first = list::reveal(self.scroll.get(), self.selected.get(), visible);
+            self.scroll.set(list::scroll(first, 0, visible, count));
+        }
+    }
+
+    /// The launcher was dragged to a screen with another scaling, or its screen
+    /// got another one. `near` is where Windows would have it. While it is
+    /// hidden there is nothing to do, and a bar has the scaling of the window it
+    /// belongs to.
+    pub(crate) fn on_dpi_change(&self, dpi: i32, near: Option<Rect>) {
+        if !self.is_visible.get() || self.is_compact() || dpi == self.dpi.get() {
+            return;
+        }
+
+        self.set_dpi(dpi);
+        let screen = work_area(Some(self.window));
+        let (width, height) = self.fit_launcher(screen);
+        let (mut left, mut top) = self.place.anchor.get();
+
+        if let Some(near) = near {
+            (left, top) = (near.left + (near.width() - width) / 2, near.top);
+        }
+
+        // Windows says where it is while it is dragged.
+        if self.place.before_move.get().is_none() {
+            left = placement::clamp_x(screen, left, width);
+            top = placement::clamp_top(screen, top, height);
+        }
+
+        self.place.anchor.set((left, top));
         self.fit_window(true);
     }
 
@@ -212,22 +269,17 @@ impl Launcher {
 
             if below >= FEWEST_BELOW {
                 place.is_below_dialog.set(true);
+                let rows = limited(below.min(MOST_ROWS));
                 place.width.set(width(320, 3, 480));
-                place.most_rows.set(limited(below.min(MOST_ROWS)));
-                let height = fixed + place.most_rows.get() * row;
-                return placement::below(owner, &wanted, place.width.get(), height, gap);
+                self.set_most_rows(rows);
+                return placement::below(owner, &wanted, place.width.get(), fixed + rows * row, gap);
             }
         }
 
         let room = self.room_inside(owner);
+        let rows = limited(placement::fit_rows(room.height(), fixed, row, FEWEST_INSIDE, MOST_ROWS));
         place.width.set(width(300, 2, 440));
-        place.most_rows.set(limited(placement::fit_rows(
-            room.height(),
-            fixed,
-            row,
-            FEWEST_INSIDE,
-            MOST_ROWS,
-        )));
+        self.set_most_rows(rows);
 
         // No room below: the spot was for there, and says nothing about here.
         if is_dialog && !wanted.inside {
@@ -235,7 +287,7 @@ impl Launcher {
         }
 
         place.is_input_at_bottom.set(placement::input_at_bottom(&wanted));
-        placement::inside(room, &wanted, place.width.get(), fixed + place.most_rows.get() * row)
+        placement::inside(room, &wanted, place.width.get(), fixed + rows * row)
     }
 
     /// The part of its window a bar may cover: below the address bar, above the
@@ -333,7 +385,14 @@ impl Launcher {
     pub(crate) fn on_move_end(&self) {
         self.on_moving();
         let before = self.place.before_move.take();
-        self.keep_on_screen(work_area(Some(self.window)));
+        let screen = work_area(Some(self.window));
+
+        // Another screen may have room for more rows, or for fewer.
+        if !self.is_compact() {
+            self.fit_launcher(screen);
+        }
+
+        self.keep_on_screen(screen);
         self.fit_window(true);
 
         // A press that moved nothing was a click.
@@ -357,16 +416,15 @@ impl Launcher {
     fn spot(&self) -> Option<Placement> {
         let place = &self.place;
         let ((left, edge), width) = (place.anchor.get(), place.width.get());
+        let height = self.fixed_height() + place.most_rows.get() * self.row_height();
 
         if !self.is_compact() {
-            let height = self.fixed_height() + self.max_results() * self.row_height() + self.scale(34);
-            let screen = work_area(Some(self.window));
-            let (x, y) = placement::capture(screen, Rect::at(left, edge, width, height));
+            let window = Rect::at(left, edge, width, height + self.scale(FOOTER));
+            let (x, y) = placement::capture(work_area(Some(self.window)), window);
             return Some(Placement { custom: true, x, y, ..Placement::default() });
         }
 
         let owner = dialog::window_rect(place.owner.get())?;
-        let height = self.fixed_height() + place.most_rows.get() * self.row_height();
         let bar = Rect::at(left, if self.is_input_at_bottom() { edge - height } else { edge }, width, height);
 
         if place.mode.get() == Mode::Dialog && bar.top >= owner.bottom {
@@ -456,30 +514,49 @@ impl Launcher {
         nearest(&self.query_widths(), target)
     }
 
-    pub(crate) fn query_font(&self) -> &Font {
-        if self.is_compact() { &self.fonts.query_compact } else { &self.fonts.query }
+    pub(crate) fn query_font<'a>(&self, fonts: &'a Fonts) -> &'a Font {
+        if self.is_compact() { &fonts.query_compact } else { &fonts.query }
     }
 
     fn query_widths(&self) -> Vec<i32> {
-        gdi::measure(self.window, |canvas| canvas.measured(self.query_font(), self.editor.borrow().units()))
+        let fonts = self.fonts();
+        gdi::measure(self.window, |canvas| {
+            canvas.measured(self.query_font(&fonts), self.editor.borrow().units())
+        })
+    }
+}
+
+/// The screen of a window, or the one with the pointer.
+fn screen_of(window: Option<HWND>) -> HMONITOR {
+    // SAFETY: a window that is gone gets the nearest screen.
+    unsafe {
+        match window {
+            Some(window) => MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+            None => MonitorFromPoint(pointer_position(), MONITOR_DEFAULTTONEAREST),
+        }
     }
 }
 
 /// The screen without the taskbar: of a window, or where the pointer is.
 pub(crate) fn work_area(window: Option<HWND>) -> Rect {
     let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-
-    // SAFETY: the structure says how big it is, and a window that is gone gets
-    // the nearest screen.
-    let is_known = unsafe {
-        let monitor = match window {
-            Some(window) => MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
-            None => MonitorFromPoint(pointer_position(), MONITOR_DEFAULTTONEAREST),
-        };
-        GetMonitorInfoW(monitor, &mut screen).as_bool()
-    };
-
+    // SAFETY: the structure says how big it is.
+    let is_known = unsafe { GetMonitorInfoW(screen_of(window), &mut screen) }.as_bool();
     if is_known { gdi::from_win(screen.rcWork) } else { Rect::at(0, 0, 1280, 720) }
+}
+
+/// Where Windows would have a window, as it says in `WM_DPICHANGED`.
+pub(crate) fn suggested(lparam: LPARAM) -> Option<Rect> {
+    // SAFETY: Windows keeps the rectangle until the message is answered.
+    unsafe { (lparam.0 as *const RECT).as_ref() }.map(|&area| gdi::from_win(area))
+}
+
+/// The scaling of that screen, in dots per inch.
+pub(crate) fn dpi_at(window: Option<HWND>) -> i32 {
+    let (mut dpi, mut down) = (96, 96);
+    // SAFETY: both numbers have a place to go, and are always the same.
+    let _ = unsafe { GetDpiForMonitor(screen_of(window), MDT_EFFECTIVE_DPI, &mut dpi, &mut down) };
+    dpi as i32
 }
 
 pub(crate) fn pointer_position() -> POINT {

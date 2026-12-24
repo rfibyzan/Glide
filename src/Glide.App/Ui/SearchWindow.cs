@@ -28,7 +28,6 @@ internal sealed class SearchWindow
     internal const uint WmSearchDone = WmApp + 5;
     internal const uint WmExplorerType = WmApp + 6;
     internal const uint WmTray = WmApp + 7;
-    private const uint WmSettingChange = 0x001A;
 
     private const int HotkeyId = 1;
     private const int FocusCheckTimerId = 2;
@@ -254,12 +253,7 @@ internal sealed class SearchWindow
             throw new InvalidOperationException($"CreateWindowEx failed: {Marshal.GetLastWin32Error()}");
         }
 
-        uint dpi = NativeMethods.GetDpiForWindow(_hwnd);
-        if (dpi >= 72)
-        {
-            _dpi = (int)dpi;
-        }
-
+        _dpi = DpiOf(_hwnd);
         UiNative.StyleWindow(_hwnd, _palette);
         RegisterHotkey(settings, hotkeyOverride);
     }
@@ -769,6 +763,12 @@ internal sealed class SearchWindow
 
     private void CreateResources()
     {
+        CreateFonts();
+        CreateBrushes();
+    }
+
+    private void CreateFonts()
+    {
         _fontQuery = CreateFont(13, NativeMethods.FwNormal, UiNative.TextFontFace(display: true));
         _fontName = CreateFont(10.5, NativeMethods.FwSemiBold, UiNative.TextFontFace(display: false));
         _fontPath = CreateFont(8.5, NativeMethods.FwNormal, UiNative.TextFontFace(display: false));
@@ -777,8 +777,17 @@ internal sealed class SearchWindow
         _fontGlyphSmall = CreateFont(10, NativeMethods.FwNormal, UiNative.IconFontFace);
         _fontQueryCompact = CreateFont(11, NativeMethods.FwNormal, UiNative.TextFontFace(display: false));
         _fontRow = CreateFont(9.5, NativeMethods.FwNormal, UiNative.TextFontFace(display: false));
+    }
 
-        CreateBrushes();
+    /// <summary>Takes over the scaling of a screen, in dots per inch.</summary>
+    private void SetDpi(int dpi)
+    {
+        if (dpi != _dpi)
+        {
+            _dpi = dpi;
+            DeleteFonts();
+            CreateFonts();
+        }
     }
 
     private void CreateBrushes()
@@ -952,7 +961,7 @@ internal sealed class SearchWindow
                 OnKeyDown((int)wParam);
                 return IntPtr.Zero;
 
-            case WmEnterSizeMove:
+            case NativeMethods.WmEnterSizeMove:
                 _inMoveLoop = true;
                 _moveStartX = _anchorX;
                 _moveStartY = _anchorY;
@@ -966,8 +975,12 @@ internal sealed class SearchWindow
 
                 return IntPtr.Zero;
 
-            case WmExitSizeMove:
+            case NativeMethods.WmExitSizeMove:
                 EndMove();
+                return IntPtr.Zero;
+
+            case NativeMethods.WmDpiChanged:
+                OnDpiChange((int)(wParam.ToInt64() & 0xFFFF), SuggestedArea(lParam));
                 return IntPtr.Zero;
 
             case WmSetCursor when (lParam.ToInt64() & 0xFFFF) == HtClient && IsCursorOnMoveHandle():
@@ -1159,7 +1172,7 @@ internal sealed class SearchWindow
                 NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
                 return IntPtr.Zero;
 
-            case WmSettingChange:
+            case NativeMethods.WmSettingChange:
                 // Handle system theme change
                 ApplyTheme(_settings.Theme, _settings.Accent);
                 _tray?.RefreshTheme();
@@ -3004,10 +3017,10 @@ internal sealed class SearchWindow
 
     private void PlaceWindow()
     {
-        _maxRows = VisibleRows;
+        SetDpi(DpiOf(_barTarget));
         _inputAtBottom = false;
 
-        NativeMethods.Rect work = WorkAreaOf(_barTarget != IntPtr.Zero ? _barTarget : IntPtr.Zero);
+        NativeMethods.Rect work = WorkAreaOf(_barTarget);
         Box screen = ToBox(work);
         Box box;
         bool wasBelow = _placedBelow;
@@ -3020,13 +3033,10 @@ internal sealed class SearchWindow
         else
         {
             _barMode = BarMode.None;
-            WindowPlacement launcher = _settings.Layout.Launcher;
-            int width = Scale(launcher.Width > 0 ? launcher.Width : WindowLayoutSettings.DefaultLauncherWidth);
-            _windowWidth = Math.Min(width, screen.Width - Scale(40));
 
             // Placed at its tallest, so a spot does not move with the number of results.
-            int fullHeight = HeaderHeight + (_maxResults * RowHeight) + (2 * ListPadding) + Scale(1) + Scale(34);
-            box = WindowGeometry.Launcher(screen, launcher, _windowWidth, fullHeight);
+            int fullHeight = FitLauncher(screen);
+            box = WindowGeometry.Launcher(screen, _settings.Layout.Launcher, _windowWidth, fullHeight);
         }
 
         // Under the dialog and inside it are different spots: a move made in
@@ -3042,6 +3052,69 @@ internal sealed class SearchWindow
         _anchorX = _baseAnchorX + _moveDx;
         _anchorY = _baseAnchorY + _moveDy;
         KeepOnScreen(work);
+
+        UpdateWindowSize(force: true);
+    }
+
+    /// <summary>
+    /// Makes the launcher as wide as the settings want, with as many of their
+    /// rows as a screen has room for. Returns its height at its tallest.
+    /// </summary>
+    private int FitLauncher(Box screen)
+    {
+        int wanted = _settings.Layout.Launcher.Width;
+        int width = Scale(wanted > 0 ? wanted : WindowLayoutSettings.DefaultLauncherWidth);
+        _windowWidth = Math.Min(width, screen.Width - Scale(40));
+
+        int fixedHeight = HeaderHeight + (2 * ListPadding) + Scale(1) + Scale(Footer);
+        SetMaxRows(WindowGeometry.FitRows(screen.Height, fixedHeight, RowHeight, 1, _maxResults));
+        return fixedHeight + (_maxRows * RowHeight);
+    }
+
+    /// <summary>
+    /// Where fewer rows fit than before, the chosen one stays in view. Where
+    /// more do, none is empty.
+    /// </summary>
+    private void SetMaxRows(int rows)
+    {
+        if (rows != _maxRows)
+        {
+            _maxRows = rows;
+            int visible = GetVisibleRowCount();
+            int first = ListScroll.Reveal(_scrollOffset, _selected, visible);
+            _scrollOffset = ListScroll.Scroll(first, 0, visible, _results.Length);
+        }
+    }
+
+    /// <summary>
+    /// The launcher was dragged to a screen with another scaling, or its screen
+    /// got another one. <paramref name="near"/> is where Windows would have it.
+    /// While it is hidden there is nothing to do, and a bar has the scaling of
+    /// the window it belongs to.
+    /// </summary>
+    private void OnDpiChange(int dpi, NativeMethods.Rect? near)
+    {
+        if (!_visible || IsCompact || dpi == _dpi)
+        {
+            return;
+        }
+
+        SetDpi(dpi);
+        Box screen = ToBox(WorkAreaOf(_hwnd));
+        int height = FitLauncher(screen);
+
+        if (near is NativeMethods.Rect area)
+        {
+            _anchorX = area.Left + ((area.Width - _windowWidth) / 2);
+            _anchorY = area.Top;
+        }
+
+        // Windows says where it is while it is dragged.
+        if (!_inMoveLoop)
+        {
+            _anchorX = WindowGeometry.ClampX(screen, _anchorX, _windowWidth);
+            _anchorY = WindowGeometry.ClampTop(screen, _anchorY, height);
+        }
 
         UpdateWindowSize(force: true);
     }
@@ -3065,7 +3138,7 @@ internal sealed class SearchWindow
             {
                 _placedBelow = true;
                 _windowWidth = Math.Min(BarWidth(placement, DialogBarWidth(owner)), screen.Width);
-                _maxRows = LimitRows(placement, Math.Min(roomBelow, VisibleRows));
+                SetMaxRows(LimitRows(placement, Math.Min(roomBelow, VisibleRows)));
                 return WindowGeometry.Below(owner, placement, _windowWidth, fixedHeight + (_maxRows * RowHeight), gap);
             }
 
@@ -3075,7 +3148,7 @@ internal sealed class SearchWindow
 
         Box room = BarRoom(owner);
         _windowWidth = Math.Min(BarWidth(placement, ExplorerBarWidth(owner)), screen.Width);
-        _maxRows = LimitRows(placement, WindowGeometry.FitRows(room.Height, fixedHeight, RowHeight, 3, VisibleRows));
+        SetMaxRows(LimitRows(placement, WindowGeometry.FitRows(room.Height, fixedHeight, RowHeight, 3, VisibleRows)));
         _inputAtBottom = WindowGeometry.InputAtBottom(placement);
         return WindowGeometry.Inside(room, placement, _windowWidth, fixedHeight + (_maxRows * RowHeight));
     }
@@ -3110,7 +3183,7 @@ internal sealed class SearchWindow
             : WindowGeometry.ClampTop(screen, _anchorY, HeaderHeight);
     }
 
-    private static Box ToBox(NativeMethods.Rect rect) => new(rect.Left, rect.Top, rect.Right, rect.Bottom);
+    internal static Box ToBox(NativeMethods.Rect rect) => new(rect.Left, rect.Top, rect.Right, rect.Bottom);
 
     /// <summary>The width from Options, or the bar's own when it is left on automatic.</summary>
     private int BarWidth(WindowPlacement placement, int automatic) =>
@@ -3239,7 +3312,15 @@ internal sealed class SearchWindow
     {
         _inMoveLoop = false;
         FollowMove();
-        KeepOnScreen(WorkAreaOf(_hwnd));
+        NativeMethods.Rect work = WorkAreaOf(_hwnd);
+
+        // Another screen may have room for more rows, or for fewer.
+        if (!IsCompact)
+        {
+            FitLauncher(ToBox(work));
+        }
+
+        KeepOnScreen(work);
         UpdateWindowSize(force: true);
 
         // A press that never moved is a click, not a spot to remember.
@@ -3257,13 +3338,12 @@ internal sealed class SearchWindow
 
         // The spot as Options keeps it: the window at its tallest, as shares
         // of the room PlaceWindow places it in.
-        NativeMethods.Rect work = WorkAreaOf(_hwnd);
-        int fixedHeight = HeaderHeight + (2 * ListPadding) + Scale(1);
+        int height = HeaderHeight + (2 * ListPadding) + Scale(1) + (_maxRows * RowHeight);
 
         if (_barMode == BarMode.None)
         {
-            int fullHeight = fixedHeight + (_maxResults * RowHeight) + Scale(34);
-            (double x, double y) = WindowGeometry.Capture(ToBox(work), Box.At(_anchorX, _anchorY, _windowWidth, fullHeight));
+            Box launcher = Box.At(_anchorX, _anchorY, _windowWidth, height + Scale(Footer));
+            (double x, double y) = WindowGeometry.Capture(ToBox(WorkAreaOf(_hwnd)), launcher);
             _lastMoves[BarMode.None] = new WindowPlacement { Custom = true, X = x, Y = y };
             return;
         }
@@ -3274,7 +3354,6 @@ internal sealed class SearchWindow
         }
 
         Box owner = ToBox(ownerRect);
-        int height = fixedHeight + (_maxRows * RowHeight);
         Box bar = Box.At(_anchorX, _inputAtBottom ? _anchorY - height : _anchorY, _windowWidth, height);
 
         if (_barMode == BarMode.Dialog && bar.Top >= owner.Bottom)
@@ -3301,8 +3380,6 @@ internal sealed class SearchWindow
         }, out WindowPlacement? move) ? move : null;
 
     private const uint WmNcLButtonDown = 0x00A1;
-    private const uint WmEnterSizeMove = 0x0231;
-    private const uint WmExitSizeMove = 0x0232;
     private const uint WmMove = 0x0003;
     private const uint WmSetCursor = 0x0020;
     private static readonly IntPtr HtCaption = 2;
@@ -3322,25 +3399,34 @@ internal sealed class SearchWindow
     [DllImport("user32.dll")]
     private static extern IntPtr SetCursor(IntPtr cursor);
 
-    private static NativeMethods.Rect WorkAreaOf(IntPtr window)
+    /// <summary>The screen of a window, or the one with the pointer.</summary>
+    private static IntPtr ScreenOf(IntPtr window)
     {
-        IntPtr monitor;
-
         if (window != IntPtr.Zero)
         {
-            monitor = MonitorFromWindow(window, NativeMethods.MonitorDefaultToNearest);
-        }
-        else
-        {
-            NativeMethods.GetCursorPos(out NativeMethods.Point cursor);
-            monitor = NativeMethods.MonitorFromPoint(cursor, NativeMethods.MonitorDefaultToNearest);
+            return MonitorFromWindow(window, NativeMethods.MonitorDefaultToNearest);
         }
 
+        NativeMethods.GetCursorPos(out NativeMethods.Point cursor);
+        return NativeMethods.MonitorFromPoint(cursor, NativeMethods.MonitorDefaultToNearest);
+    }
+
+    /// <summary>The screen without the taskbar: of a window, or where the pointer is.</summary>
+    internal static NativeMethods.Rect WorkAreaOf(IntPtr window)
+    {
         var info = new NativeMethods.MonitorInfo { Size = Marshal.SizeOf<NativeMethods.MonitorInfo>() };
-        return NativeMethods.GetMonitorInfoW(monitor, ref info)
+        return NativeMethods.GetMonitorInfoW(ScreenOf(window), ref info)
             ? info.Work
             : new NativeMethods.Rect { Left = 0, Top = 0, Right = 1280, Bottom = 720 };
     }
+
+    /// <summary>The scaling of that screen, in dots per inch.</summary>
+    internal static int DpiOf(IntPtr window) =>
+        NativeMethods.GetDpiForMonitor(ScreenOf(window), 0, out uint dpi, out _) == 0 ? (int)dpi : 96;
+
+    /// <summary>Where Windows would have a window, as it says in <c>WM_DPICHANGED</c>.</summary>
+    internal static NativeMethods.Rect? SuggestedArea(IntPtr lParam) =>
+        lParam == IntPtr.Zero ? null : Marshal.PtrToStructure<NativeMethods.Rect>(lParam);
 
     /// <summary>Resizes the window to its content, keeping the anchored edge still.</summary>
     private void UpdateWindowSize(bool force = false)
@@ -3409,7 +3495,9 @@ internal sealed class SearchWindow
     /// </summary>
     private int FooterHeight =>
         !IsCompact && _calculatorResult is null && _results.Length > 0 &&
-        (_store is not null || GetEffectiveIndexPaths().Length > 0) ? Scale(34) : 0;
+        (_store is not null || GetEffectiveIndexPaths().Length > 0) ? Scale(Footer) : 0;
+
+    private const int Footer = 34;
 
     // The keys that are otherwise only in the README.
     private const string FooterHints = "Enter  Open        Ctrl+Enter  Open folder        Tab  Browse        F2  Actions";
@@ -3978,7 +4066,12 @@ internal sealed class SearchWindow
         }
 
         DeleteBrushes();
+        DeleteFonts();
+        _icons.Dispose();
+    }
 
+    private void DeleteFonts()
+    {
         foreach (IntPtr font in new[] { _fontQuery, _fontName, _fontPath, _fontGlyph, _fontGlyphLarge, _fontGlyphSmall, _fontQueryCompact, _fontRow })
         {
             if (font != IntPtr.Zero)
@@ -3986,8 +4079,6 @@ internal sealed class SearchWindow
                 NativeMethods.DeleteObject(font);
             }
         }
-
-        _icons.Dispose();
     }
 
     private void DeleteBrushes()

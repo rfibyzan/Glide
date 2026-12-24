@@ -38,6 +38,8 @@ internal sealed unsafe partial class SettingsWindow
     private const uint EnChange = 0x0300;
     private const int HtClient = 1;
     private const int HtCaption = 2;
+    private const int SizeMinimized = 1;
+    private const int SpiSetWorkArea = 0x002F;
 
     private static SettingsWindow? s_instance;
     private static readonly NativeMethods.WndProc WindowProcDelegate = WindowProc;
@@ -49,7 +51,12 @@ internal sealed unsafe partial class SettingsWindow
     private Palette _palette;
 
     private IntPtr _hwnd;
+
+    // The scaling of its screen, or the largest at which all of it fits there.
     private int _dpi = 96;
+    private int _screenDpi = 96;
+    private bool _isDragged;
+    private bool _isMinimized;
     private Page _page = Page.General;
     private readonly List<Control> _controls = [];
     private readonly Dictionary<IntPtr, Action<string>> _edits = [];
@@ -208,40 +215,86 @@ internal sealed unsafe partial class SettingsWindow
         const int Style = WsCaption | WsSysMenu | WsMinimizeBox | WsClipChildren;
         _hwnd = NativeMethods.CreateWindowExW(WsExAppWindow, ClassName, "Glide Options", Style, 0, 0, 100, 100, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
 
-        uint dpi = NativeMethods.GetDpiForWindow(_hwnd);
-        if (dpi >= 72)
-        {
-            _dpi = (int)dpi;
-        }
+        Box screen = SearchWindow.ToBox(SearchWindow.WorkAreaOf(IntPtr.Zero));
+        _screenDpi = SearchWindow.DpiOf(IntPtr.Zero);
+        _dpi = WindowGeometry.FitDpi(screen, WindowWidth, WindowHeight, _screenDpi);
 
         CreateResources();
         UiNative.StyleWindow(_hwnd, _palette);
-        Center();
+        MoveTo(
+            screen.Left + ((screen.Width - Scale(WindowWidth)) / 2),
+            screen.Top + ((screen.Height - Scale(WindowHeight)) / 2));
     }
 
-    private void Center()
+    private void MoveTo(int left, int top) => NativeMethods.SetWindowPos(
+        _hwnd,
+        IntPtr.Zero,
+        left,
+        top,
+        Scale(WindowWidth),
+        Scale(WindowHeight),
+        NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate | SwpFrameChanged);
+
+    /// <summary>
+    /// Takes over the scaling of its screen, as far as all of it still fits
+    /// there. <paramref name="near"/> is where Windows would have it, and
+    /// nothing if that is where it is. Returns whether anything changed.
+    /// </summary>
+    private bool SetDpi(int screenDpi, NativeMethods.Rect? near)
     {
-        NativeMethods.GetCursorPos(out NativeMethods.Point cursor);
-        IntPtr monitor = NativeMethods.MonitorFromPoint(cursor, NativeMethods.MonitorDefaultToNearest);
-        var info = new NativeMethods.MonitorInfo { Size = Marshal.SizeOf<NativeMethods.MonitorInfo>() };
-        if (!NativeMethods.GetMonitorInfoW(monitor, ref info))
+        Box screen = SearchWindow.ToBox(SearchWindow.WorkAreaOf(_hwnd));
+        int dpi = WindowGeometry.FitDpi(screen, WindowWidth, WindowHeight, screenDpi);
+
+        if ((_screenDpi, _dpi) == (screenDpi, dpi))
         {
-            info.Work = new NativeMethods.Rect { Left = 0, Top = 0, Right = 1280, Bottom = 720 };
+            return false;
         }
 
-        int width = Scale(WindowWidth);
-        int height = Scale(WindowHeight);
-        NativeMethods.SetWindowPos(
-            _hwnd,
-            IntPtr.Zero,
-            info.Work.Left + ((info.Work.Width - width) / 2),
-            info.Work.Top + ((info.Work.Height - height) / 2),
-            width,
-            height,
-            NativeMethods.SwpNoZOrder | SwpFrameChanged);
+        // The text boxes have the old fonts until they are made anew.
+        IntPtr[] oldFonts = Fonts;
+        (_screenDpi, _dpi) = (screenDpi, dpi);
+        CreateFonts();
+
+        if (near is not NativeMethods.Rect area)
+        {
+            UiNative.GetWindowRect(_hwnd, out area);
+        }
+
+        int left = area.Left + ((area.Width - Scale(WindowWidth)) / 2);
+        int top = area.Top;
+
+        if (!_isDragged)
+        {
+            left = WindowGeometry.ClampX(screen, left, Scale(WindowWidth));
+            top = WindowGeometry.ClampTop(screen, top, Scale(WindowHeight));
+        }
+
+        MoveTo(left, top);
+        BuildAgain();
+        DeleteAll(oldFonts);
+        return true;
+    }
+
+    /// <summary>It may be on another screen now, or have more or less room on this one.</summary>
+    private void LookAtScreen()
+    {
+        if (!SetDpi(SearchWindow.DpiOf(_hwnd), null))
+        {
+            // The picture on the Window page is of the screen.
+            NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+        }
     }
 
     private void CreateResources()
+    {
+        CreateFonts();
+        CreateBrushes();
+    }
+
+    private IntPtr[] Fonts => [_fontTitle, _fontSection, _fontBody, _fontSmall, _fontGlyph, _fontGlyphSmall];
+
+    /// <summary>The fonts, and the logo of the title bar.</summary>
+    private void CreateFonts()
     {
         string text = UiNative.TextFontFace(display: false);
         _fontTitle = CreateFont(15, NativeMethods.FwSemiBold, UiNative.TextFontFace(display: true));
@@ -250,8 +303,17 @@ internal sealed unsafe partial class SettingsWindow
         _fontSmall = CreateFont(9, NativeMethods.FwNormal, text);
         _fontGlyph = CreateFont(11, NativeMethods.FwNormal, UiNative.IconFontFace);
         _fontGlyphSmall = CreateFont(8, NativeMethods.FwNormal, UiNative.IconFontFace);
+
+        DestroyLogo();
         _logo = UiNative.LoadAppIcon(Scale(16));
-        CreateBrushes();
+    }
+
+    private void DestroyLogo()
+    {
+        if (_logo != IntPtr.Zero)
+        {
+            UiNative.DestroyIcon(_logo);
+        }
     }
 
     private void CreateBrushes()
@@ -264,21 +326,22 @@ internal sealed unsafe partial class SettingsWindow
         _brushAccent = Brush(_palette.Accent);
     }
 
-    private void DeleteBrushes()
+    private void DeleteBrushes() =>
+        DeleteAll([_brushBackground, _brushSurface, _brushRaised, _brushBorder, _brushAccent, _brushDim]);
+
+    private static void DeleteAll(IntPtr[] objects)
     {
-        foreach (IntPtr brush in new[] { _brushBackground, _brushSurface, _brushRaised, _brushBorder, _brushAccent, _brushDim })
+        foreach (IntPtr item in objects)
         {
-            if (brush != IntPtr.Zero)
+            if (item != IntPtr.Zero)
             {
-                NativeMethods.DeleteObject(brush);
+                NativeMethods.DeleteObject(item);
             }
         }
     }
 
     private void DestroyResources()
     {
-        // The back DC goes first: painting leaves a font and brush selected into
-        // it, and GDI will not delete an object that is still selected.
         if (_backDc != IntPtr.Zero)
         {
             if (_backBitmap != IntPtr.Zero)
@@ -293,19 +356,8 @@ internal sealed unsafe partial class SettingsWindow
         }
 
         DeleteBrushes();
-
-        foreach (IntPtr font in new[] { _fontTitle, _fontSection, _fontBody, _fontSmall, _fontGlyph, _fontGlyphSmall })
-        {
-            if (font != IntPtr.Zero)
-            {
-                NativeMethods.DeleteObject(font);
-            }
-        }
-
-        if (_logo != IntPtr.Zero)
-        {
-            UiNative.DestroyIcon(_logo);
-        }
+        DeleteAll(Fonts);
+        DestroyLogo();
     }
 
     /// <summary>Switches colors when the theme is changed on the Appearance page.</summary>
@@ -387,6 +439,37 @@ internal sealed unsafe partial class SettingsWindow
 
             case WmSetCursor when (lParam.ToInt64() & 0xFFFF) == HtClient && OnSetCursor():
                 return 1;
+
+            case NativeMethods.WmDpiChanged or NativeMethods.WmSettingChange when _isMinimized:
+                // Minimized it has no size. It looks at its screen when it is back.
+                return IntPtr.Zero;
+
+            case NativeMethods.WmDpiChanged:
+                SetDpi((int)(wParam.ToInt64() & 0xFFFF), SearchWindow.SuggestedArea(lParam));
+                return IntPtr.Zero;
+
+            case NativeMethods.WmSettingChange when wParam == SpiSetWorkArea:
+                // So it is after a change of resolution, or when the taskbar moves.
+                LookAtScreen();
+                return IntPtr.Zero;
+
+            case NativeMethods.WmSize when wParam == SizeMinimized:
+                _isMinimized = true;
+                return IntPtr.Zero;
+
+            case NativeMethods.WmSize when _isMinimized:
+                _isMinimized = false;
+                LookAtScreen();
+                return IntPtr.Zero;
+
+            case NativeMethods.WmEnterSizeMove:
+                _isDragged = true;
+                return IntPtr.Zero;
+
+            case NativeMethods.WmExitSizeMove:
+                _isDragged = false;
+                LookAtScreen();
+                return IntPtr.Zero;
 
             case NativeMethods.WmKeyDown or NativeMethods.WmSysKeyDown when _recording is HotkeyField field:
                 // The one that asked for a shortcut may still be down.
@@ -718,16 +801,8 @@ internal sealed unsafe partial class SettingsWindow
     /// <summary>The work area of the monitor Options is on, in pixels at 100% scaling.</summary>
     private Box LogicalWorkArea()
     {
-        UiNative.GetWindowRect(_hwnd, out NativeMethods.Rect window);
-        var center = new NativeMethods.Point { X = window.Left + (window.Width / 2), Y = window.Top + (window.Height / 2) };
-        IntPtr monitor = NativeMethods.MonitorFromPoint(center, NativeMethods.MonitorDefaultToNearest);
-        var info = new NativeMethods.MonitorInfo { Size = Marshal.SizeOf<NativeMethods.MonitorInfo>() };
-        if (!NativeMethods.GetMonitorInfoW(monitor, ref info))
-        {
-            return new Box(0, 0, 1920, 1040);
-        }
-
-        return new Box(0, 0, Math.Max(800, info.Work.Width * 96 / _dpi), Math.Max(500, info.Work.Height * 96 / _dpi));
+        NativeMethods.Rect screen = SearchWindow.WorkAreaOf(_hwnd);
+        return new Box(0, 0, Math.Max(800, screen.Width * 96 / _screenDpi), Math.Max(500, screen.Height * 96 / _screenDpi));
     }
 
     private void BuildHotkey(Layout layout)
@@ -1188,6 +1263,7 @@ internal sealed unsafe partial class SettingsWindow
         NativeMethods.GetClientRect(_hwnd, out NativeMethods.Rect client);
         EnsureBackBuffer(paint.Hdc, client.Width, client.Height);
         IntPtr dc = _backDc;
+        IntPtr previousFont = NativeMethods.SelectObject(dc, _fontBody);
 
         Fill(dc, 0, 0, client.Width, client.Height, _brushBackground);
 
@@ -1225,6 +1301,7 @@ internal sealed unsafe partial class SettingsWindow
             NativeMethods.DrawTextW(dc, _status, _status.Length, ref rect, NativeMethods.DtLeft | DtWordBreak | NativeMethods.DtNoPrefix);
         }
 
+        NativeMethods.SelectObject(dc, previousFont);
         NativeMethods.BitBlt(paint.Hdc, 0, 0, client.Width, client.Height, dc, 0, 0, NativeMethods.Srccopy);
         NativeMethods.EndPaint(_hwnd, ref paint);
     }

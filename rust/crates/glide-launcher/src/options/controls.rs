@@ -13,7 +13,7 @@ use windows::core::HSTRING;
 
 use super::pages::{Draft, Place};
 use super::preview::{self, Preview, Side};
-use super::{Options, Target, scene};
+use super::{Fonts, Options, Target, scene};
 use crate::gdi::{Brush, Canvas, Fit, Font};
 use crate::layout::Mode;
 use crate::theme::{Theme, Touch, glyph};
@@ -113,6 +113,7 @@ impl Control {
 pub(super) struct Painter<'a> {
     pub(super) it: &'a Options,
     pub(super) theme: &'a Theme,
+    pub(super) fonts: &'a Fonts,
     pub(super) canvas: Canvas,
     pub(super) draft: &'a mut Draft,
 }
@@ -120,7 +121,7 @@ pub(super) struct Painter<'a> {
 impl Painter<'_> {
     pub(super) fn draw(&mut self, number: usize, control: &Control) {
         let (it, theme, canvas, area) = (self.it, self.theme, self.canvas, control.area);
-        let (fonts, colors) = (&it.fonts, &theme.palette);
+        let (fonts, colors) = (self.fonts, &theme.palette);
         let touch = it.touch(Target::Control(number));
         let quiet = colors.shaded(colors.raised, touch);
 
@@ -298,7 +299,7 @@ impl Painter<'_> {
 
     fn mark_text(&self, text: &str, area: Rect, mark: Rect) {
         let area = Rect { left: mark.right + self.it.scale(10), ..area };
-        self.text(&self.it.fonts.body, text, area, Fit::Left, self.theme.palette.ink);
+        self.text(&self.fonts.body, text, area, Fit::Left, self.theme.palette.ink);
     }
 
     /// Draws the label of a row and returns the box after it.
@@ -306,7 +307,7 @@ impl Painter<'_> {
         let it = self.it;
         let field = it.field_area(kind, *area);
         let label_area = Rect { right: field.left - it.scale(12), ..*area };
-        self.text(&it.fonts.body, label, label_area, Fit::Left, self.theme.palette.ink);
+        self.text(&self.fonts.body, label, label_area, Fit::Left, self.theme.palette.ink);
         field
     }
 
@@ -338,7 +339,7 @@ impl Painter<'_> {
         }
 
         let left = start + accent::ALL.len() as i32 * step + it.scale(6);
-        self.text(&it.fonts.body, chosen.label, Rect { left, ..area }, Fit::Left, theme.palette.dim);
+        self.text(&self.fonts.body, chosen.label, Rect { left, ..area }, Fit::Left, theme.palette.dim);
     }
 
     fn table(&mut self, control: usize, area: Rect, table: &Table) {
@@ -365,14 +366,14 @@ impl Painter<'_> {
         };
 
         self.framed(area, it.scale(6), it.scale(1), colors.dim, colors.background);
-        canvas.font(&it.fonts.small);
+        canvas.font(&self.fonts.small);
         line(area.top, table.columns.map(|(title, _)| title), [colors.dim; 3]);
 
         let edge = it.scale(6);
         let mut top = area.top + height;
         canvas.fill(Rect::at(area.left + edge, top, area.width() - 2 * edge, it.scale(1)), &theme.border);
         top += it.scale(2);
-        canvas.font(&it.fonts.body);
+        canvas.font(&self.fonts.body);
 
         if let Some((offset, height)) = mark {
             let width = it.scale(3);
@@ -430,7 +431,7 @@ impl Painter<'_> {
                 self.canvas.rounded(back, it.scale(6), &Brush::new(colors.shaded(ground, touch)));
             }
 
-            let font = if is_chosen { &it.fonts.section } else { &it.fonts.body };
+            let font = if is_chosen { &self.fonts.section } else { &self.fonts.body };
             self.text(font, text, tab, Fit::Center, if is_lit { colors.ink } else { colors.dim });
         }
     }

@@ -351,11 +351,10 @@ fn window(form: &mut Form) {
     form.put(tabs, Kind::Tabs);
 
     // The picture is of the screen this window is on, at 100% scaling.
-    let screen = work_area(Some(it.window));
-    let work =
-        Rect::at(0, 0, (screen.width() * 96 / it.dpi).max(800), (screen.height() * 96 / it.dpi).max(500));
+    let (screen, dpi) = (work_area(Some(it.window)), it.screen_dpi.get());
+    let work = Rect::at(0, 0, (screen.width() * 96 / dpi).max(800), (screen.height() * 96 / dpi).max(500));
     let frame = form.strip(scale(250));
-    let preview = Preview { mode, frame, dpi: it.dpi, work };
+    let preview = Preview { mode, frame, dpi: it.dpi.get(), work };
     form.put(frame, Kind::Preview(preview));
 
     let strip = form.strip(scale(32));
@@ -603,6 +602,6 @@ fn about(form: &mut Form) {
 impl Options {
     /// How tall a note is when it is this wide.
     pub(super) fn note_height(&self, text: &str, width: i32) -> i32 {
-        gdi::measure(self.window, |canvas| canvas.wrapped_height(&self.fonts.small, text, width))
+        gdi::measure(self.window, |canvas| canvas.wrapped_height(&self.fonts().small, text, width))
     }
 }

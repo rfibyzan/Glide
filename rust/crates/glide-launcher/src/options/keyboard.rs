@@ -7,7 +7,7 @@ use std::ops::Range;
 use glide_core::placement::Rect;
 use glide_core::{accent, list};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::Controls::EM_SETSEL;
+use windows::Win32::UI::Controls::{EM_GETSEL, EM_SCROLLCARET, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_MENU,
     VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
@@ -58,6 +58,14 @@ pub(crate) fn takes(message: &MSG) -> bool {
 /// Whether a key was down already.
 pub(super) fn is_repeat(lparam: LPARAM) -> bool {
     lparam.0 & 1 << 30 != 0
+}
+
+fn chosen_in(text_box: HWND) -> (u32, u32) {
+    let (mut start, mut end) = (0, 0);
+    let places = (WPARAM(&raw mut start as usize), LPARAM(&raw mut end as isize));
+    // SAFETY: the box belongs to this thread, and both numbers have a place.
+    unsafe { SendMessageW(text_box, EM_GETSEL, Some(places.0), Some(places.1)) };
+    (start, end)
 }
 
 /// Where a key leads among `count` things of a kind, from the one at `at`.
@@ -115,6 +123,21 @@ impl Options {
     fn typing(&self) -> Option<(HWND, Slot)> {
         let focused = self.focused_box.get();
         self.boxes.borrow().iter().find(|(window, _)| *window == focused).copied()
+    }
+
+    /// Makes the controls of the page anew. What is chosen in the text boxes,
+    /// or where their caret is, stays the same.
+    pub(super) fn build_again(&self) {
+        let chosen: Vec<_> = self.boxes.borrow().iter().map(|&(text_box, _)| chosen_in(text_box)).collect();
+        self.build();
+
+        for (&(text_box, _), (start, end)) in self.boxes.borrow().iter().zip(chosen) {
+            // SAFETY: the box belongs to this thread.
+            unsafe {
+                SendMessageW(text_box, EM_SETSEL, Some(WPARAM(start as usize)), Some(LPARAM(end as isize)));
+                SendMessageW(text_box, EM_SCROLLCARET, None, None);
+            }
+        }
     }
 
     /// The keyboard goes to what was clicked. Its line is for those who use the
@@ -412,14 +435,14 @@ mod tests {
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::UI::Controls::EM_GETSEL;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetFocus, VIRTUAL_KEY, VK_A, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2, VK_HOME, VK_LEFT, VK_NEXT,
-        VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
+        GetFocus, SetFocus, VIRTUAL_KEY, VK_A, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2, VK_HOME,
+        VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
     };
     use windows::Win32::UI::WindowsAndMessaging::{MSG, SendMessageW, WM_CHAR, WM_KEYDOWN, WM_SETFOCUS};
 
     use super::super::controls::{Kind, Style};
     use super::super::pages::{PAGES, Page, Place};
-    use super::super::tests::{SCALINGS, button, draw, draw_page, odd, open, table};
+    use super::super::tests::{SCALINGS, button, draw, draw_page, larger, odd, open, rescale, table};
     use super::super::{FOOTER, OPTIONS, Options, SIDEBAR, TITLE};
     use super::{Focus, Held, takes};
     use crate::layout::Mode;
@@ -569,13 +592,13 @@ mod tests {
         let is_footer = matches!(options.focus.get(), Focus::Footer(_));
         let (top, bottom) = if is_footer { (footer, height) } else { (options.scale(TITLE), footer) };
         let is_inside = left < line.left && line.right <= right && top < line.top && line.bottom <= bottom;
-        assert!(is_inside, "{} at {}: {line:?}", name(options), options.dpi);
+        assert!(is_inside, "{} at {}: {line:?}", name(options), options.dpi.get());
 
         for (number, control) in controls.iter().enumerate() {
             let Rect { left, top, right, bottom } = control.area;
             let is_over = left < line.right && line.left < right && top < line.bottom && line.top < bottom;
             let is_other = control.is_stop() && Some(number) != focus;
-            assert!(!(is_other && is_over), "{} at {}: {:?}", name(options), options.dpi, control.area);
+            assert!(!(is_other && is_over), "{} at {}: {:?}", name(options), options.dpi.get(), control.area);
         }
     }
 
@@ -953,6 +976,52 @@ mod tests {
         assert!(focus() != text_box && focus() == options.focused_box.get());
         press(&options, VK_TAB, SHIFT);
         assert!(focus() == options.window);
+        options.close();
+    }
+
+    /// As when the window is dragged to another screen halfway through a word.
+    #[test]
+    fn typing_goes_on_after_a_change_of_scaling() {
+        let options = open(Settings::default(), 96);
+        go(&options, Page::FileSearch, "Name");
+        let type_in = |text: &str| {
+            for letter in text.encode_utf16() {
+                // SAFETY: the box belongs to this thread.
+                unsafe { SendMessageW(GetFocus(), WM_CHAR, Some(WPARAM(letter.into())), None) };
+            }
+        };
+        let written = || options.draft.borrow().settings.search_filters[0].name.clone();
+
+        type_in("My fol");
+        rescale(&options, 144, None);
+        assert_eq!((name(&options).as_str(), options.dpi.get()), ("Name", larger()));
+        type_in("ders");
+        rescale(&options, 96, None);
+        type_in("!");
+        assert_eq!(written(), "My folders!");
+
+        // What was chosen in the text still is.
+        press(&options, VK_TAB, PLAIN);
+        press(&options, VK_TAB, SHIFT);
+        rescale(&options, 144, None);
+        type_in("New");
+        assert_eq!(written(), "New");
+
+        // Another window is in front meanwhile.
+        // SAFETY: the box had the keyboard from this thread.
+        let _ = unsafe { SetFocus(None) };
+        rescale(&options, 96, None);
+        options.handle(WM_SETFOCUS, WPARAM(0), LPARAM(0));
+        type_in("er");
+        assert_eq!(written(), "Newer");
+        rescale(&options, 144, None);
+
+        // The row, and what else has the keyboard.
+        go(&options, Page::FileSearch, "list");
+        press(&options, VK_END, PLAIN);
+        rescale(&options, 96, None);
+        assert_eq!((name(&options).as_str(), options.draft.borrow().filter.chosen), ("list", 8));
+        assert!(options.shows_focus.get());
         options.close();
     }
 
