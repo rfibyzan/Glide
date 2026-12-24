@@ -507,15 +507,14 @@ impl Launcher {
                 self.hotkey.set(Some(wanted));
                 self.notice.take();
             } else {
-                let mut text = format!("{wanted} is already used by another application.");
+                let was_restored = live.is_none_or(|live| self.claim_hotkey(MAIN_HOTKEY, live, false));
 
-                if live.is_some_and(|live| !self.claim_hotkey(MAIN_HOTKEY, live, false)) {
+                if !was_restored {
                     self.hotkey.set(None);
-                    text += " The previous shortcut could not be restored either; restart Glide.";
                 }
 
                 settings.hotkey = before.hotkey.clone();
-                error = Some(text);
+                error = Some(taken(wanted, was_restored));
             }
         }
 
@@ -1002,6 +1001,16 @@ impl Launcher {
             self.selection.replace(Some(Rc::new(selection)));
             self.set_timer(SELECT_FILE, TRY_EVERY_MS);
         }
+    }
+}
+
+/// What is wrong with a shortcut that Windows did not give. Without the one
+/// before it, Glide has none.
+pub(crate) fn taken(wanted: Shortcut, was_restored: bool) -> String {
+    if was_restored {
+        format!("{wanted} is already used by another application.")
+    } else {
+        format!("{wanted} and the previous shortcut are both used by other applications.")
     }
 }
 

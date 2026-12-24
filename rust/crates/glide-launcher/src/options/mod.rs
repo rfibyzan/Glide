@@ -959,7 +959,7 @@ impl Options {
                 left: panel.left + self.scale(PADDING),
                 top: top + self.scale(6),
                 right: width - self.scale(350),
-                bottom: height - self.scale(6),
+                bottom: height - self.scale(2),
             };
             canvas.font(&fonts.small);
             canvas.text(text, area, Fit::Wrapped, if *is_error { colors.warning } else { colors.accent });
@@ -1056,6 +1056,7 @@ mod tests {
     use glide_core::settings::{CustomCommand, Hotkey, Theme as Choice};
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::Controls::EM_REPLACESEL;
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_VOLUME_UP;
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_STYLE, SPI_SETDESKWALLPAPER, SetWindowLongPtrW, WM_GETFONT, WS_POPUP,
     };
@@ -1135,6 +1136,85 @@ mod tests {
                 options.close();
             }
         }
+    }
+
+    /// Every text has the room it needs. Only what the user wrote into a list
+    /// is ever shortened.
+    #[test]
+    fn no_text_is_cut_off() {
+        let sized = |rows| {
+            let mut settings = Settings::default();
+            let layout = &mut settings.layout;
+
+            for spot in [&mut layout.launcher, &mut layout.explorer_bar, &mut layout.dialog_bar] {
+                (spot.custom, spot.width, spot.rows) = (true, 1200, rows);
+            }
+
+            settings
+        };
+
+        let wrong = RefCell::new(Vec::new());
+        let check = |options: &Options, what: &str| {
+            let mut written = Vec::new();
+
+            for control in &*options.controls() {
+                if let Kind::Table(table) = &control.kind {
+                    written.extend((table.cells)(&mut options.draft.borrow_mut()).into_iter().flatten());
+                }
+            }
+
+            for text in gdi::tests::texts(|| draw(options)) {
+                if text.is_cut_off() || (text.is_shortened() && !written.contains(&text.text)) {
+                    wrong.borrow_mut().push(format!("{what} at {}: {text:?}", options.dpi.get()));
+                }
+            }
+        };
+
+        let all = [Settings::default(), odd(), sized(15), sized(0)];
+
+        for (settings, dpi) in all.iter().flat_map(|settings| SCALINGS.map(|dpi| (settings, dpi))) {
+            let options = open(settings.clone(), dpi);
+
+            for (page, _, name) in PAGES {
+                draw_page(&options, page);
+                check(&options, name);
+            }
+
+            draw_page(&options, Page::Window);
+
+            for (name, mode) in controls::TABS {
+                options.draft.borrow_mut().tab = mode;
+                options.build();
+                check(&options, name);
+            }
+
+            draw_page(&options, Page::Hotkey);
+
+            for number in 0..options.controls().len() {
+                if let Kind::Shortcut { .. } = options.controls()[number].kind {
+                    options.recording.set(Some(number));
+                    check(&options, "waiting");
+                }
+            }
+
+            options.record(VK_VOLUME_UP.0);
+            check(&options, "a refused combination");
+
+            for was_restored in [true, false] {
+                let longest = Shortcut::from_spec("Ctrl+Shift+Alt+Win+Space").unwrap();
+                options.say_how_it_went((Some(launcher::taken(longest, was_restored)), Ok(())), true);
+                check(&options, "a taken shortcut");
+            }
+
+            options.say_how_it_went((None, Err(std::io::Error::from_raw_os_error(5))), true);
+            check(&options, "a file that is locked");
+            options.say_how_it_went((None, Ok(())), false);
+            check(&options, "no startup entry");
+            options.close();
+        }
+
+        let wrong = wrong.into_inner();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]

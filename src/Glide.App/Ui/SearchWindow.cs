@@ -400,7 +400,8 @@ internal sealed class SearchWindow
             }
             else
             {
-                error = $"{HotkeyParser.ToSpec(mods, vk)} is already used by another application.";
+                string wanted = HotkeyParser.ToSpec(mods, vk);
+                error = $"{wanted} is already used by another application.";
 
                 // Put back what was live, which may be the fallback, not the
                 // combination the old settings asked for.
@@ -408,7 +409,7 @@ internal sealed class SearchWindow
                     !NativeMethods.RegisterHotKey(_hwnd, HotkeyId, _hotkeyMods, _hotkeyKey))
                 {
                     _hotkeyRegistered = false;
-                    error += " The previous shortcut could not be restored either; restart Glide.";
+                    error = $"{wanted} and the previous shortcut are both used by other applications.";
                 }
 
                 settings.Hotkey = _settings.Hotkey;
@@ -3724,7 +3725,6 @@ internal sealed class SearchWindow
     /// </summary>
     private void PaintCompactRow(IntPtr dc, int width, int top, SearchResult result, string name, string? hint, bool isSelected, Swap? copied)
     {
-        int left = IconLeft + IconSize + Scale(8);
         int right = width - SidePadding - Scale(6);
 
         if (hint is not null || copied is not null)
@@ -3735,17 +3735,8 @@ internal sealed class SearchWindow
             right -= Scale(50);
         }
 
-        // The name gets what it needs up to two thirds of the row; the folder
-        // takes what is left, with "…" in the middle of the path.
-        NativeMethods.SelectObject(dc, _fontRow);
-        int nameWidth = right - left;
-        if (NativeMethods.GetTextExtentPoint32W(dc, name, name.Length, out NativeMethods.Size nameSize))
-        {
-            nameWidth = Math.Min(nameSize.Cx + Scale(2), (right - left) * 2 / 3);
-        }
-
         int[] highlight = result.Title is null ? result.NamePositions : [];
-        DrawHighlighted(dc, name, highlight, left, top, left + nameWidth, top + RowHeight, _palette.Ink);
+        NativeMethods.Rect? place = PaintNameFirst(dc, name, highlight, top, right, _palette.Ink);
 
         string folder = result.Kind switch
         {
@@ -3754,14 +3745,33 @@ internal sealed class SearchWindow
             _ => Path.GetDirectoryName(result.Entry.Path.TrimEnd('\\')) ?? string.Empty,
         };
 
-        int folderLeft = left + nameWidth + Scale(12);
-        if (folder.Length > 0 && right - folderLeft > Scale(40))
+        if (folder.Length > 0 && place is { } rect)
         {
-            NativeMethods.SelectObject(dc, _fontPath);
             SetColor(dc, _palette.Dim);
-            var rect = new NativeMethods.Rect { Left = folderLeft, Top = top, Right = right, Bottom = top + RowHeight };
-            NativeMethods.DrawTextW(dc, folder, folder.Length, ref rect, NativeMethods.DtRight | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix | PathEllipsis);
+            // Alone, the "…" in the middle gives up where only a few pixels are missing.
+            const uint Ellipsis = PathEllipsis | NativeMethods.DtEndEllipsis;
+            NativeMethods.DrawTextW(dc, folder, folder.Length, ref rect, NativeMethods.DtRight | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix | Ellipsis);
         }
+    }
+
+    /// <summary>
+    /// The name in a row of a bar, which may take two thirds of what there is up
+    /// to <paramref name="right"/>. Returns where the rest goes, if there is room for it.
+    /// </summary>
+    private NativeMethods.Rect? PaintNameFirst(IntPtr dc, string name, int[] highlight, int top, int right, int color)
+    {
+        int left = IconLeft + IconSize + Scale(8);
+        NativeMethods.SelectObject(dc, _fontRow);
+        int nameWidth = right - left;
+        if (NativeMethods.GetTextExtentPoint32W(dc, name, name.Length, out NativeMethods.Size nameSize))
+        {
+            nameWidth = Math.Min(nameSize.Cx + Scale(2), (right - left) * 2 / 3);
+        }
+
+        DrawHighlighted(dc, name, highlight, left, top, left + nameWidth, top + RowHeight, color);
+        NativeMethods.SelectObject(dc, _fontPath);
+        var rest = new NativeMethods.Rect { Left = left + nameWidth + Scale(12), Top = top, Right = right, Bottom = top + RowHeight };
+        return rest.Right - rest.Left > Scale(40) ? rest : null;
     }
 
     /// <summary>The key for a row on the given color, or "Copied" in its place.</summary>
@@ -3835,6 +3845,17 @@ internal sealed class SearchWindow
         {
             PaintRowBackground(dc, width, top, selected: _selected == 0);
             PaintGlyphIcon(dc, UiNative.GlyphCalculator, top);
+
+            if (IsCompact)
+            {
+                if (PaintNameFirst(dc, _calculatorResult, [], top, width - pad - Scale(6), _palette.Accent) is { } place)
+                {
+                    PaintWord(dc, "Enter to copy", place, NativeMethods.DtRight | NativeMethods.DtEndEllipsis, _palette.Selection, CopiedAt(0));
+                }
+
+                return;
+            }
+
             const string About = "Calculator  ·  ";
             PaintTwoLines(dc, width, top, _calculatorResult, [], About, isPath: false, _palette.Accent, hint: null, copied: null);
             NativeMethods.GetTextExtentPoint32W(dc, About, About.Length, out NativeMethods.Size about);

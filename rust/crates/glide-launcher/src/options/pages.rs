@@ -380,12 +380,12 @@ fn window(form: &mut Form) {
         is_primary: false,
         is_enabled: true,
     };
-    form.put(Rect { left, right: left + scale(64), ..strip }, reset);
-    left += scale(72);
+    form.put(Rect { left, right: left + scale(52), ..strip }, reset);
+    left += scale(60);
 
     if mode == Mode::Dialog {
-        form.put(Rect { left, right: left + scale(128), ..strip }, Kind::UnderDialog);
-        left += scale(136);
+        form.put(Rect { left, right: left + scale(116), ..strip }, Kind::UnderDialog);
+        left += scale(124);
     }
 
     form.put(Rect { left, ..strip }, Kind::Size);

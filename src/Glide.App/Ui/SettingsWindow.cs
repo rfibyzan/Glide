@@ -781,14 +781,14 @@ internal sealed unsafe partial class SettingsWindow
         Align(AlignGlyph.Bottom, null, 1);
         x += Scale(8);
 
-        _controls.Add(new Button(this, "Reset", preview.Reset, primary: false) { Bounds = Rect(x, top, x + Scale(64), top + Scale(32)) });
-        x += Scale(72);
+        _controls.Add(new Button(this, "Reset", preview.Reset, primary: false) { Bounds = Rect(x, top, x + Scale(52), top + Scale(32)) });
+        x += Scale(60);
 
         if (_windowTab == WindowKind.DialogBar)
         {
             WindowPlacement dialog = _draft.Layout.DialogBar;
-            _controls.Add(new Toggle(this, "Under the dialog", () => !dialog.Inside, () => dialog.Inside = !dialog.Inside) { Bounds = Rect(x, top, x + Scale(128), top + Scale(32)) });
-            x += Scale(136);
+            _controls.Add(new Toggle(this, "Under the dialog", () => !dialog.Inside, () => dialog.Inside = !dialog.Inside) { Bounds = Rect(x, top, x + Scale(116), top + Scale(32)) });
+            x += Scale(124);
         }
 
         _controls.Add(new Readout(this, preview.Describe) { Bounds = Rect(x, top, right, top + Scale(32)) });
@@ -1330,7 +1330,7 @@ internal sealed unsafe partial class SettingsWindow
         {
             NativeMethods.SelectObject(dc, _fontSmall);
             SetColor(dc, _statusIsError ? _palette.Warning : _palette.Accent);
-            var rect = Rect(ContentLeft, footerTop + Scale(6), client.Width - Scale(350), client.Height - Scale(6));
+            var rect = Rect(ContentLeft, footerTop + Scale(6), client.Width - Scale(350), client.Height - Scale(2));
             NativeMethods.DrawTextW(dc, _status, _status.Length, ref rect, NativeMethods.DtLeft | DtWordBreak | NativeMethods.DtNoPrefix);
         }
 
@@ -2122,9 +2122,9 @@ internal sealed unsafe partial class SettingsWindow
     {
         private int _y = top;
 
-        // Field rows sit in panels, so the field column moves in by the panel inset
-        // and the labels keep the width they had.
-        private int FieldLeft => left + Inset + owner.Scale(230);
+        // Field rows sit in panels, so the field column moves in by the panel
+        // inset. The longest label just fits, also at 125%.
+        private int FieldLeft => left + Inset + owner.Scale(236);
 
         private int Row => owner.Scale(34);
 

@@ -18,8 +18,9 @@ use crate::gdi::{Brush, Canvas, Fit, Font};
 use crate::layout::Mode;
 use crate::theme::{Theme, Touch, glyph};
 
-/// The label of a field takes this much of its row.
-pub(super) const LABEL_WIDTH: i32 = 230;
+/// The label of a field takes this much of its row. The longest just fits,
+/// also at 125%.
+pub(super) const LABEL_WIDTH: i32 = 236;
 
 pub(super) const TABS: [(&str, Mode); 3] =
     [("Search window", Mode::Launcher), ("Explorer bar", Mode::Explorer), ("Dialog bar", Mode::Dialog)];
