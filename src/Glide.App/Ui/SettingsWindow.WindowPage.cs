@@ -38,7 +38,7 @@ internal sealed unsafe partial class SettingsWindow
         _pressed = _dragged is null ? target : null;
         _hover = target;
         _recording = null;
-        _showsFocus = false;
+        HideLine();
         ForgetRefusal();
 
         if (target is Target { Button: TitleButton.None } clicked)
@@ -185,7 +185,7 @@ internal sealed unsafe partial class SettingsWindow
             return true;
         }
 
-        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Bounds, Owner.Scale(8));
+        public override (NativeMethods.Rect Area, int Radius) FocusPlace() => (Bounds, Owner.Scale(8));
     }
 
     /// <summary>A square button with an alignment icon, lit while the window sits that way.</summary>
@@ -250,7 +250,7 @@ internal sealed unsafe partial class SettingsWindow
         public override bool Lead(int key, bool isShifted) => Owner.LeadInGroup(key);
 
         /// <summary>At its edge, as there is no room between these.</summary>
-        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Bounds, Owner.Scale(5));
+        public override (NativeMethods.Rect Area, int Radius) FocusPlace() => (Bounds, Owner.Scale(5));
     }
 
     /// <summary>A button that stays lit while its setting is on.</summary>
@@ -903,7 +903,7 @@ internal sealed unsafe partial class SettingsWindow
             }
         }
 
-        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Bounds, Owner.Scale(8));
+        public override (NativeMethods.Rect Area, int Radius) FocusPlace() => (Bounds, Owner.Scale(8));
 
         // --------------------------------------------------------------
         // Toolbar

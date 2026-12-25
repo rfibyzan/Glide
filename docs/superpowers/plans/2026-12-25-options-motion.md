@@ -46,7 +46,7 @@
 
 **Files:** `src/Glide.App/Ui/SettingsWindow{,.Moves,.Keyboard,.WindowPage}.cs`
 
-- [ ] The same as task 2, compared with the Rust window picture by picture with a clock that is held: a check on and off, turned back on the way, Tab through a page, the arrow keys, a text box, another page. Commit.
+- [x] The same as task 2, compared with the Rust window picture by picture with a clock that is held: a check on and off, turned back on the way, Tab through a page, the arrow keys, a text box, another page. Commit.
 
 ### Task 4: Cost and documents
 

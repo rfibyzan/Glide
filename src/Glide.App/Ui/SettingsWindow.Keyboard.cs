@@ -276,6 +276,8 @@ internal sealed unsafe partial class SettingsWindow
         }
 
         TextFrame? typing = Typing;
+        (NativeMethods.Rect area, int radius) = LineNow();
+        (Page, NativeMethods.Rect, int)? line = _showsFocus ? (_page, area, radius) : null;
 
         switch (key)
         {
@@ -315,8 +317,7 @@ internal sealed unsafe partial class SettingsWindow
         // Without a window this would paint every window there is.
         if (_hwnd != IntPtr.Zero)
         {
-            _showsFocus = true;
-            NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+            ShowLine(line);
         }
 
         return true;
@@ -388,9 +389,14 @@ internal sealed unsafe partial class SettingsWindow
         return true;
     }
 
-    /// <summary>The line around what has the keyboard, and how round its corners are.</summary>
-    private (NativeMethods.Rect Area, int Radius)? FocusLine() =>
-        Focused is Control control ? control.FocusLine() : (PageMarker(), Scale(6));
+    /// <summary>
+    /// The line around what has the keyboard as it is drawn, and how round its
+    /// corners are. The text boxes have one of their own.
+    /// </summary>
+    private (NativeMethods.Rect Area, int Radius)? FocusLine() => Focused is TextFrame && !IsLineOnItsWay ? null : LineNow();
+
+    /// <summary>Where the line around what has the keyboard belongs.</summary>
+    private (NativeMethods.Rect Area, int Radius) FocusPlace() => Focused is Control control ? control.FocusPlace() : (PageMarker(), Scale(6));
 
     /// <summary>A place with some space around it, or taken from it where that is less than none.</summary>
     private static NativeMethods.Rect Around(NativeMethods.Rect area, int x, int y) =>
