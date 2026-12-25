@@ -124,12 +124,16 @@ to the settings, in `%APPDATA%\Glide`.
 {
   "hotkey": { "modifiers": ["Ctrl", "Shift", "Alt"], "key": "/" },
   "theme": "system",
+  "glass": true,
   "maxResults": 8
 }
 ```
 
 - `theme` is `system`, `dark` or `light`; `system` follows `AppsUseLightTheme`
   and re-reads it on `WM_SETTINGCHANGE`.
+- `glass` lets what is behind the search window and the bars show through,
+  blurred. Windows has that since 11 22H2; before it, with "Transparency
+  effects" off or in a contrast theme they are solid.
 - `maxResults` is the number of rows drawn, clamped to 1–9. It no longer doubles
   as the scan cap; that is `--max-entries`.
 - `layout` holds `launcher`, `explorerBar` and `dialogBar`, each
@@ -237,7 +241,8 @@ draft release on GitHub. Nothing is public until that draft is published by hand
 - Single 64-bit process. No WPF, no WebView2, no gRPC, no telemetry.
 - One popup window custom-drawn with Win32 and GDI, one UI thread, no child controls.
   Dark and light are two sets of greys over the same paint code; no control restyle. Only the
-  icons of files, folders and programs, which come from Windows, have colors.
+  icons of files, folders and programs, which come from Windows, have colors, and what shows
+  through the glass. The blur is Windows' own; Glide says how clear each pixel is.
 - One global hotkey, `Ctrl+Shift+Alt+/` by default, registered with
   `RegisterHotKey`. It is read from `settings.json` and can be overridden per run
   with `--hotkey`. Typing in Explorer and file dialogs is noticed by a low-level keyboard hook on its own

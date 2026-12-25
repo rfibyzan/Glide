@@ -194,7 +194,7 @@ impl Canvas {
                     ..Default::default()
                 };
                 let _ = unsafe {
-                    GdiAlphaBlend(self.0, left, top, radius, radius, from.dc, x, y, radius, radius, how)
+                    GdiAlphaBlend(self.0, left, top, radius, radius, from.sheet.dc, x, y, radius, radius, how)
                 };
             }
         });
@@ -317,9 +317,7 @@ fn fitted(radius: i32, area: Rect) -> i32 {
 /// blend the quarters of into corners. The last one is kept: most corners that
 /// follow each other are alike.
 struct Disc {
-    dc: HDC,
-    bitmap: HBITMAP,
-    pixels: *mut u32,
+    sheet: Sheet,
     /// The radius, how much of it from the edge inwards is filled, and the color.
     drawn: (i32, i32, u32),
 }
@@ -334,38 +332,21 @@ impl Disc {
     const SIDE: i32 = 2 * Self::MOST;
 
     fn new() -> Self {
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: Self::SIDE,
-                biHeight: -Self::SIDE,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut pixels = std::ptr::null_mut();
-
-        // SAFETY: the bitmap is in the context for as long as there is a disc.
-        unsafe {
-            let dc = CreateCompatibleDC(None);
-            let bitmap =
-                CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut pixels, None, 0).unwrap_or_default();
-            SelectObject(dc, bitmap.into());
-            Self { dc, bitmap, pixels: pixels.cast(), drawn: (0, 0, 0) }
-        }
+        Self { sheet: Sheet::new(Self::SIDE, Self::SIDE), drawn: (0, 0, 0) }
     }
 
     fn draw(&mut self, disc @ (radius, width, color): (i32, i32, u32)) {
-        if self.drawn == disc || self.pixels.is_null() {
+        if self.drawn == disc {
             return;
         }
 
         self.drawn = disc;
-        // SAFETY: GDI is done with the pixels then.
-        let _ = unsafe { GdiFlush() };
+        let pixels = self.sheet.pixels();
+
+        if pixels.is_empty() {
+            return;
+        }
+
         let middle = f64::from(radius);
 
         for (y, x) in (0..2 * radius).flat_map(|y| (0..2 * radius).map(move |x| (y, x))) {
@@ -376,13 +357,63 @@ impl Disc {
             // Windows wants the colors as strong as they are to show.
             let part = |shift: u32| ((f64::from(color >> shift & 0xFF) * share).round() as u32) << shift;
             let pixel = ((255.0 * share).round() as u32) << 24 | part(16) | part(8) | part(0);
-            // SAFETY: both are below `SIDE`, as `fitted` sees to.
-            unsafe { *self.pixels.add((y * Self::SIDE + x) as usize) = pixel };
+            // Both are below `SIDE`, as `fitted` sees to.
+            pixels[(y * Self::SIDE + x) as usize] = pixel;
         }
     }
 }
 
-impl Drop for Disc {
+/// A picture whose pixels can be read and written, as 0xAARRGGBB.
+pub(crate) struct Sheet {
+    pub(crate) dc: HDC,
+    bitmap: HBITMAP,
+    pixels: *mut u32,
+    pub(crate) width: i32,
+    pub(crate) height: i32,
+}
+
+impl Sheet {
+    pub(crate) fn new(width: i32, height: i32) -> Self {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut pixels = std::ptr::null_mut();
+
+        // SAFETY: the bitmap is in the context for as long as there is a sheet.
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let bitmap =
+                CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut pixels, None, 0).unwrap_or_default();
+            SelectObject(dc, bitmap.into());
+            Self { dc, bitmap, pixels: pixels.cast(), width, height }
+        }
+    }
+
+    /// Row after row, once GDI is done with them. None if Windows had no
+    /// memory for them.
+    pub(crate) fn pixels(&mut self) -> &mut [u32] {
+        if self.pixels.is_null() {
+            return &mut [];
+        }
+
+        // SAFETY: the bitmap has as many, and nothing else has a hold of them.
+        unsafe {
+            let _ = GdiFlush();
+            std::slice::from_raw_parts_mut(self.pixels, (self.width * self.height) as usize)
+        }
+    }
+}
+
+impl Drop for Sheet {
     fn drop(&mut self) {
         // SAFETY: a deleted context lets go of its bitmap, which nothing else uses.
         unsafe {
@@ -420,12 +451,24 @@ impl Picture {
     pub(crate) fn paint(
         &mut self,
         target: HDC,
+        size: (i32, i32),
+        part: Rect,
+        draw: impl FnOnce(Canvas, Rect),
+    ) {
+        self.draw(target, size, part, draw);
+        self.copy(target, (0, 0), Rect::at(0, 0, size.0, size.1));
+    }
+
+    /// Only draws, for a window like `target`. Returns what is new.
+    pub(crate) fn draw(
+        &mut self,
+        target: HDC,
         (width, height): (i32, i32),
         mut part: Rect,
         draw: impl FnOnce(Canvas, Rect),
-    ) {
+    ) -> Rect {
         if width <= 0 || height <= 0 {
-            return;
+            return Rect::default();
         }
 
         // SAFETY: `target` is the context of the window being painted. The old
@@ -453,8 +496,17 @@ impl Picture {
             let canvas = Canvas(self.dc);
             canvas.clipped(part, || draw(canvas, part));
             SelectObject(self.dc, GetStockObject(DEFAULT_GUI_FONT));
-            let _ = BitBlt(target, 0, 0, width, height, Some(self.dc), 0, 0, SRCCOPY);
         }
+
+        part
+    }
+
+    /// Copies a part of it to a place in `target`.
+    pub(crate) fn copy(&self, target: HDC, (left, top): (i32, i32), part: Rect) {
+        let (width, height) = (part.width(), part.height());
+        // SAFETY: both contexts are there for the call.
+        let _ =
+            unsafe { BitBlt(target, left, top, width, height, Some(self.dc), part.left, part.top, SRCCOPY) };
     }
 }
 
@@ -543,34 +595,15 @@ pub(crate) mod tests {
 
     /// What is drawn on black, row after row as 0xRRGGBB.
     pub(crate) fn pixels(width: i32, height: i32, draw: impl FnOnce(HDC)) -> Vec<u32> {
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: -height,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
+        // The highest byte says nothing here.
+        clear_pixels(width, height, draw).iter().map(|pixel| pixel & 0xFFFFFF).collect()
+    }
 
-        // SAFETY: the pixels are read before their bitmap goes.
-        unsafe {
-            let mut pixels = std::ptr::null_mut();
-            let dc = CreateCompatibleDC(None);
-            let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut pixels, None, 0).unwrap();
-            SelectObject(dc, bitmap.into());
-            draw(dc);
-            let _ = GdiFlush();
-            let pixels = std::slice::from_raw_parts(pixels.cast::<u32>(), (width * height) as usize);
-            // The highest byte says nothing here.
-            let answer = pixels.iter().map(|pixel| pixel & 0xFFFFFF).collect();
-            let _ = DeleteDC(dc);
-            let _ = DeleteObject(bitmap.into());
-            answer
-        }
+    /// The same with how solid each is in the highest byte.
+    pub(crate) fn clear_pixels(width: i32, height: i32, draw: impl FnOnce(HDC)) -> Vec<u32> {
+        let mut sheet = Sheet::new(width, height);
+        draw(sheet.dc);
+        sheet.pixels().to_vec()
     }
 
     pub(crate) fn is_grey(pixel: u32) -> bool {

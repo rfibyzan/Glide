@@ -7,6 +7,7 @@ mod copied;
 mod dialog;
 mod explorer;
 mod gdi;
+mod glass;
 mod hooks;
 mod icons;
 mod input;

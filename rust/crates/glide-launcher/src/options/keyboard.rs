@@ -460,7 +460,7 @@ pub(super) mod tests {
     };
 
     use super::super::controls::{Kind, Style};
-    use super::super::pages::{PAGES, Page, Place};
+    use super::super::pages::{GLASS, PAGES, Page, Place};
     use super::super::tests::{SCALINGS, button, draw, draw_page, larger, odd, open, rescale, table};
     use super::super::{FOOTER, OPTIONS, Options, SIDEBAR, TITLE};
     use super::{Focus, Held, takes};
@@ -532,7 +532,7 @@ pub(super) mod tests {
                     "Arguments",
                 ],
             ),
-            (Page::Appearance, &["Use the Windows setting"]),
+            (Page::Appearance, &["Use the Windows setting", GLASS]),
             (Page::Window, &["tabs", "picture", "Left", "Reset"]),
             (
                 Page::Hotkey,
@@ -707,6 +707,7 @@ pub(super) mod tests {
             (Page::General, "Show Glide in the notification area"),
             (Page::General, "Program"),
             (Page::Appearance, "Use the Windows setting"),
+            (Page::Appearance, GLASS),
             (Page::Window, "tabs"),
             (Page::Window, "picture"),
             (Page::FileSearch, "list"),
@@ -756,7 +757,7 @@ pub(super) mod tests {
 
         // The group is one stop, wherever it was left.
         press(&options, VK_TAB, PLAIN);
-        assert_eq!(name(&options), "OK");
+        assert_eq!(name(&options), GLASS);
         press(&options, VK_TAB, SHIFT);
         assert_eq!(name(&options), "Light");
 

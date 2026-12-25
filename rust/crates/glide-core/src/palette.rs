@@ -105,6 +105,12 @@ impl Palette {
         }
     }
 
+    /// The same for a window of glass. What is behind it takes some of the
+    /// contrast, which small text cannot spare.
+    pub const fn on_glass(self) -> Self {
+        Self { dim: if self.is_dark { grey(0xB8) } else { grey(0x58) }, ..self }
+    }
+
     /// A color with ink laid thinly over it while the pointer is there, and more
     /// of it while the button is down. A solid fill gets twice as much of what
     /// stands on it.
