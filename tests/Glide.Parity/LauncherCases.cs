@@ -7,6 +7,7 @@ using Glide.Core.Search;
 using Glide.Core.Settings;
 using Glide.Core.Snapshot;
 using Glide.Core.Text;
+using Glide.Core.Ui;
 
 namespace Glide.Parity;
 
@@ -103,6 +104,16 @@ internal static class LauncherCases
             Section(text, "folder", Listings(scratch), listing => listing);
             string[] lines = Lines(random);
             text.WriteLine($"\"lines\": {Json(lines)},");
+            Section(text, "slides", Enumerable.Range(0, 27), i => Slide(i * 10));
+            var covers = new Random(20261224);
+            Section(text, "covers", Enumerable.Range(0, 40), _ => Cover(covers));
+            Section(text, "flashes", Enumerable.Range(0, 95), i => Flash(i * 20));
+            Section(text, "refusals", Enumerable.Range(0, 60), i => Refuse(i < 30 ? i * 10 : 2850 + ((i - 30) * 15)));
+            var other = new Random(20261224);
+            Section(text, "scrolls", Enumerable.Range(0, 120), _ => Scroll(other));
+            Section(text, "scalings", Enumerable.Range(0, 60), _ => Scaling(other));
+            var readings = new Random(20261225);
+            Section(text, "readings", Enumerable.Range(0, 300), _ => Read(readings));
             Section(text, "store", StoreQueries, query => Found(lines, query.Query, query.Limit), last: true);
             text.WriteLine("}");
         }
@@ -177,6 +188,95 @@ internal static class LauncherCases
             rows = WindowGeometry.FitRows(room.Height, height, gap, 3, 9),
             clamped = new[] { WindowGeometry.ClampX(room, at, width), WindowGeometry.ClampTop(room, at, height), WindowGeometry.ClampBottom(room, at, height) },
         };
+    }
+
+    private static object Slide(int elapsed) =>
+        new { elapsed, right = Motion.Slide(-20, 1980, elapsed), up = Motion.Slide(342, 38, elapsed) };
+
+    private static object Cover(Random random)
+    {
+        int size = random.Next(20, 200);
+        int place = random.Next(-50, 500);
+        int marker = place + random.Next(-size * 5 / 4, size * 5 / 4);
+        return new { marker, place, size, share = Thousandths(Motion.Cover(marker, place, size)) };
+    }
+
+    /// <summary>In thousandths, with movement and without.</summary>
+    private static object Flash(int elapsed)
+    {
+        object? Show(bool isMoving) => Motion.Flash(elapsed, isMoving) is Swap swap
+            ? new object[] { swap.IsNew, Thousandths(swap.Shift), Thousandths(swap.Strength), Motion.FlashWait(elapsed, isMoving), Motion.FlashAgain(elapsed, isMoving) }
+            : null;
+        return new { elapsed, moving = Show(true), still = Show(false) };
+    }
+
+    private static object Refuse(int elapsed)
+    {
+        int[]? Show(bool isMoving) => Motion.Refuse(elapsed, isMoving) is Refusal refusal
+            ? [Thousandths(refusal.Shift), Thousandths(refusal.Color), Motion.RefusalWait(elapsed, isMoving)]
+            : null;
+        return new { elapsed, moving = Show(true), still = Show(false) };
+    }
+
+    private static int Thousandths(double value) => (int)Math.Round(value * 1000);
+
+    /// <summary>A step through a line of text, as a screen reader asks for it.</summary>
+    private static object Read(Random random)
+    {
+        string[] pieces = ["a", "b", "7", "_", " ", " ", "-", ".", "é", "😀", "写"];
+        string text = string.Concat(Enumerable.Range(0, random.Next(0, 12)).Select(_ => pieces[random.Next(pieces.Length)]));
+        int[] places = [.. Enumerable.Range(0, text.Length + 1).Where(at => at == 0 || at == text.Length || !char.IsLowSurrogate(text[at]))];
+        int one = places[random.Next(places.Length)];
+        int two = random.Next(3) == 0 ? one : places[random.Next(places.Length)];
+        (int start, int end) = (Math.Min(one, two), Math.Max(one, two));
+        var unit = (TextUnit)random.Next(3);
+        int count = random.Next(-4, 5);
+        (int Start, int End) around = Reading.Around(text, start, unit);
+        (int At, int Made) step = Reading.Step(text, start, unit, count);
+        (int Start, int End, int Made) moved = Reading.Move(text, start, end, unit, count);
+
+        return new
+        {
+            text,
+            start,
+            end,
+            unit = (int)unit,
+            count,
+            around = new[] { around.Start, around.End },
+            step = new[] { step.At, step.Made },
+            moved = new[] { moved.Start, moved.End, moved.Made },
+        };
+    }
+
+    private static object Scroll(Random random)
+    {
+        int visible = random.Next(1, 10);
+        int count = random.Next(0, 40);
+        int first = random.Next(0, 45);
+        int at = random.Next(0, 45);
+        int by = random.Next(-12, 13);
+        int track = random.Next(20, 500);
+        (int Offset, int Height)? thumb = ListScroll.Thumb(track, 24, first, visible, count);
+
+        return new
+        {
+            visible,
+            count,
+            first,
+            at,
+            by,
+            track,
+            revealed = ListScroll.Reveal(first, at, visible),
+            scrolled = ListScroll.Scroll(first, by, visible, count),
+            thumb = thumb is null ? null : new[] { thumb.Value.Offset, thumb.Value.Height },
+        };
+    }
+
+    private static object Scaling(Random random)
+    {
+        Box work = Box.At(random.Next(-2000, 2000), random.Next(-500, 500), random.Next(600, 4000), random.Next(400, 2400));
+        int dpi = 96 + (random.Next(0, 9) * 24);
+        return new { work = Sides(work), dpi, fitted = WindowGeometry.FitDpi(work, 800, 580, dpi) };
     }
 
     private static int[] Sides(Box box) => [box.Left, box.Top, box.Right, box.Bottom];

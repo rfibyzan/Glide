@@ -231,6 +231,20 @@ public sealed class IndexDeltaTests : IDisposable
     }
 
     [Fact]
+    public void Tree_DropsChangesBelowItInAnyLetterCase()
+    {
+        var delta = new IndexDelta();
+        delta.Add(@"C:\Work\Build\Deep\Ärger.txt", isDirectory: false);
+        delta.Add(@"C:\Work\Builder.txt", isDirectory: false);
+        delta.Add(@"D:\Work\Build\kept.txt", isDirectory: false);
+        Assert.Equal(3, delta.Added().Count);
+
+        delta.RemoveTree(@"c:\WORK\build");
+
+        Assert.Equal([(@"C:\Work\Builder.txt", false), (@"D:\Work\Build\kept.txt", false)], delta.Added().ToArray());
+    }
+
+    [Fact]
     public void Tree_DeletingABigTreeBottomUpStaysLinear()
     {
         // node_modules: thousands of folders, each reported deleted on its own.

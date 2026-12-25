@@ -82,6 +82,15 @@ impl Row {
         }
     }
 
+    /// What a screen reader says of it. It never asks the disk.
+    pub(crate) fn spoken(&self) -> String {
+        let is_folder = self.is_file() && (self.is_directory || self.path.ends_with('\\'));
+        // The address of a search says no more than its name.
+        let details = if self.kind == Kind::Web { "Web".to_owned() } else { self.details() };
+        let parts = [self.name(), if is_folder { "folder" } else { "" }, &details.replace("  ·  ", ", ")];
+        parts.iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join(", ")
+    }
+
     /// What stands to the right of the name, in a bar.
     pub(crate) fn place(&self) -> &str {
         match self.kind {
@@ -211,6 +220,18 @@ mod tests {
         assert_eq!(details(Kind::Opened, r"C:\a"), r"Open in Explorer  ·  C:\a");
         assert_eq!(Row::plain(Kind::Opened, r"C:\a\", true).place(), r"C:\");
         assert_eq!(Row::plain(Kind::Opened, r"C:\", true).place(), "");
+    }
+
+    #[test]
+    fn rows_are_told_with_what_their_icon_shows() {
+        let told = |kind, path, is_directory| Row::plain(kind, path, is_directory).spoken();
+
+        assert_eq!(told(Kind::Found, r"C:\a\b.txt", false), r"b.txt, C:\a");
+        assert_eq!(told(Kind::Recent, r"C:\a\b", true), r"b, folder, Recent, C:\a");
+        assert_eq!(told(Kind::Found, r"C:\", false), r"C:\, folder");
+        assert_eq!(Row::titled(Kind::Command, "lock", "Lock".into()).spoken(), "Lock, Command");
+        let web = Row::titled(Kind::Web, "https://a.b/?q=x", "Search A for “x”".into());
+        assert_eq!(web.spoken(), "Search A for “x”, Web");
     }
 
     #[test]

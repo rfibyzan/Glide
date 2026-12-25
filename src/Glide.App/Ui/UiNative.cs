@@ -45,6 +45,21 @@ internal static unsafe class UiNative
         SelectObject(dc, oldPen);
     }
 
+    /// <summary>Only the line around a rounded rectangle, inside its area.</summary>
+    public static void DrawRing(IntPtr dc, Glide.App.Win32.NativeMethods.Rect area, int radius, int width, int color)
+    {
+        const int InsideFrame = 6;
+        const int HollowBrush = 5;
+
+        IntPtr pen = CreatePen(InsideFrame, width, Palette.ToColorRef(color));
+        IntPtr oldPen = SelectObject(dc, pen);
+        IntPtr oldBrush = SelectObject(dc, GetStockObject(HollowBrush));
+        RoundRect(dc, area.Left, area.Top, area.Right, area.Bottom, radius * 2, radius * 2);
+        SelectObject(dc, oldBrush);
+        SelectObject(dc, oldPen);
+        Glide.App.Win32.NativeMethods.DeleteObject(pen);
+    }
+
     /// <summary>
     /// The icon font: Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on
     /// Windows 10. Both carry the glyphs Glide uses at the same code points.
@@ -99,6 +114,9 @@ internal static unsafe class UiNative
 
     [DllImport("gdi32.dll")]
     private static extern IntPtr GetStockObject(int index);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreatePen(int style, int width, int color);
 
     [DllImport("gdi32.dll")]
     private static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);

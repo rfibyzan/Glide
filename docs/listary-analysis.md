@@ -46,7 +46,7 @@ Nearly all of the memory is the WPF process, not the index.
 | `SpecialMenuItemType.CurrentlyOpenedFolders` | List of open folders | Opening Glide over a dialog lists Explorer's folders first |
 | `ListarySettings.ShowListaryHotkey`, `DisableHotkeyForFullScreenApps`, `PressShowListaryHotkeyAgainBehavior` | Activation | `hotkey` with a recorder in Options, `disableInFullScreen`, `pressAgainHides`; double Ctrl was tried and removed in v0.6.1, ignored over full-screen windows |
 | `HotkeyScope`: `Local`, `FileManager`, `Global` | Shortcuts scoped to a window type | Quick Switch is the scoped shortcut, via a WinEvent foreground hook |
-| `BuiltinCommandType`: `Options`, `Exit`, `OpenCommandPrompt`, … | Commands among results | `Glide Settings`, `Exit Glide`, `Recycle Bin`, …; "Open in Terminal" action |
+| `BuiltinCommandType`: `Options`, `Exit`, `OpenCommandPrompt`, … | Commands among results | `Glide Options`, `Exit Glide`, `Recycle Bin`, …; "Open in Terminal" action |
 | `FileSearchSettings.FolderPriorities`, `FileNamePriorities`, `LowPriorityForSystemAndHiddenFiles` | Ranking priorities | `fileSearch` priorities (`PriorityEvaluator`) |
 | `CustomFolderIndex`, `DisabledNtfsVolumes` | Non-NTFS folders | Path browsing reads any folder from disk; no separate custom index yet |
 | `AppConfig.EnableInstantTypeSearch` (Explorer type-to-search) | Typing inside Explorer | Not done: requires injecting a hook DLL into `explorer.exe` |

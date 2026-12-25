@@ -3,30 +3,33 @@
 //! The launcher keeps its top edge in place. A bar at the bottom of a window
 //! has its search line at the bottom, keeps that edge and grows upward.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
+use glide_core::list;
 use glide_core::placement::{self, Rect};
-use glide_core::settings::Placement;
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use glide_core::settings::{DEFAULT_LAUNCHER_WIDTH, MOST_ROWS, Placement};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetDC, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
-    ReleaseDC, ScreenToClient,
+    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+    ScreenToClient,
 };
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_LEFT, VK_RIGHT, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, HTCAPTION, HWND_TOPMOST, SWP_NOACTIVATE, SendMessageW, SetWindowPos, WM_NCLBUTTONDOWN,
+    GetClientRect, GetCursorPos, HTCAPTION, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SendMessageW, SetWindowPos, WM_NCLBUTTONDOWN,
 };
 
 use crate::dialog::{self, FileDialog};
-use crate::gdi::{self, Canvas, Font};
+use crate::gdi::{self, Font};
 use crate::input::is_held;
 use crate::launcher::Launcher;
+use crate::theme::Fonts;
 
-/// The most rows on screen.
-const MOST_ROWS: i32 = 9;
-const DEFAULT_WIDTH: i32 = 680;
+/// The strip that names the keys, under the launcher's results.
+const FOOTER: i32 = 34;
 
 /// The bars are small, with a line per row, to leave their window in view.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,6 +56,9 @@ pub(crate) struct Place {
     anchor: Cell<(i32, i32)>,
     /// The anchor when Windows began to move the window, while it does.
     before_move: Cell<Option<(i32, i32)>>,
+    /// Where the launcher and each bar were last moved to since Glide started,
+    /// in the order of [`Mode`], for the Options window to offer.
+    last_moves: RefCell<[Option<Placement>; 3]>,
     width: Cell<i32>,
     most_rows: Cell<i32>,
     is_input_at_bottom: Cell<bool>,
@@ -65,9 +71,8 @@ pub(crate) struct Place {
 }
 
 impl Launcher {
-    /// Pixels at 100% scaling to pixels on this screen.
     pub(crate) fn scale(&self, pixels: i32) -> i32 {
-        (f64::from(pixels * self.dpi) / 96.0).round_ties_even() as i32
+        gdi::scale(pixels, self.dpi.get())
     }
 
     pub(crate) fn is_compact(&self) -> bool {
@@ -94,12 +99,11 @@ impl Launcher {
         self.sized(10, 16)
     }
 
-    /// The strip that names the keys, under the launcher's results. In a bar,
-    /// or under a message, it would be a third of the window.
+    /// In a bar, or under a message, the strip would be a third of the window.
     pub(crate) fn footer_height(&self) -> i32 {
         let has_results = !self.rows.borrow().is_empty() && self.sum.borrow().is_none();
         let is_shown = !self.is_compact() && has_results && self.searches.is_ready();
-        if is_shown { self.scale(34) } else { 0 }
+        if is_shown { self.scale(FOOTER) } else { 0 }
     }
 
     pub(crate) fn header_top(&self, window_height: i32) -> i32 {
@@ -155,25 +159,25 @@ impl Launcher {
 
     /// Puts the window where the settings want it, plus what the user moved it.
     pub(crate) fn place_window(&self) {
+        let owner = Some(self.place.owner.get()).filter(|owner| !owner.is_invalid());
+        self.place_on(work_area(owner), dpi_at(owner));
+    }
+
+    /// The same on a screen with a work area and a scaling.
+    pub(crate) fn place_on(&self, screen: Rect, dpi: i32) {
+        self.set_dpi(dpi);
         let place = &self.place;
         let was_below = place.is_below_dialog.replace(false);
-        place.most_rows.set(MOST_ROWS);
         place.is_input_at_bottom.set(false);
 
-        let owner = Some(place.owner.get()).filter(|owner| !owner.is_invalid());
-        let screen = self.work_area(owner);
-        let owner = owner.filter(|_| self.is_compact()).and_then(dialog::window_rect);
-
-        let area = if let Some(owner) = owner {
+        let area = if self.is_compact()
+            && let Some(owner) = dialog::window_rect(place.owner.get())
+        {
             self.place_bar(screen, owner)
         } else {
             place.mode.set(Mode::Launcher);
-            let wanted = &self.settings().layout.launcher;
-            let width = if wanted.width > 0 { wanted.width } else { DEFAULT_WIDTH };
-            let width = self.scale(width).min(screen.width() - self.scale(40));
-            let height = self.fixed_height() + self.max_results() * self.row_height() + self.scale(34);
-            place.width.set(width);
-            placement::launcher(screen, wanted, width, height)
+            let (width, height) = self.fit_launcher(screen);
+            placement::launcher(screen, &self.settings().layout.launcher, width, height)
         };
 
         // Under a dialog and inside it are different spots: a move made in one
@@ -187,6 +191,58 @@ impl Launcher {
         place.base.set(base);
         place.anchor.set((base.0 + moved.0, base.1 + moved.1));
         self.keep_on_screen(screen);
+        self.fit_window(true);
+    }
+
+    /// Makes the launcher as wide as the settings want, with as many of their
+    /// rows as a screen has room for. Returns its size at its tallest.
+    fn fit_launcher(&self, screen: Rect) -> (i32, i32) {
+        let place = &self.place;
+        let wanted = self.settings().layout.launcher.width;
+        let width = if wanted > 0 { wanted } else { DEFAULT_LAUNCHER_WIDTH };
+        place.width.set(self.scale(width).min(screen.width() - self.scale(40)));
+
+        let (row, fixed) = (self.row_height(), self.fixed_height() + self.scale(FOOTER));
+        let rows = placement::fit_rows(screen.height(), fixed, row, 1, self.max_results());
+        self.set_most_rows(rows);
+        (place.width.get(), fixed + rows * row)
+    }
+
+    /// Where fewer rows fit than before, the chosen one stays in view. Where
+    /// more do, none is empty.
+    fn set_most_rows(&self, rows: i32) {
+        if self.place.most_rows.replace(rows) != rows {
+            let (visible, count) = (self.visible_rows(), self.rows.borrow().len());
+            let first = list::reveal(self.scroll.get(), self.selected.get(), visible);
+            self.scroll.set(list::scroll(first, 0, visible, count));
+        }
+    }
+
+    /// The launcher was dragged to a screen with another scaling, or its screen
+    /// got another one. `near` is where Windows would have it. While it is
+    /// hidden there is nothing to do, and a bar has the scaling of the window it
+    /// belongs to.
+    pub(crate) fn on_dpi_change(&self, dpi: i32, near: Option<Rect>) {
+        if !self.is_visible.get() || self.is_compact() || dpi == self.dpi.get() {
+            return;
+        }
+
+        self.set_dpi(dpi);
+        let screen = work_area(Some(self.window));
+        let (width, height) = self.fit_launcher(screen);
+        let (mut left, mut top) = self.place.anchor.get();
+
+        if let Some(near) = near {
+            (left, top) = (near.left + (near.width() - width) / 2, near.top);
+        }
+
+        // Windows says where it is while it is dragged.
+        if self.place.before_move.get().is_none() {
+            left = placement::clamp_x(screen, left, width);
+            top = placement::clamp_top(screen, top, height);
+        }
+
+        self.place.anchor.set((left, top));
         self.fit_window(true);
     }
 
@@ -213,22 +269,17 @@ impl Launcher {
 
             if below >= FEWEST_BELOW {
                 place.is_below_dialog.set(true);
+                let rows = limited(below.min(MOST_ROWS));
                 place.width.set(width(320, 3, 480));
-                place.most_rows.set(limited(below.min(MOST_ROWS)));
-                let height = fixed + place.most_rows.get() * row;
-                return placement::below(owner, &wanted, place.width.get(), height, gap);
+                self.set_most_rows(rows);
+                return placement::below(owner, &wanted, place.width.get(), fixed + rows * row, gap);
             }
         }
 
         let room = self.room_inside(owner);
+        let rows = limited(placement::fit_rows(room.height(), fixed, row, FEWEST_INSIDE, MOST_ROWS));
         place.width.set(width(300, 2, 440));
-        place.most_rows.set(limited(placement::fit_rows(
-            room.height(),
-            fixed,
-            row,
-            FEWEST_INSIDE,
-            MOST_ROWS,
-        )));
+        self.set_most_rows(rows);
 
         // No room below: the spot was for there, and says nothing about here.
         if is_dialog && !wanted.inside {
@@ -236,7 +287,7 @@ impl Launcher {
         }
 
         place.is_input_at_bottom.set(placement::input_at_bottom(&wanted));
-        placement::inside(room, &wanted, place.width.get(), fixed + place.most_rows.get() * row)
+        placement::inside(room, &wanted, place.width.get(), fixed + rows * row)
     }
 
     /// The part of its window a bar may cover: below the address bar, above the
@@ -269,25 +320,8 @@ impl Launcher {
         ));
     }
 
-    /// The screen without the taskbar: of a window, or where the pointer is.
-    fn work_area(&self, window: Option<HWND>) -> Rect {
-        let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-
-        // SAFETY: the structure says how big it is, and a window that is gone
-        // gets the nearest screen.
-        let is_known = unsafe {
-            let monitor = match window {
-                Some(window) => MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
-                None => MonitorFromPoint(self.pointer_position(), MONITOR_DEFAULTTONEAREST),
-            };
-            GetMonitorInfoW(monitor, &mut screen).as_bool()
-        };
-
-        if is_known { gdi::from_win(screen.rcWork) } else { Rect::at(0, 0, 1280, 720) }
-    }
-
     /// Gives the window the height of what it shows. The anchor stays where it
-    /// is.
+    /// is. By `force` it also gets its place, above all other windows.
     pub(crate) fn fit_window(&self, force: bool) {
         let rows = self.content_rows();
         let list =
@@ -301,10 +335,22 @@ impl Launcher {
         let (x, anchor) = self.place.anchor.get();
         let y = if self.is_input_at_bottom() { anchor - height } else { anchor };
 
-        // Never to the front: this also runs while the user drags the dialog
-        // the bar belongs to, and would end that drag.
+        // Not to the top in the same call: while a window of another program
+        // comes or goes, Windows may drop such a call as a whole, and still
+        // says that it is done.
+        //
+        // And never to the front: this also runs while the user drags the
+        // dialog the bar belongs to, and would end that drag.
         // SAFETY: the window belongs to this thread.
-        let _ = unsafe { SetWindowPos(self.window, Some(HWND_TOPMOST), x, y, width, height, SWP_NOACTIVATE) };
+        unsafe {
+            let flags = SWP_NOACTIVATE | SWP_NOZORDER;
+            let _ = SetWindowPos(self.window, None, x, y, width, height, flags);
+
+            if force {
+                let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+                let _ = SetWindowPos(self.window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            }
+        }
     }
 
     // Moving the window by hand: with the search line outside its text, or with
@@ -327,7 +373,7 @@ impl Launcher {
         let step = self.scale(if is_held(VK_SHIFT) { 8 } else { 40 });
         let (left, edge) = self.place.anchor.get();
         self.place.anchor.set((left + x * step, edge + y * step));
-        self.keep_on_screen(self.work_area(Some(self.window)));
+        self.keep_on_screen(work_area(Some(self.window)));
         self.fit_window(true);
         self.remember_move();
         true
@@ -351,7 +397,14 @@ impl Launcher {
     pub(crate) fn on_move_end(&self) {
         self.on_moving();
         let before = self.place.before_move.take();
-        self.keep_on_screen(self.work_area(Some(self.window)));
+        let screen = work_area(Some(self.window));
+
+        // Another screen may have room for more rows, or for fewer.
+        if !self.is_compact() {
+            self.fit_launcher(screen);
+        }
+
+        self.keep_on_screen(screen);
         self.fit_window(true);
 
         // A press that moved nothing was a click.
@@ -361,8 +414,42 @@ impl Launcher {
     }
 
     fn remember_move(&self) {
-        let (anchor, base) = (self.place.anchor.get(), self.place.base.get());
-        self.place.moved.set((anchor.0 - base.0, anchor.1 - base.1));
+        let place = &self.place;
+        let (anchor, base) = (place.anchor.get(), place.base.get());
+        place.moved.set((anchor.0 - base.0, anchor.1 - base.1));
+
+        if let Some(spot) = self.spot() {
+            place.last_moves.borrow_mut()[place.mode.get() as usize] = Some(spot);
+        }
+    }
+
+    /// Where the window is now, the way settings keep it: at its tallest, as
+    /// shares of the room around it.
+    fn spot(&self) -> Option<Placement> {
+        let place = &self.place;
+        let ((left, edge), width) = (place.anchor.get(), place.width.get());
+        let height = self.fixed_height() + place.most_rows.get() * self.row_height();
+
+        if !self.is_compact() {
+            let window = Rect::at(left, edge, width, height + self.scale(FOOTER));
+            let (x, y) = placement::capture(work_area(Some(self.window)), window);
+            return Some(Placement { custom: true, x, y, ..Placement::default() });
+        }
+
+        let owner = dialog::window_rect(place.owner.get())?;
+        let bar = Rect::at(left, if self.is_input_at_bottom() { edge - height } else { edge }, width, height);
+
+        if place.mode.get() == Mode::Dialog && bar.top >= owner.bottom {
+            let (x, _) = placement::capture(owner, bar);
+            return Some(Placement { custom: true, x, y: 0.0, ..Placement::default() });
+        }
+
+        let (x, y) = placement::capture(self.room_inside(owner), bar);
+        Some(Placement { custom: true, x, y, inside: true, ..Placement::default() })
+    }
+
+    pub(crate) fn last_move(&self, mode: Mode) -> Option<Placement> {
+        self.place.last_moves.borrow()[mode as usize].clone()
     }
 
     /// Lets Windows move the window until the button is up, as with a title
@@ -396,7 +483,7 @@ impl Launcher {
     }
 
     pub(crate) fn is_pointer_on_handle(&self) -> bool {
-        let mut at: POINT = self.pointer_position();
+        let mut at: POINT = pointer_position();
         // SAFETY: the window belongs to this thread.
         let _ = unsafe { ScreenToClient(self.window, &mut at) };
         self.is_handle((at.x, at.y))
@@ -439,17 +526,56 @@ impl Launcher {
         nearest(&self.query_widths(), target)
     }
 
-    pub(crate) fn query_font(&self) -> &Font {
-        if self.is_compact() { &self.fonts.query_compact } else { &self.fonts.query }
+    pub(crate) fn query_font<'a>(&self, fonts: &'a Fonts) -> &'a Font {
+        if self.is_compact() { &fonts.query_compact } else { &fonts.query }
     }
 
-    fn query_widths(&self) -> Vec<i32> {
-        // SAFETY: the context is only used until it is given back.
-        let dc = unsafe { GetDC(Some(self.window)) };
-        let widths = Canvas(dc).measured(self.query_font(), self.editor.borrow().units());
-        unsafe { ReleaseDC(Some(self.window), dc) };
-        widths
+    pub(crate) fn query_widths(&self) -> Vec<i32> {
+        let fonts = self.fonts();
+        gdi::measure(self.window, |canvas| {
+            canvas.measured(self.query_font(&fonts), self.editor.borrow().units())
+        })
     }
+}
+
+/// The screen of a window, or the one with the pointer.
+fn screen_of(window: Option<HWND>) -> HMONITOR {
+    // SAFETY: a window that is gone gets the nearest screen.
+    unsafe {
+        match window {
+            Some(window) => MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+            None => MonitorFromPoint(pointer_position(), MONITOR_DEFAULTTONEAREST),
+        }
+    }
+}
+
+/// The screen without the taskbar: of a window, or where the pointer is.
+pub(crate) fn work_area(window: Option<HWND>) -> Rect {
+    let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: the structure says how big it is.
+    let is_known = unsafe { GetMonitorInfoW(screen_of(window), &mut screen) }.as_bool();
+    if is_known { gdi::from_win(screen.rcWork) } else { Rect::at(0, 0, 1280, 720) }
+}
+
+/// Where Windows would have a window, as it says in `WM_DPICHANGED`.
+pub(crate) fn suggested(lparam: LPARAM) -> Option<Rect> {
+    // SAFETY: Windows keeps the rectangle until the message is answered.
+    unsafe { (lparam.0 as *const RECT).as_ref() }.map(|&area| gdi::from_win(area))
+}
+
+/// The scaling of that screen, in dots per inch.
+pub(crate) fn dpi_at(window: Option<HWND>) -> i32 {
+    let (mut dpi, mut down) = (96, 96);
+    // SAFETY: both numbers have a place to go, and are always the same.
+    let _ = unsafe { GetDpiForMonitor(screen_of(window), MDT_EFFECTIVE_DPI, &mut dpi, &mut down) };
+    dpi as i32
+}
+
+pub(crate) fn pointer_position() -> POINT {
+    let mut at = POINT::default();
+    // SAFETY: the point has a place to go.
+    let _ = unsafe { GetCursorPos(&mut at) };
+    at
 }
 
 /// The first of the widths that is nearest to `target`.

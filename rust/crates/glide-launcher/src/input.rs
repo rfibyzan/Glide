@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::path::Path;
 
+use glide_core::list;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_A,
     VK_APPS, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2, VK_HOME, VK_LEFT,
@@ -77,7 +78,11 @@ impl Launcher {
             VK_C if control => {
                 let selected = self.editor.borrow().selected();
 
-                if selected.is_empty() { self.copy_path() } else { shell::copy(self.window, &selected) }
+                if selected.is_empty() {
+                    self.copy_path();
+                } else {
+                    shell::copy(self.window, &selected);
+                }
             }
 
             VK_UP => self.select_by(-1),
@@ -117,8 +122,9 @@ impl Launcher {
     }
 
     /// Changes the caret or the selection, but not the text.
-    fn edit(&self, change: impl FnOnce(&mut glide_core::editor::LineEditor)) {
+    pub(crate) fn edit(&self, change: impl FnOnce(&mut glide_core::editor::LineEditor)) {
         change(&mut self.editor.borrow_mut());
+        self.is_on_row.set(false);
         self.redraw();
     }
 
@@ -140,7 +146,7 @@ impl Launcher {
     }
 
     /// Moves the selection, and the list as little as needed to show it.
-    fn select_by(&self, rows: isize) {
+    pub(crate) fn select_by(&self, rows: isize) {
         let count = self.rows.borrow().len();
 
         if count == 0 {
@@ -149,13 +155,14 @@ impl Launcher {
 
         let selected = self.selected.get().saturating_add_signed(rows).min(count - 1);
         self.selected.set(selected);
-        self.scroll.set(shown(self.scroll.get(), selected, self.visible_rows()));
+        self.is_on_row.set(true);
+        self.scroll.set(list::reveal(self.scroll.get(), selected, self.visible_rows()));
         self.redraw();
     }
 
     pub(crate) fn scroll_by(&self, rows: isize) {
-        let last = self.rows.borrow().len().saturating_sub(self.visible_rows());
-        let scroll = self.scroll.get().saturating_add_signed(rows).min(last);
+        let count = self.rows.borrow().len();
+        let scroll = list::scroll(self.scroll.get(), rows, self.visible_rows(), count);
 
         if self.scroll.replace(scroll) != scroll {
             self.redraw();
@@ -315,25 +322,5 @@ impl Launcher {
                 self.hide();
             }
         }
-    }
-}
-
-/// The first row on screen for the selected one to be there.
-fn shown(scroll: usize, selected: usize, visible: usize) -> usize {
-    scroll.min(selected).max((selected + 1).saturating_sub(visible))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_list_moves_only_as_far_as_the_selection_needs() {
-        assert_eq!(shown(0, 8, 9), 0);
-        assert_eq!(shown(0, 9, 9), 1);
-        assert_eq!(shown(5, 9, 9), 5);
-        assert_eq!(shown(5, 2, 9), 2);
-        assert_eq!(shown(0, 99, 9), 91);
-        assert_eq!(shown(91, 0, 9), 0);
     }
 }

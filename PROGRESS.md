@@ -25,8 +25,8 @@ and both share the index and the settings.
 |---|---|
 | 1. Search engine (`rust/`, program `glide-rs`) | Done: same results as C#, see `docs/performance.md` |
 | 2. Index service (`rust/crates/glide-service`) | Done, and in daily use since 2026-12-23: `artifacts\service\glide-rs.exe`. The way back is `artifacts\publish\glide.exe --service-install`, elevated |
-| 3. Launcher (`rust/crates/glide-launcher`) | Done on branch `rust/launcher`: the same picture and behavior as C#, see below. Not in daily use yet |
-| 4. Options window | Open. Both versions stay, see the design |
+| 3. Launcher (`rust/crates/glide-launcher`) | Done, and in daily use since 2026-12-23: the same picture and behavior as C#, see below |
+| 4. Options window, releases with both versions | Done on branch `rust/options`, see below. No release has been made with it yet |
 
 - `tests/Glide.Parity` runs the C# engine and writes the cases the Rust tests
   replay. After changing a ranking or query rule in C#, run
@@ -49,14 +49,73 @@ and both share the index and the settings.
 - The same script used both versions with real keys and a real mouse: shortcut, focus,
   moving, dragging a file out, the Explorer bar, the bar under file dialogs, Quick
   Switch, menus, tray icon, clipboard, Properties, Exit; a settings change in Rust only.
-  `Open in Terminal` was only compared by reading the code. Nothing was tried at a
-  scale other than 100%, on a second monitor, or on a PC without the service.
-- The launcher differs from C# on purpose in four things. A sum shows only its own row.
-  "Settings" opens `settings.json` until stage 4. The tray icon has no drawn fallback.
-  And `--no-index` and `--scan` are kept to: C# goes back to the installed index with
-  its next search.
+  `Open in Terminal` was only compared by reading the code. Nothing was tried on a
+  second monitor or on a PC without the service. Other scalings: see the next section.
+- The launcher differs from C# on purpose in three things. A sum shows only its own row.
+  The tray icon has no drawn fallback. And `--no-index` and `--scan` are kept to: C# goes
+  back to the installed index with its next search.
+- The Options window was compared the same way: 78 pictures in each theme, of every page,
+  the hover states, typing, lists, accents, and dragging, resizing and aligning on all
+  three tabs of the Window page. All are the same but the About page, which shows the
+  memory in use. After the same steps both wrote the same `settings.json`, byte for byte.
+  A second script used both with real keys: recording a shortcut, one that is taken, the
+  menus, OK, Cancel, the cross, starting with Windows, keeping a moved window's spot.
+- Options differs from C# on purpose in two things. When `settings.json` cannot be
+  written, it says so; C# says "saved". And a file edited by hand while Glide runs is read
+  again before the window opens; C# undoes the edit with its next Apply.
+- In both versions the "Middle" button on the Window page never lights up for the Explorer
+  bar and the dialog bar: the spot is half a pixel off the middle of the picture.
+- Until 2026-12-23 the first list could show without some icons when the window opened in
+  the first moments after Glide started: the shell answers a second thread without an icon
+  while it gets ready for the first. Both versions now wait for the first icon of the
+  warm-up. Seen only in Rust; the C# version did the same, so it has the same fix.
 - C# selects a word on a double click only in its code: the window class lacks
   `CS_DBLCLKS`, so Windows never reports one. The Rust version leaves it out.
+
+### The interface, stage 1
+
+Design: `docs/superpowers/specs/2026-12-24-ui-stage-1-design.md`. Done in both versions on
+branch `ui/stage-1`, 2026-12-24. No release has been made with it yet.
+
+- Options works without a mouse, its lists follow the wheel and show where they are, and its
+  fields and lists have a line one can see. Text has a contrast of 4.5:1 or more, lines and
+  signs 3:1 or more, in both themes with every accent.
+- Both windows fit the screen they open on and follow a change of its scaling. The Rust tests
+  look at every text that is drawn, at scalings from 100% to 300%: none is cut off without a
+  "..." that says so, and in Options only what the user wrote into a list is ever shortened.
+- Three things move: the marker of the pages and tabs in Options, "Copied" at the end of a
+  row, and a shortcut field that refuses a shortcut. Nothing moves when "Animation effects" is
+  off in Windows. Opening, typing and moving between rows are as instant as before.
+- Both versions were compared in both themes: 85 pictures of Options, 180 after keys, 68 of the
+  movements step by step, 73 at other scalings, 24 of the search window, 10 of the bars. All are
+  the same but the About page, which names the version and its memory, and one window that
+  stands half outside the screen. The same keys saved the same `settings.json`.
+- That was done with messages to renamed copies, on one screen at 100%. **Not tried by hand:**
+  a real second monitor, a screen that really has another scaling, a high contrast theme.
+- Known: the wheel moves the search window's list three rows for each message, also for the
+  small ones a touchpad sends. The icons of file types are loaded for the scaling at the
+  start and look soft on a screen with another one.
+
+### The interface, stage 2: screen readers
+
+Design: `docs/superpowers/specs/2026-12-24-ui-stage-2-design.md`. Done in both versions on
+branch `ui/stage-2`, 2026-12-25. No release has been made with it yet.
+
+- Both windows and the bars describe themselves through UI Automation: names, roles, states,
+  places, the text with its caret, and what changes. A client can also press, switch, choose,
+  write and scroll.
+- Until a client asks, nothing of it runs and `uiautomationcore.dll` is not loaded.
+- A test client went through renamed copies of both versions: all ten pages of Options, the
+  three tabs, the search window with results, a sum, a filter, a web search, and the bar at a file
+  dialog. Both gave the same parts and the same events. Of 70 pictures before and after, only
+  the memory on the About page differs, and one icon that had not arrived yet.
+- **Not tried:** a person who uses a screen reader, and Narrator or NVDA themselves. How it
+  sounds, and whether it says too much or too little, is unknown.
+- The bar did not get the keyboard on the desktop of the test, so what it says while someone
+  types in it rests on the unit tests and on the launcher, which shares the code.
+- Found on the way, in both versions: the keys of Options were told up to half a second late,
+  because the message loop takes them before the window sees them; and a question that came
+  before the first page was ready ended the program.
 
 ---
 

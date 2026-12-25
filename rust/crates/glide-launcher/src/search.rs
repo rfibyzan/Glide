@@ -251,6 +251,7 @@ impl Launcher {
         }
 
         self.searches.stop();
+        self.is_on_row.set(false);
         self.filter.take();
         self.sum.replace(calculator::answer(&query).map(Rc::from));
 
@@ -375,8 +376,10 @@ impl Launcher {
 
     pub(crate) fn set_rows(&self, rows: Vec<Row>) {
         self.rows.replace(rows.into());
+        self.list.set(self.list.get() + 1);
         self.selected.set(0);
         self.scroll.set(0);
+        self.copied.set(None);
         self.fit_window(false);
         self.redraw();
     }
@@ -386,8 +389,11 @@ impl Launcher {
         self.searches.stop();
         self.editor.borrow_mut().set(&[]);
         self.rows.replace(Rc::default());
+        self.list.set(self.list.get() + 1);
+        self.is_on_row.set(false);
         self.selected.set(0);
         self.scroll.set(0);
+        self.copied.set(None);
         self.sum.take();
         self.filter.take();
     }

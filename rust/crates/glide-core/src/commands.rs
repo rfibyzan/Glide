@@ -23,7 +23,7 @@ pub fn built_in() -> Vec<Command> {
     };
 
     vec![
-        command("Glide Settings", SETTINGS, &["options", "preferences", "config"]),
+        command("Glide Options", SETTINGS, &["settings", "preferences", "config"]),
         command("Exit Glide", EXIT, &["quit", "close"]),
         command("Recycle Bin", "shell:RecycleBinFolder", &["trash"]),
         command("Windows Settings", "ms-settings:", &["system", "preferences"]),

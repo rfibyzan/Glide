@@ -1,0 +1,56 @@
+name: release
+
+# A tag such as v0.8.0 builds both versions of Glide and puts them in a draft
+# release, to be looked at and published by hand. Started by hand it only builds.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: rustup update stable --no-self-update
+      - run: rustup default stable-x86_64-pc-windows-msvc
+      - run: dotnet test Glide.sln -c Release
+      - run: cargo test --locked
+        working-directory: rust
+      - run: dotnet publish src\Glide.App\Glide.App.csproj -c Release -r win-x64 -o artifacts\publish
+      - run: cargo build --locked --release
+        working-directory: rust
+      - name: Both programs and their checksums
+        shell: pwsh
+        run: scripts\package-release.ps1 -Tag "$env:TAG"
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: glide
+          path: artifacts/release/
+          if-no-files-found: error
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: glide
+          path: release
+      - run: sha256sum -c SHA256SUMS.txt
+        working-directory: release
+      - run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Glide ${TAG#v}" --generate-notes release/*
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}

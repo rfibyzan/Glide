@@ -11,7 +11,7 @@ public static class CommandCatalog
 
     public static IReadOnlyList<LauncherCommand> BuiltIn { get; } =
     [
-        new("Glide Settings", SettingsTarget, ["options", "preferences", "config"]),
+        new("Glide Options", SettingsTarget, ["settings", "preferences", "config"]),
         new("Exit Glide", ExitTarget, ["quit", "close"]),
         new("Recycle Bin", "shell:RecycleBinFolder", ["trash"]),
         new("Windows Settings", "ms-settings:", ["system", "preferences"]),
@@ -24,7 +24,7 @@ public static class CommandCatalog
     /// <summary>
     /// Commands whose title or keywords contain a word starting with every
     /// query term. Prefix matching keeps commands out of ordinary file queries:
-    /// "set" finds Glide Settings, "report" finds nothing here.
+    /// "set" finds Glide Options, "report" finds nothing here.
     /// </summary>
     public static List<LauncherCommand> Match(string? query, IReadOnlyList<LauncherCommand>? commands = null)
     {

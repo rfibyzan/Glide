@@ -88,11 +88,21 @@ public static class WindowGeometry
         return (Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1));
     }
 
-    /// <summary>The launcher on the screen's work area.</summary>
+    /// <summary>
+    /// The launcher on the screen's work area: a fifth of the way down, or as
+    /// high as it must be for its last row to be on screen.
+    /// </summary>
     public static Box Launcher(Box work, WindowPlacement placement, int width, int height) =>
         placement.Custom
             ? Place(work, width, height, placement.X, placement.Y)
-            : Box.At(work.Left + ((work.Width - width) / 2), work.Top + (work.Height / 5), width, height);
+            : Box.At(work.Left + ((work.Width - width) / 2), ClampTop(work, work.Top + (work.Height / 5), height), width, height);
+
+    /// <summary>
+    /// The scaling, in dots per inch, for a window that must be seen whole:
+    /// that of its screen, or the largest at which it fits.
+    /// </summary>
+    public static int FitDpi(Box work, int width, int height, int dpi) =>
+        Math.Min(dpi, Math.Min(work.Width * 96 / width, work.Height * 96 / height));
 
     /// <summary>A bar inside its window's <paramref name="room"/>; bottom right unless placed.</summary>
     public static Box Inside(Box room, WindowPlacement placement, int width, int height) =>

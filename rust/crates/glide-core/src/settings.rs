@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
+use crate::shortcut::Shortcut;
 use crate::{accent, json, text};
 
 pub const MOST_ROWS: i32 = 9;
@@ -238,6 +239,25 @@ impl Settings {
     }
 }
 
+impl Hotkey {
+    pub fn shortcut(&self) -> Option<Shortcut> {
+        Shortcut::new(&self.modifiers, &self.key)
+    }
+
+    pub fn set(&mut self, shortcut: Shortcut) {
+        let spec = shortcut.to_string();
+        let mut names: Vec<String> = spec.split('+').map(str::to_owned).collect();
+        self.key = names.pop().unwrap_or_default();
+        self.modifiers = names;
+    }
+
+    /// Such as `Ctrl+Space`; one that cannot work, as it is in the file.
+    pub fn name(&self) -> String {
+        let as_written = || [&self.modifiers[..], std::slice::from_ref(&self.key)].concat().join("+");
+        self.shortcut().map_or_else(as_written, |shortcut| shortcut.to_string())
+    }
+}
+
 impl Placement {
     fn tidy(&mut self, min_width: i32) {
         if self.width != 0 {
@@ -452,6 +472,21 @@ mod tests {
         assert!(settings.file_search.do_not_index_paths.is_empty());
         assert_eq!(settings.file_search.normal_priority_paths.len(), 3);
         assert_eq!(settings.file_search.rarely_used_paths, ["a"]);
+    }
+
+    #[test]
+    fn a_shortcut_goes_in_as_it_comes_out() {
+        let mut hotkey = Hotkey { press_again_hides: false, ..Hotkey::default() };
+        assert_eq!(hotkey.name(), "Ctrl+Shift+Alt+/");
+
+        hotkey.set(Shortcut::from_spec("windows+pgdn").unwrap());
+        assert_eq!((&hotkey.modifiers[..], &*hotkey.key), (&["Win".to_owned()][..], "PageDown"));
+        assert_eq!(hotkey.shortcut(), Shortcut::from_spec("Win+PageDown"));
+        assert!(!hotkey.press_again_hides);
+
+        // One that does not work is shown as it was written.
+        hotkey.key = "nope".to_owned();
+        assert_eq!((hotkey.shortcut(), &*hotkey.name()), (None, "Win+nope"));
     }
 
     #[test]

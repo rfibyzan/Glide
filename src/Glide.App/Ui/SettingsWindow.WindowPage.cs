@@ -1,5 +1,6 @@
 using Glide.App.Win32;
 using Glide.Core.Settings;
+using Glide.Core.Ui;
 
 namespace Glide.App.Ui;
 
@@ -18,7 +19,7 @@ internal sealed unsafe partial class SettingsWindow
     private const uint WmCaptureChanged = 0x0215;
 
     // The picture being dragged, between button down and up.
-    private LayoutPreview? _pressed;
+    private LayoutPreview? _dragged;
 
     private enum AlignGlyph
     {
@@ -30,42 +31,64 @@ internal sealed unsafe partial class SettingsWindow
         Bottom,
     }
 
-    private bool OnPress(int x, int y)
+    private void OnPress(int x, int y)
     {
-        if (ControlAt(x, y) is LayoutPreview preview && preview.Press(x, y))
+        Target? target = TargetAt(x, y);
+        _dragged = target?.Control is LayoutPreview preview && preview.Press(x, y) ? preview : null;
+        _pressed = _dragged is null ? target : null;
+        _hover = target;
+        _recording = null;
+        _showsFocus = false;
+        ForgetRefusal();
+
+        if (target is Target { Button: TitleButton.None } clicked)
         {
-            _pressed = preview;
-            NativeMethods.SetCapture(_hwnd);
-            return true;
+            FocusClicked(clicked.Control);
         }
 
-        return false;
+        // Takes the keyboard away from a text box.
+        NativeMethods.SetFocus(_hwnd);
+        NativeMethods.SetCapture(_hwnd);
+        NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
 
     private bool OnDrag(int x, int y)
     {
-        if (_pressed is null)
+        if (_dragged is null)
         {
             return false;
         }
 
-        _pressed.Drag(x, y);
+        _dragged.Drag(x, y);
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
         return true;
     }
 
-    private bool OnRelease()
+    private void OnRelease(int x, int y)
     {
-        if (_pressed is null)
+        Target? pressed = _pressed;
+        LetGo();
+        NativeMethods.ReleaseCapture();
+
+        if (pressed is Target target && target == TargetAt(x, y))
         {
-            return false;
+            OnClick(target);
         }
 
-        _pressed.Release();
+        // The click may have closed the window, or put something else under the
+        // pointer.
+        if (_hwnd != IntPtr.Zero)
+        {
+            _hover = TargetAt(x, y);
+            NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+        }
+    }
+
+    private void LetGo()
+    {
+        _dragged?.Release();
+        _dragged = null;
         _pressed = null;
-        NativeMethods.ReleaseCapture();
-        NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
-        return true;
     }
 
     /// <summary>The resize and move pointers over the picture's window.</summary>
@@ -74,7 +97,7 @@ internal sealed unsafe partial class SettingsWindow
         NativeMethods.GetCursorPos(out NativeMethods.Point point);
         ScreenToClient(_hwnd, ref point);
 
-        LayoutPreview? preview = _pressed ?? ControlAt(point.X, point.Y) as LayoutPreview;
+        LayoutPreview? preview = _dragged ?? ControlAt(point.X, point.Y) as LayoutPreview;
         int cursor = preview?.CursorAt(point.X, point.Y) ?? 0;
         if (cursor == 0)
         {
@@ -103,52 +126,92 @@ internal sealed unsafe partial class SettingsWindow
     }
 
     /// <summary>Equal segments, the chosen one raised: a tab strip.</summary>
-    private sealed class Segments(SettingsWindow owner, string[] labels, Func<int> get, Action<int> set) : Control(owner)
+    private sealed partial class Segments(SettingsWindow owner, string[] labels, Func<int> get, Action<int> set) : Control(owner)
     {
         private int Pad => Owner.Scale(3);
 
         private int SegmentWidth => (Bounds.Width - (2 * Pad)) / labels.Length;
 
+        private NativeMethods.Rect Area(int number)
+        {
+            int left = Bounds.Left + Pad + (number * SegmentWidth);
+            return Rect(left, Bounds.Top + Pad, left + SegmentWidth, Bounds.Bottom - Pad);
+        }
+
+        /// <summary>What marks the chosen one.</summary>
+        private NativeMethods.Rect Marker()
+        {
+            NativeMethods.Rect place = Area(get());
+            int left = Owner.MarkerAt(Owner._tabSlide, place.Left);
+            return Rect(left, place.Top, left + place.Width, place.Bottom);
+        }
+
         public override void Paint(IntPtr dc)
         {
-            int edge = Owner.Scale(1);
-            UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(8), Owner._brushBorder);
-            UiNative.FillRounded(dc, Bounds.Left + edge, Bounds.Top + edge, Bounds.Right - edge, Bounds.Bottom - edge, Owner.Scale(7), Owner._brushBackground);
+            Palette palette = Owner._palette;
+            Framed(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(8), Owner.Scale(1), palette.Border, palette.Background);
+
+            void Lit(NativeMethods.Rect area, int ground, Touch touch) =>
+                FillRoundedBox(dc, area.Left, area.Top, area.Right, area.Bottom, Owner.Scale(6), palette.Shaded(ground, touch));
+
+            NativeMethods.Rect marker = Marker();
+
+            // At rest the marker covers all of its segment.
+            for (int i = 0; i < labels.Length; i++)
+            {
+                if (TouchOf(i) != Touch.None && Area(i).Left != marker.Left)
+                {
+                    Lit(Area(i), palette.Background, TouchOf(i));
+                }
+            }
+
+            Lit(marker, palette.Raised, TouchOf(get()));
 
             for (int i = 0; i < labels.Length; i++)
             {
-                int left = Bounds.Left + Pad + (i * SegmentWidth);
-                int right = left + SegmentWidth;
-                bool selected = i == get();
-
-                if (selected)
-                {
-                    UiNative.FillRounded(dc, left, Bounds.Top + Pad, right, Bounds.Bottom - Pad, Owner.Scale(6), Owner._brushRaised);
-                }
-
-                NativeMethods.SelectObject(dc, selected ? Owner._fontSection : Owner._fontBody);
-                SetColor(dc, selected ? Owner._palette.Ink : Owner._palette.Dim);
-                DrawCentered(dc, labels[i], left, Bounds.Top, right, Bounds.Bottom);
+                NativeMethods.Rect area = Area(i);
+                double share = TouchOf(i) != Touch.None ? 1 : Motion.Cover(marker.Left, area.Left, area.Width);
+                NativeMethods.SelectObject(dc, i == get() ? Owner._fontSection : Owner._fontBody);
+                SetColor(dc, AccentPresets.Mix(palette.Ink, palette.Dim, share));
+                DrawCentered(dc, labels[i], area.Left, area.Top, area.Right, area.Bottom);
             }
         }
 
-        public override void Click(int x, int y)
+        public override int PartAt(int x, int y) =>
+            Math.Clamp((x - Bounds.Left - Pad) / Math.Max(1, SegmentWidth), 0, labels.Length - 1);
+
+        public override void Click(int part)
         {
-            int index = Math.Clamp((x - Bounds.Left - Pad) / Math.Max(1, SegmentWidth), 0, labels.Length - 1);
-            if (index != get())
+            if (part >= 0 && part != get())
             {
-                set(index);
+                NativeMethods.Rect marker = Marker();
+                set(part);
+                Owner.SlideTab(marker);
             }
         }
+
+        public override bool Lead(int key, bool isShifted)
+        {
+            if (Led(key, get(), labels.Length) is not int to)
+            {
+                return false;
+            }
+
+            Click(to);
+            return true;
+        }
+
+        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Bounds, Owner.Scale(8));
     }
 
     /// <summary>A square button with an alignment icon, lit while the window sits that way.</summary>
-    private sealed class AlignButton(SettingsWindow owner, AlignGlyph glyph, Func<bool> active, Action click) : Control(owner)
+    private sealed partial class AlignButton(SettingsWindow owner, AlignGlyph glyph, Func<bool> active, Action click) : Control(owner)
     {
         public override void Paint(IntPtr dc)
         {
             bool on = active();
-            UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), on ? Owner._brushAccentSoft : Hovered ? Owner._brushSelection : Owner._brushRaised);
+            int ground = Owner._palette.Shaded(on ? Owner._palette.AccentSoft : Owner._palette.Raised, TouchOf());
+            FillRoundedBox(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), ground);
 
             // A 16-unit icon: the edge as a thin line, two bars against it.
             int unit = Math.Max(1, Owner.Scale(16)) ;
@@ -195,36 +258,48 @@ internal sealed unsafe partial class SettingsWindow
             }
         }
 
-        public override void Click(int x, int y) => click();
+        public override void Click(int part) => click();
+
+        public override bool SharesStopWith(Control other) => other is AlignButton;
+
+        public override bool TakesEnter => true;
+
+        public override bool Lead(int key, bool isShifted) => Owner.LeadInGroup(key);
+
+        /// <summary>At its edge, as there is no room between these.</summary>
+        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Bounds, Owner.Scale(5));
     }
 
     /// <summary>A button that stays lit while its setting is on.</summary>
-    private sealed class Toggle(SettingsWindow owner, string text, Func<bool> on, Action flip) : Control(owner)
+    private sealed partial class Toggle(SettingsWindow owner, string text, Func<bool> on, Action flip) : Control(owner)
     {
         public override void Paint(IntPtr dc)
         {
             bool lit = on();
+            Palette colors = Owner._palette;
+            Touch touch = TouchOf();
+
             if (lit)
             {
-                int edge = Owner.Scale(1);
-                UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), Owner._brushAccent);
-                UiNative.FillRounded(dc, Bounds.Left + edge, Bounds.Top + edge, Bounds.Right - edge, Bounds.Bottom - edge, Owner.Scale(4), Owner._brushAccentSoft);
+                Framed(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), Owner.Scale(1), colors.Accent, colors.Shaded(colors.AccentSoft, touch));
             }
             else
             {
-                UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), Hovered ? Owner._brushSelection : Owner._brushRaised);
+                FillRoundedBox(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), colors.Shaded(colors.Raised, touch));
             }
 
             NativeMethods.SelectObject(dc, Owner._fontBody);
-            SetColor(dc, lit ? Owner._palette.Accent : Owner._palette.Ink);
+            SetColor(dc, lit && touch == Touch.None ? colors.Accent : colors.Ink);
             DrawCentered(dc, text, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom);
         }
 
-        public override void Click(int x, int y) => flip();
+        public override void Click(int part) => flip();
+
+        public override bool TakesEnter => true;
     }
 
     /// <summary>A line of small text, right-aligned, read again at every paint.</summary>
-    private sealed class Readout(SettingsWindow owner, Func<string> text) : Control(owner)
+    private sealed partial class Readout(SettingsWindow owner, Func<string> text) : Control(owner)
     {
         public override bool Enabled => false;
 
@@ -245,7 +320,7 @@ internal sealed unsafe partial class SettingsWindow
     /// it sets a custom spot; its side handles set the width and the handle
     /// at the end of its list the rows.
     /// </summary>
-    private sealed class LayoutPreview(SettingsWindow owner) : Control(owner)
+    private sealed partial class LayoutPreview(SettingsWindow owner) : Control(owner)
     {
         private enum Grip
         {
@@ -352,7 +427,7 @@ internal sealed unsafe partial class SettingsWindow
                     header = 54;
                     rowHeight = 50;
                     fixedHeight = 54 + 12 + 1 + 34;
-                    rows = Math.Clamp(Owner._draft.MaxResults, 1, 9);
+                    rows = WindowGeometry.FitRows(area.Height, fixedHeight, rowHeight, 1, Math.Clamp(Owner._draft.MaxResults, 1, 9));
                     int width = Math.Min(p.Width > 0 ? p.Width : WindowLayoutSettings.DefaultLauncherWidth, area.Width - 40);
                     bar = WindowGeometry.Launcher(area, p, width, fixedHeight + (rows * rowHeight));
                     break;
@@ -704,47 +779,53 @@ internal sealed unsafe partial class SettingsWindow
 
                 case Grip.Rows:
                     double list = s.InputAtBottom ? s.Bar.Bottom - pointerY : pointerY - s.Bar.Top;
-
-                    // The launcher's rows are MaxResults, which may be as few as one.
-                    int fewest = Kind == WindowKind.Launcher ? 1 : WindowLayoutSettings.MinRows;
-                    int rows = Math.Clamp((int)Math.Round((list - s.Fixed) / s.RowHeight), fewest, WindowLayoutSettings.MaxRows);
-                    if (Kind == WindowKind.Launcher)
-                    {
-                        Owner._draft.MaxResults = rows;
-                    }
-                    else
-                    {
-                        p.Rows = rows;
-                    }
-
+                    SetRows((int)Math.Round((list - s.Fixed) / s.RowHeight));
                     break;
             }
         }
 
+        private void SetRows(int rows)
+        {
+            // The launcher's rows are MaxResults, which may be as few as one.
+            if (Kind == WindowKind.Launcher)
+            {
+                Owner._draft.MaxResults = Math.Clamp(rows, 1, WindowLayoutSettings.MaxRows);
+            }
+            else
+            {
+                Placement.Rows = Math.Clamp(rows, WindowLayoutSettings.MinRows, WindowLayoutSettings.MaxRows);
+            }
+        }
+
+        /// <summary>A side handle follows the pointer.</summary>
+        private void Resize(Scene s, WindowPlacement p, double pointerX)
+        {
+            bool right = _grip == Grip.Right;
+            double wanted = GrowsBothWays(p) ? 2 * Math.Abs(pointerX - (s.Bar.Left + (s.Bar.Width / 2.0)))
+                : right ? pointerX - s.Bar.Left
+                : s.Bar.Right - pointerX;
+            Widen(s, p, right, wanted);
+        }
+
+        private bool GrowsBothWays(WindowPlacement p) =>
+            p.Custom ? Math.Abs(p.X - 0.5) < 1e-9 : Kind == WindowKind.Launcher;
+
         /// <summary>
-        /// A side handle follows the pointer. A centred window grows on both
+        /// Gives the window about this width. A centred window grows on both
         /// sides and stays centred; otherwise the opposite edge stays where it is
         /// and the spot is kept as the share that puts it there.
         /// </summary>
-        private void Resize(Scene s, WindowPlacement p, double pointerX)
+        private void Widen(Scene s, WindowPlacement p, bool right, double wanted)
         {
             Box room = s.Below ? s.Window : s.Room;
-            bool right = _grip == Grip.Right;
-            bool centred = p.Custom ? Math.Abs(p.X - 0.5) < 1e-9 : Kind == WindowKind.Launcher;
+            bool centred = GrowsBothWays(p);
 
             (int min, int max) = Kind == WindowKind.Launcher
                 ? (WindowLayoutSettings.MinLauncherWidth, Math.Min(WindowLayoutSettings.MaxWidth, s.Area.Width - 40))
                 : (WindowLayoutSettings.MinBarWidth, Math.Min(WindowLayoutSettings.MaxWidth, room.Width));
 
-            double wanted;
-            if (centred)
+            if (!centred)
             {
-                wanted = 2 * Math.Abs(pointerX - (s.Bar.Left + (s.Bar.Width / 2.0)));
-            }
-            else
-            {
-                wanted = right ? pointerX - s.Bar.Left : s.Bar.Right - pointerX;
-
                 // Room left on the side that grows, from the edge that stays.
                 max = Math.Min(max, right ? room.Right - s.Bar.Left : s.Bar.Right - room.Left);
             }
@@ -783,6 +864,74 @@ internal sealed unsafe partial class SettingsWindow
 
             return share;
         }
+
+        // --------------------------------------------------------------
+        // Keyboard
+
+        /// <summary>The arrows move the window, and with Shift they size it.</summary>
+        public override bool Lead(int key, bool isShifted)
+        {
+            const int Step = 10;
+
+            (int x, int y) = key switch
+            {
+                NativeMethods.VkLeft => (-1, 0),
+                NativeMethods.VkRight => (1, 0),
+                NativeMethods.VkUp => (0, -1),
+                NativeMethods.VkDown => (0, 1),
+                _ => (0, 0),
+            };
+
+            if ((x, y) == (0, 0))
+            {
+                return false;
+            }
+
+            if (!isShifted)
+            {
+                Nudge(x * Step, y * Step);
+            }
+            else if (x != 0)
+            {
+                // The side that is nearer to an edge stays where it is.
+                Scene s = Build();
+                Widen(s, Placement, Shares().X <= 0.5, s.Bar.Width + (x * Step));
+            }
+            else
+            {
+                // Where they do not all fit, there are fewer than were asked for.
+                int shown = Build().Rows;
+                int wanted = Kind == WindowKind.Launcher ? Owner._draft.MaxResults : Placement.Rows;
+                SetRows((y > 0 ? Math.Max(shown, wanted) : shown) + y);
+            }
+
+            return true;
+        }
+
+        /// <summary>Moves the window, as far as the edges.</summary>
+        private void Nudge(int x, int y)
+        {
+            Scene s = Build();
+
+            // Under a dialog there is no up and down.
+            if (s.Below && x == 0)
+            {
+                return;
+            }
+
+            WindowPlacement p = Placement;
+            Box moved = Box.At(s.Bar.Left + x, s.Bar.Top + y, s.Bar.Width, s.Bar.Height);
+            (double shareX, double shareY) = WindowGeometry.Capture(s.Below ? s.Window : s.Room, moved);
+            p.Custom = true;
+            p.X = shareX;
+
+            if (!s.Below)
+            {
+                p.Y = shareY;
+            }
+        }
+
+        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Bounds, Owner.Scale(8));
 
         // --------------------------------------------------------------
         // Toolbar

@@ -26,4 +26,43 @@ public readonly record struct SearchResult(
     int Score,
     int[] NamePositions,
     SearchResultKind Kind = SearchResultKind.File,
-    string? Title = null);
+    string? Title = null)
+{
+    private const string Dots = "  ·  ";
+
+    /// <summary>The first line of the row: what a file is called, or the whole path of a drive or share.</summary>
+    public string Name
+    {
+        get
+        {
+            string name = Title ?? Path.GetFileName(Entry.Path.TrimEnd('\\'));
+            return name.Length > 0 ? name : Entry.Path;
+        }
+    }
+
+    /// <summary>The second line, in the launcher.</summary>
+    public string Details => Kind switch
+    {
+        SearchResultKind.WebSearch => Entry.Path,
+        SearchResultKind.Command => "Command",
+        SearchResultKind.OpenedFolder => "Open in Explorer" + Dots + Entry.Path,
+        SearchResultKind.History => "Recent" + Dots + (Path.GetDirectoryName(Entry.Path) ?? Entry.Path),
+        SearchResultKind.Bookmark => "Bookmark" + Dots + (Path.GetDirectoryName(Entry.Path) ?? Entry.Path),
+        _ => Path.GetDirectoryName(Entry.Path) ?? string.Empty,
+    };
+
+    /// <summary>What a screen reader says of it. It never asks the disk.</summary>
+    public string Spoken
+    {
+        get
+        {
+            bool isFile = Kind is not (SearchResultKind.WebSearch or SearchResultKind.Command);
+            bool isFolder = isFile && (Entry.IsDirectory || Entry.Path.EndsWith('\\'));
+
+            // The address of a search says no more than its name.
+            string details = Kind == SearchResultKind.WebSearch ? "Web" : Details.Replace(Dots, ", ");
+            string[] parts = [Name, isFolder ? "folder" : string.Empty, details];
+            return string.Join(", ", parts.Where(part => part.Length > 0));
+        }
+    }
+}

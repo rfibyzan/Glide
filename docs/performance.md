@@ -78,10 +78,70 @@ painted.
 The working set is this small because both give their memory back when they hide, so
 private memory says more.
 
+The Options window costs memory only while it is open. Same machine and indexes, all ten
+pages visited, 95th percentile of 15 samples:
+
+| | C# | Rust |
+|---|---:|---:|
+| Private memory, hidden, Options never opened | 6.2 MB | 4.1 MB |
+| Private memory, Options open | 6.6 MB | 4.7 MB |
+| Private memory, 4 seconds after closing it | 6.6 MB | 4.7 MB |
+| Working set, 4 seconds after closing it | 1.2 MB | 3.2 MB |
+| Private memory, opened and closed three times | 6.6 MB | 4.8 MB |
+
+About half a megabyte stays after the first time and does not grow with the next ones, in
+both versions. The number of GDI objects, 81, is the same after one and three openings.
+
 The first list with a shortcut (`.lnk`) in it takes about 630 ms in both versions.
 Nearly all of that is one call to Windows for the icon: it loads the icon extensions
 installed on the PC, here one from Adobe among them. A shortcut in the history avoids
 the wait, because the icons of recent files are loaded at the start.
+
+### Before and after the first stage of the UI improvements
+
+Both versions, commit `7623504` against `825683b`, 2026-12-24, same machine, a copy of the
+same indexes for all. Each number is the median of two runs, before, after, after, before. The
+windows were on a desktop that is not shown, where a window is up sooner than on a visible
+one, so these numbers compare with each other but not with those above.
+
+| | C# before | C# after | Rust before | Rust after |
+|---|---:|---:|---:|---:|
+| Working set, hidden after start | 3.3 MB | 3.3 MB | 3.2 MB | 3.2 MB |
+| Private memory, hidden after start | 6.1 MB | 6.1 MB | 4.1 MB | 4.0 MB |
+| Private memory, Options open | 9.0 MB | 9.0 MB | 4.5 MB | 4.5 MB |
+| Private memory, Options closed three times | 9.1 MB | 9.2 MB | 4.6 MB | 4.6 MB |
+| Shortcut to window | 2.1 ms | 2.4 ms | 2.5 ms | 2.3 ms |
+| One letter to its list, changes waiting | 180 ms | 178 ms | 44 ms | 44 ms |
+| One step in the list, processor time | 2.16 ms | 2.21 ms | 2.13 ms | 2.17 ms |
+| Program file | 4.14 MB | 4.21 MB | 1.28 MB | 1.32 MB |
+
+The step in the list was measured apart, seven rounds of both in turn: the same program
+measured twice differs by up to 0.15 ms.
+
+What costs more is a change of page in Options, because its marker slides: about 30 ms of
+processor time in both versions, spread over 250 ms, where it was 5 ms. At rest it is 0: no
+timer runs while nothing moves.
+
+### Before and after the second stage: screen readers
+
+Both versions, commit `825683b` against `96dc620`, 2026-12-25, same machine, on the installed
+index, on a desktop that is not shown. Each number is the mean of two runs, before, after,
+after, before; the memory with Options open or closed is from one run each. "Listening" is one run
+with a client that asked for every event and read each part that it was told of.
+
+| | C# before | C# after | listening | Rust before | Rust after | listening |
+|---|---:|---:|---:|---:|---:|---:|
+| Working set, hidden after start | 3.3 MB | 3.4 MB | | 3.2 MB | 3.3 MB | |
+| Private memory, hidden after start | 6.1 MB | 6.1 MB | | 4.0 MB | 4.0 MB | |
+| Private memory, Options open | 9.0 MB | 9.0 MB | | 4.5 MB | 4.6 MB | |
+| Private memory, Options closed three times | 9.1 MB | 9.1 MB | | 4.6 MB | 4.6 MB | |
+| Shortcut to window | 2.2 ms | 2.1 ms | 2.9 ms | 2.4 ms | 2.1 ms | 2.7 ms |
+| One letter to its list | 65.9 ms | 65.4 ms | 65.0 ms | 46.8 ms | 47.0 ms | 47.0 ms |
+| One step in the list, processor time | 3.17 ms | 3.15 ms | 2.71 ms | 3.18 ms | 3.18 ms | 3.07 ms |
+| Program file | 4.21 MB | 4.56 MB | | 1.32 MB | 1.41 MB | |
+
+The program files are what it costs. The rest is within what the same program differs by
+from run to run. A key in Options reaches a client after 3 to 5 ms.
 
 ## The C# engine
 

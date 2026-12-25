@@ -13,7 +13,9 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 const MAX_BYTES: u64 = 256 * 1024;
 
 static FILE: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| {
-    let file = folders::local_file("glide.log");
+    // The tests make things go wrong, which is no news for the log of the
+    // Glide in use.
+    let file = if cfg!(test) { None } else { folders::local_file("glide.log") };
 
     if let Some(folder) = file.as_ref().and_then(|file| file.parent()) {
         let _ = std::fs::create_dir_all(folder);

@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 glide-core = { path = "../glide-core" }
+# What `#[implement]` makes names it. It comes with `windows` anyway.
+windows-core.workspace = true
 
 [dependencies.windows]
 workspace = true
@@ -22,6 +24,7 @@ features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",
+    "Win32_System_ProcessStatus",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

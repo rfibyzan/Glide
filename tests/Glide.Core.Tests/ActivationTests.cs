@@ -6,9 +6,10 @@ namespace Glide.Core.Tests;
 public sealed class CommandCatalogTests
 {
     [Theory]
-    [InlineData("set", "Glide Settings")]
-    [InlineData("glide set", "Glide Settings")]
-    [InlineData("options", "Glide Settings")]
+    [InlineData("set", "Glide Options")]
+    [InlineData("glide set", "Glide Options")]
+    [InlineData("options", "Glide Options")]
+    [InlineData("config", "Glide Options")]
     [InlineData("quit", "Exit Glide")]
     [InlineData("recycle", "Recycle Bin")]
     [InlineData("trash", "Recycle Bin")]

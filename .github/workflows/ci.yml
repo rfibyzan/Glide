@@ -71,3 +71,5 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\service-smoke.ps1 -Exe rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe -From artifacts\publish\glide.exe
       - name: The C# service, taking over from the Rust one
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\service-smoke.ps1 -Exe artifacts\publish\glide.exe -From rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe
+      - name: Both programs side by side, as a release has them
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package-release.ps1

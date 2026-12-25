@@ -383,18 +383,20 @@ public sealed class IndexDelta
             return;
         }
 
-        var fresh = new List<(string Prefix, long Sequence)>();
-        foreach (var (path, change) in _changes)
+        long before = _prunedThrough;
+        _prunedThrough = _sequence;
+
+        bool hasFreshTree = false;
+        foreach (Change change in _changes.Values)
         {
-            if (change.IsTree && change.Sequence > _prunedThrough)
+            if (change.IsTree && change.Sequence > before)
             {
-                fresh.Add((path, change.Sequence));
+                hasFreshTree = true;
+                break;
             }
         }
 
-        _prunedThrough = _sequence;
-
-        if (fresh.Count == 0)
+        if (!hasFreshTree)
         {
             return;
         }
@@ -402,15 +404,9 @@ public sealed class IndexDelta
         List<string>? stale = null;
         foreach (var (path, change) in _changes)
         {
-            foreach (var (prefix, sequence) in fresh)
+            if (IsBelowTreeAfter(path, Math.Max(before, change.Sequence)))
             {
-                if (change.Sequence < sequence
-                    && path.Length > prefix.Length
-                    && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                {
-                    (stale ??= []).Add(path);
-                    break;
-                }
+                (stale ??= []).Add(path);
             }
         }
 
@@ -424,6 +420,26 @@ public sealed class IndexDelta
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// True when a folder above <paramref name="path"/> was deleted after
+    /// <paramref name="sequence"/>. Looks up each folder above the path, since
+    /// thousands of folders can have been deleted.
+    /// </summary>
+    private bool IsBelowTreeAfter(string path, long sequence)
+    {
+        var changes = _changes.GetAlternateLookup<ReadOnlySpan<char>>();
+
+        for (int at = path.IndexOf('\\'); at >= 0 && at + 1 < path.Length; at = path.IndexOf('\\', at + 1))
+        {
+            if (changes.TryGetValue(path.AsSpan(0, at + 1), out Change above) && above.IsTree && above.Sequence > sequence)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private string[] Trees()

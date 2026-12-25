@@ -33,6 +33,10 @@ public static class NativeMethods
     public const uint WmMouseLeave = 0x02A3;
     public const uint TmeLeave = 0x00000002;
     public const uint WmHotkey = 0x0312;
+    public const uint WmSettingChange = 0x001A;
+    public const uint WmEnterSizeMove = 0x0231;
+    public const uint WmExitSizeMove = 0x0232;
+    public const uint WmDpiChanged = 0x02E0;
     public const uint WmTimer = 0x0113;
     public const uint WmApp = 0x8000;
     public const uint WmSysKeyDown = 0x0104;
@@ -120,6 +124,8 @@ public static class NativeMethods
     public const int FwNormal = 400;
     public const int FwSemiBold = 600;
 
+    public const int SwpNoSize = 0x0001;
+    public const int SwpNoMove = 0x0002;
     public const int SwpNoZOrder = 0x0004;
     public const int SwpNoActivate = 0x0010;
     public const int SwpShowWindow = 0x0040;
@@ -220,6 +226,9 @@ public static class NativeMethods
 
         public int Width => Right - Left;
         public int Height => Bottom - Top;
+
+        public bool Overlaps(Rect other) =>
+            Left < other.Right && other.Left < Right && Top < other.Bottom && other.Top < Bottom;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -293,6 +302,14 @@ public static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern bool KillTimer(IntPtr hWnd, UIntPtr id);
+
+    private const uint SpiGetClientAreaAnimation = 0x1042;
+
+    [DllImport("user32.dll")]
+    private static extern bool SystemParametersInfoW(uint action, uint parameter, out int value, uint change);
+
+    /// <summary>Whether anything may move: "Animation effects" in the settings of Windows.</summary>
+    public static bool MayMove() => SystemParametersInfoW(SpiGetClientAreaAnimation, 0, out int isOn, 0) && isOn != 0;
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
@@ -430,8 +447,8 @@ public static class NativeMethods
     [DllImport("shell32.dll")]
     public static extern int SHOpenFolderAndSelectItems(IntPtr folder, uint count, IntPtr items, uint flags);
 
-    [DllImport("user32.dll")]
-    public static extern uint GetDpiForWindow(IntPtr hWnd);
+    [DllImport("shcore.dll")]
+    public static extern int GetDpiForMonitor(IntPtr monitor, int kind, out uint across, out uint down);
 
     [DllImport("user32.dll")]
     public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
