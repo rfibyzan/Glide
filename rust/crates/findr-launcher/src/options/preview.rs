@@ -2,8 +2,8 @@
 //! dragging it does to the settings. The window is placed with the arithmetic
 //! of the real ones, in pixels at 100% scaling, and then shrunk to fit.
 
-use glide_core::placement::{self, Rect};
-use glide_core::settings::{
+use findr_core::placement::{self, Rect};
+use findr_core::settings::{
     DEFAULT_LAUNCHER_WIDTH, FEWEST_ROWS, Layout, MAX_WIDTH, MIN_BAR_WIDTH, MIN_LAUNCHER_WIDTH, MOST_ROWS,
     Placement, Settings,
 };
@@ -394,7 +394,7 @@ impl Preview {
         let left = if is_right { window.left } else { window.right - width };
         let (x, y) = placement::capture(room, Rect::at(left, window.top, width, window.height()));
 
-        // Glide's own spot becomes one of the user's, at the same height.
+        // Findr's own spot becomes one of the user's, at the same height.
         if !spot.custom && !is_below {
             spot.y = y;
         }
@@ -460,7 +460,7 @@ fn spot_mut(layout: &mut Layout, mode: Mode) -> &mut Placement {
     }
 }
 
-/// Back to Glide's own place and size.
+/// Back to Findr's own place and size.
 pub(crate) fn reset(settings: &mut Settings, mode: Mode) {
     *spot_mut(&mut settings.layout, mode) = Placement::default();
 

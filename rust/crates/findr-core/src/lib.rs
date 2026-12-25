@@ -1,4 +1,4 @@
-//! Everything Glide works out without a window or a service: the index files,
+//! Everything Findr works out without a window or a service: the index files,
 //! the search over them, and the launcher's logic and settings. It began as a
 //! port of a version in C#, whose recorded answers it is still tested with.
 

@@ -342,7 +342,7 @@ mod tests {
 
     #[test]
     fn a_plan_is_dropped_when_its_file_was_replaced() {
-        let path = std::env::temp_dir().join(format!("glide-plan-{}.gidx", std::process::id()));
+        let path = std::env::temp_dir().join(format!("findr-plan-{}.gidx", std::process::id()));
         let write = |name: &str| {
             let mut bytes = b"GLIDX002\x02\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\x28\0\0\0\0\0\0\0".to_vec();
             bytes.extend((name.len() as u64 + 2).to_le_bytes());

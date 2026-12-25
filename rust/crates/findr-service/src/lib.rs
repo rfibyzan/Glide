@@ -14,7 +14,7 @@ mod installer;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use glide_core::folders;
+use findr_core::folders;
 use windows::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
 use windows::core::BOOL;
 

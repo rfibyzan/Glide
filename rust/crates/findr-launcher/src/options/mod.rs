@@ -20,11 +20,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Once;
 
-use glide_core::motion;
-use glide_core::palette::{Touch, mix};
-use glide_core::placement::{self, Rect};
-use glide_core::settings::Settings;
-use glide_core::shortcut::Shortcut;
+use findr_core::motion;
+use findr_core::palette::{Touch, mix};
+use findr_core::placement::{self, Rect};
+use findr_core::settings::Settings;
+use findr_core::shortcut::Shortcut;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, HBRUSH, HDC, InvalidateRect, PAINTSTRUCT, ScreenToClient,
@@ -66,7 +66,7 @@ use crate::launcher::{self, point};
 use crate::layout::{dpi_at, pointer_position, suggested, work_area};
 use crate::theme::{self, Faces, NORMAL, SEMIBOLD, Theme, glyph};
 
-const CLASS: PCWSTR = w!("Glide.Options");
+const CLASS: PCWSTR = w!("Findr.Options");
 
 // Pixels at 100% scaling.
 const SIZE: (i32, i32) = (800, 580);
@@ -226,7 +226,7 @@ fn create_window() -> windows::core::Result<HWND> {
         // With a caption the window keeps its shadow and its place in the
         // taskbar. WM_NCCALCSIZE then takes the caption away again.
         let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-        let title = w!("Glide Options");
+        let title = w!("Findr Options");
         CreateWindowExW(
             WS_EX_APPWINDOW,
             CLASS,
@@ -1014,7 +1014,7 @@ impl Options {
 
         let title = Rect { left: self.scale(40), top: 0, right: width / 2, bottom: height };
         canvas.font(&fonts.small);
-        canvas.text("Glide Options", title, Fit::Left, theme.palette.ink);
+        canvas.text("Findr Options", title, Fit::Left, theme.palette.ink);
 
         let button = self.scale(TITLE_BUTTON);
 
@@ -1099,7 +1099,7 @@ fn text_of(window: HWND) -> String {
 
 #[cfg(test)]
 mod tests {
-    use glide_core::settings::{CustomCommand, Hotkey, Theme as Choice};
+    use findr_core::settings::{CustomCommand, Hotkey, Theme as Choice};
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::Controls::EM_REPLACESEL;
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_VOLUME_UP;

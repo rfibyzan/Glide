@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::{env, fs, io};
 
-const ICON: &str = "glide.ico";
+const ICON: &str = "findr.ico";
 
 const RT_ICON: u16 = 3;
 const RT_GROUP_ICON: u16 = 14;
@@ -24,7 +24,7 @@ fn main() -> io::Result<()> {
     add_icon(&mut resources, &fs::read(ICON)?);
     add(&mut resources, RT_VERSION, 1, &version());
 
-    let file = PathBuf::from(env::var_os("OUT_DIR").expect("set by cargo")).join("glide.res");
+    let file = PathBuf::from(env::var_os("OUT_DIR").expect("set by cargo")).join("findr.res");
     fs::write(&file, resources)?;
     println!("cargo::rustc-link-arg-bins={}", file.display());
 
@@ -88,10 +88,10 @@ fn version() -> Vec<u8> {
     let fixed: Vec<u8> = fixed.iter().flat_map(|part| part.to_le_bytes()).collect();
 
     let texts = [
-        ("FileDescription", "Glide"),
+        ("FileDescription", "Findr"),
         ("FileVersion", &version),
-        ("OriginalFilename", "glide-rs.exe"),
-        ("ProductName", "Glide"),
+        ("OriginalFilename", "findr.exe"),
+        ("ProductName", "Findr"),
         ("ProductVersion", &version),
     ];
     let texts = texts.map(|(key, text)| {

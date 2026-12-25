@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use glide_core::commands::{self, Command};
-use glide_core::intent::Intent;
-use glide_core::scorer::SearchResult;
-use glide_core::{drives, text};
+use findr_core::commands::{self, Command};
+use findr_core::intent::Intent;
+use findr_core::scorer::SearchResult;
+use findr_core::{drives, text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -264,7 +264,7 @@ mod tests {
 
         let (rows, missing) = at_rest(std::slice::from_ref(&here), &recent, 10);
         let expected =
-            [(Kind::Opened, "glide-launcher"), (Kind::Recent, "Cargo.toml"), (Kind::Recent, "unknown")];
+            [(Kind::Opened, "findr-launcher"), (Kind::Recent, "Cargo.toml"), (Kind::Recent, "unknown")];
         assert_eq!(shown(&rows), expected);
         assert_eq!(missing, [gone]);
         assert_eq!(shown(&at_rest(&[here], &recent, 2).0), expected[..2]);

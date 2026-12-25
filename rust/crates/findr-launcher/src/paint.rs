@@ -2,10 +2,10 @@
 
 use std::cell::RefCell;
 
-use glide_core::motion::Swap;
-use glide_core::palette::mix;
-use glide_core::placement::Rect;
-use glide_core::{commands, list};
+use findr_core::motion::Swap;
+use findr_core::palette::mix;
+use findr_core::placement::Rect;
+use findr_core::{commands, list};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, HDC, PAINTSTRUCT};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 
@@ -624,9 +624,9 @@ fn runs(length: usize, lit: &[u32]) -> Vec<(std::ops::Range<usize>, bool)> {
 mod tests {
     use std::rc::Rc;
 
-    use glide_core::settings::Settings;
+    use findr_core::settings::Settings;
 
-    use glide_core::settings::Theme as Choice;
+    use findr_core::settings::Theme as Choice;
 
     use super::*;
     use crate::copied::tests::wait;
@@ -843,7 +843,7 @@ mod tests {
             it.rows.replace(
                 [
                     row(Kind::Web, "https://example.com/?q=a", Some("Search Example for “a”")),
-                    row(Kind::Command, commands::SETTINGS, Some("Glide Options")),
+                    row(Kind::Command, commands::SETTINGS, Some("Findr Options")),
                     row(Kind::Command, "shutdown", Some("Shut down")),
                 ]
                 .into(),
@@ -873,7 +873,7 @@ mod tests {
                 "https://example.com/?q=a%20long%20question",
                 Some("Search Example for “a long question”"),
             ),
-            row(Kind::Command, commands::SETTINGS, Some("Glide Options")),
+            row(Kind::Command, commands::SETTINGS, Some("Findr Options")),
         ]
         .into();
 

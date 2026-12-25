@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 
-use glide_core::placement::Rect;
+use findr_core::placement::Rect;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,

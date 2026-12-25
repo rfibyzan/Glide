@@ -7,8 +7,8 @@ use std::io::{self, ErrorKind};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 
-use glide_core::index::builder::Block;
-use glide_core::index::usn;
+use findr_core::index::builder::Block;
+use findr_core::index::usn;
 use windows::Win32::Foundation::{CloseHandle, ERROR_HANDLE_EOF, HANDLE, LUID};
 use windows::Win32::Security::{
     AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_BACKUP_NAME, SE_PRIVILEGE_ENABLED,

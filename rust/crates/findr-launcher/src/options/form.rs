@@ -1,8 +1,8 @@
 //! Places the controls of a page, from top to bottom.
 
-use glide_core::placement::Rect;
-use glide_core::settings::Theme;
-use glide_core::shortcut::Shortcut;
+use findr_core::placement::Rect;
+use findr_core::settings::Theme;
+use findr_core::shortcut::Shortcut;
 use windows::Win32::Foundation::HWND;
 
 use super::Options;

@@ -7,7 +7,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 
-use glide_service::volume::{fixed_ntfs, path_by_id};
+use findr_service::volume::{fixed_ntfs, path_by_id};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
@@ -27,7 +27,7 @@ fn id(folder: &Path) -> u64 {
 
 #[test]
 fn folders_are_found_by_their_id() {
-    let top = std::env::temp_dir().join(format!("glide-paths-{}", std::process::id()));
+    let top = std::env::temp_dir().join(format!("findr-paths-{}", std::process::id()));
     let deep = top.join("Ünï 😀").join(vec!["segment-of-a-long-path".repeat(10); 6].join("\\"));
     std::fs::create_dir_all(&deep).unwrap();
     let volume = open(&top);

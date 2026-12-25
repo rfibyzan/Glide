@@ -144,13 +144,13 @@ mod tests {
         let rules = Constraints::new(false, false, &[".MD"], Some(r"D:\Projects")).unwrap();
 
         for (path, is_directory, expected) in [
-            (r"D:\Projects\glide\README.md", false, true),
-            (r"d:\projects\glide\readme.MD", false, true),
+            (r"D:\Projects\findr\README.md", false, true),
+            (r"d:\projects\findr\readme.MD", false, true),
             (r"D:\Projects", true, false),
             (r"D:\ProjectsOld\a.md", false, false),
             (r"C:\Projects\a.md", false, false),
-            (r"D:\Projects\glide\notes.txt", false, false),
-            (r"D:\Projects\glide\docs.md", true, false),
+            (r"D:\Projects\findr\notes.txt", false, false),
+            (r"D:\Projects\findr\docs.md", true, false),
         ] {
             assert_eq!(rules.accepts_bytes(path.as_bytes(), is_directory), expected, "{path}");
             assert_eq!(rules.accepts(path, is_directory), expected, "{path}");

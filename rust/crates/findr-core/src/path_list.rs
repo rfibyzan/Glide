@@ -20,7 +20,7 @@ impl PathList {
             .and_then(|bytes| Ok(parse(&String::from_utf8_lossy(&bytes))?))
             .unwrap_or_else(|error| {
                 if error.kind() != ErrorKind::NotFound {
-                    eprintln!("Glide: error loading {}: {error}", file.display());
+                    eprintln!("Findr: error loading {}: {error}", file.display());
                 }
 
                 Vec::new()

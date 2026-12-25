@@ -12,8 +12,8 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
-use glide_core::access::{self, Change, Id, Role, SayKind, State, Tree, WINDOW};
-use glide_core::placement::Rect;
+use findr_core::access::{self, Change, Id, Role, SayKind, State, Tree, WINDOW};
+use findr_core::placement::Rect;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
@@ -272,7 +272,7 @@ impl Access {
                         if is_done { NotificationKind_ActionCompleted } else { NotificationKind_Other };
                     // A newer text takes the place of one on the same matter
                     // that was not read yet.
-                    let matter = BSTR::from(format!("Glide.{}.{}", saying.id[0], saying.id[1]));
+                    let matter = BSTR::from(format!("Findr.{}.{}", saying.id[0], saying.id[1]));
                     let text = BSTR::from(saying.text.unwrap_or_default());
                     let how = NotificationProcessing_MostRecent;
                     UiaRaiseNotificationEvent(&self.element(from), kind, how, &text, &matter)
@@ -287,7 +287,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use glide_core::settings::Settings;
+    use findr_core::settings::Settings;
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance,
         CoInitializeEx,
@@ -353,7 +353,7 @@ mod tests {
             };
 
             let root = client.ElementFromHandle(HWND(window as *mut _))?;
-            assert_eq!(known(std::slice::from_ref(&root))?, [("Glide".into(), UIA_WindowControlTypeId)]);
+            assert_eq!(known(std::slice::from_ref(&root))?, [("Findr".into(), UIA_WindowControlTypeId)]);
             let parts = children(&root)?;
             let expected = [
                 ("Search files and apps".into(), UIA_EditControlTypeId),

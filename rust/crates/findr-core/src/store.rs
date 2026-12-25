@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     fn a_folder_is_walked_level_by_level_up_to_the_limit() {
-        let root = std::env::temp_dir().join(format!("glide-store-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("findr-store-{}", std::process::id()));
         std::fs::create_dir_all(root.join(r"a\deep")).unwrap();
         std::fs::write(root.join(r"a\deep\last.txt"), "").unwrap();
         std::fs::write(root.join("b.txt"), "").unwrap();

@@ -1,5 +1,5 @@
-//! The icon in the notification area: the G lens in one color, dark on a light
-//! taskbar and white on a dark one.
+//! The icon in the notification area: the F of the logo in one color, dark on a
+//! light taskbar and white on a dark one. `scripts/draw-icon.ps1` draws them.
 
 use std::cell::Cell;
 
@@ -67,7 +67,7 @@ impl Tray {
             ..Default::default()
         };
 
-        for (to, from) in data.szTip.iter_mut().zip("Glide".encode_utf16()) {
+        for (to, from) in data.szTip.iter_mut().zip("Findr".encode_utf16()) {
             *to = from;
         }
 
@@ -96,17 +96,49 @@ fn picture(is_light: bool) -> HICON {
     let wanted = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
     let (_, on_light, on_dark) =
         PICTURES.iter().find(|(size, ..)| *size >= wanted).unwrap_or(&PICTURES[PICTURES.len() - 1]);
-    let png = if is_light { on_light } else { on_dark };
+    load(if is_light { on_light } else { on_dark }, wanted)
+}
 
+fn load(png: &[u8], size: i32) -> HICON {
     // SAFETY: the picture is complete and is copied. The number is the version
     // of the icon format.
-    unsafe { CreateIconFromResourceEx(png, true, 0x0003_0000, wanted, wanted, LR_DEFAULTCOLOR) }
+    unsafe { CreateIconFromResourceEx(png, true, 0x0003_0000, size, size, LR_DEFAULTCOLOR) }
         .unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gdi::{self, Canvas};
+
+    /// The lightest pixel of a picture on black, after a look at all of them.
+    fn lightest(png: &[u8], size: i32) -> u32 {
+        let icon = load(png, size);
+        assert!(!icon.is_invalid(), "{size}");
+        let pixels = gdi::tests::pixels(size, size, |dc| Canvas(dc).icon(icon, 0, 0, size));
+        destroy(icon);
+        assert!(pixels.iter().copied().all(gdi::tests::is_grey), "{size}");
+        pixels.into_iter().max().unwrap()
+    }
+
+    #[test]
+    fn the_logo_is_black_white_and_grey() {
+        for (size, on_light, on_dark) in PICTURES {
+            assert_eq!((lightest(on_light, size), lightest(on_dark, size)), (0x141414, 0xF2F2F2), "{size}");
+        }
+
+        let file = include_bytes!("../../findr/findr.ico");
+        let entries = file[6..].as_chunks::<16>().0.iter().take(file[4].into());
+        let sizes = entries.map(|entry| {
+            let [length, start] =
+                [8, 12].map(|at| u32::from_le_bytes(entry[at..at + 4].try_into().unwrap()) as usize);
+            // A zero stands for 256.
+            let size = if entry[0] == 0 { 256 } else { entry[0].into() };
+            assert_eq!(lightest(&file[start..start + length], size), 0xF2F2F2, "{size}");
+            size
+        });
+        assert!(sizes.eq([16, 20, 24, 32, 40, 48, 64, 256]));
+    }
 
     #[test]
     fn both_pictures_can_be_loaded() {

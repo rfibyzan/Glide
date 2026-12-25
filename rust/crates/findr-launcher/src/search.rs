@@ -12,11 +12,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use glide_core::commands::{self, Command};
-use glide_core::index::search::{self, SearchError};
-use glide_core::priority::Priorities;
-use glide_core::store::Store;
-use glide_core::{browse, calculator, folders, intent, recent};
+use findr_core::commands::{self, Command};
+use findr_core::index::search::{self, SearchError};
+use findr_core::priority::Priorities;
+use findr_core::store::Store;
+use findr_core::{browse, calculator, folders, intent, recent};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
@@ -409,7 +409,7 @@ struct Search {
     commands: Vec<Command>,
     web: Option<Row>,
     text: String,
-    constraints: Option<glide_core::constraints::Constraints>,
+    constraints: Option<findr_core::constraints::Constraints>,
 }
 
 impl Search {
@@ -449,8 +449,8 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glide_core::constraints::Constraints;
-    use glide_core::settings::{FileSearch, WebSearch};
+    use findr_core::constraints::Constraints;
+    use findr_core::settings::{FileSearch, WebSearch};
 
     use crate::rows::Kind;
 

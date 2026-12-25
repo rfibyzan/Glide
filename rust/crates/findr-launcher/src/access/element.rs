@@ -5,8 +5,8 @@
 
 use std::ops::Range;
 
-use glide_core::access::{Id, Part, Role, State, Tree, WINDOW};
-use glide_core::placement::Rect;
+use findr_core::access::{Id, Part, Role, State, Tree, WINDOW};
+use findr_core::placement::Rect;
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::System::Com::SAFEARRAY;

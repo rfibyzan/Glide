@@ -6,8 +6,8 @@
 use std::cell::Cell;
 use std::time::Instant;
 
-use glide_core::motion::{self, Refusal, Tick};
-use glide_core::placement::Rect;
+use findr_core::motion::{self, Refusal, Tick};
+use findr_core::placement::Rect;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
@@ -289,8 +289,8 @@ impl Options {
 mod tests {
     use std::time::Duration;
 
-    use glide_core::motion::{LINE_MS, Tick, check, follow, refusal, slide};
-    use glide_core::settings::Settings;
+    use findr_core::motion::{LINE_MS, Tick, check, follow, refusal, slide};
+    use findr_core::settings::Settings;
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         VIRTUAL_KEY, VK_A, VK_CONTROL, VK_DOWN, VK_RETURN, VK_SPACE, VK_TAB,

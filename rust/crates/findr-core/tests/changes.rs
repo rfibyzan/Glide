@@ -6,15 +6,15 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use glide_core::index::changes::{Changes, Recorder};
-use glide_core::index::delta::IndexDelta;
-use glide_core::index::usn::{DIRECTORY, FILE_CREATE, FILE_DELETE, Record};
+use findr_core::index::changes::{Changes, Recorder};
+use findr_core::index::delta::IndexDelta;
+use findr_core::index::usn::{DIRECTORY, FILE_CREATE, FILE_DELETE, Record};
 
 struct File(PathBuf);
 
 impl File {
     fn new(name: &str) -> Self {
-        Self(std::env::temp_dir().join(format!("glide-changes-{name}-{}.delta", std::process::id())))
+        Self(std::env::temp_dir().join(format!("findr-changes-{name}-{}.delta", std::process::id())))
     }
 
     fn text(&self) -> String {

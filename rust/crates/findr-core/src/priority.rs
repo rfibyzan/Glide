@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn unknown_variables_stay_as_typed() {
-        assert_eq!(expand(r"%GLIDE_NOT_SET%\x"), r"%GLIDE_NOT_SET%\x");
+        assert_eq!(expand(r"%FINDR_NOT_SET%\x"), r"%FINDR_NOT_SET%\x");
         assert_eq!(expand(r"C:\plain"), r"C:\plain");
         assert_eq!(expand("%SystemRoot%"), std::env::var("SystemRoot").unwrap());
     }

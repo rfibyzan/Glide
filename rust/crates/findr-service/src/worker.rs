@@ -9,10 +9,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use glide_core::index::builder::{self, Built};
-use glide_core::index::changes::Recorder;
-use glide_core::index::quiet::ChangeFilter;
-use glide_core::index::usn;
+use findr_core::index::builder::{self, Built};
+use findr_core::index::changes::Recorder;
+use findr_core::index::quiet::ChangeFilter;
+use findr_core::index::usn;
 use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
 
 use crate::log::Log;

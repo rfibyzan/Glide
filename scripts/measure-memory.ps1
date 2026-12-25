@@ -1,5 +1,5 @@
 param(
-    [string]$Exe = "rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe",
+    [string]$Exe = "rust\target\x86_64-pc-windows-msvc\release\findr.exe",
     [Parameter(Mandatory)][string]$AppArgs,
     [int]$BudgetMB = 50,
     [int]$SampleMs = 200,
@@ -20,7 +20,7 @@ $samples = New-Object System.Collections.Generic.List[double]
 
 try {
     if ($WindowClass) {
-        Add-Type -Namespace Glide -Name Windows -MemberDefinition @'
+        Add-Type -Namespace Findr -Name Windows -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string name, string title);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 '@
@@ -35,8 +35,8 @@ try {
             }
 
             Start-Sleep -Milliseconds 50
-            $window = [Glide.Windows]::FindWindowW($WindowClass, [NullString]::Value)
-            [void][Glide.Windows]::GetWindowThreadProcessId($window, [ref]$owner)
+            $window = [Findr.Windows]::FindWindowW($WindowClass, [NullString]::Value)
+            [void][Findr.Windows]::GetWindowThreadProcessId($window, [ref]$owner)
         }
 
         Write-Output "Window after $($waited.ElapsedMilliseconds) ms"

@@ -1,5 +1,5 @@
 [package]
-name = "glide-launcher"
+name = "findr-launcher"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,7 +7,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-glide-core = { path = "../glide-core" }
+findr-core = { path = "../findr-core" }
 # What `#[implement]` makes names it. It comes with `windows` anyway.
 windows-core.workspace = true
 

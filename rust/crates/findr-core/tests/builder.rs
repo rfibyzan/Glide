@@ -4,8 +4,8 @@
 use std::io::{self, Read};
 use std::path::PathBuf;
 
-use glide_core::index::builder::{Block, build};
-use glide_core::index::{file, usn};
+use findr_core::index::builder::{Block, build};
+use findr_core::index::{file, usn};
 
 const NAME_AT: usize = 60;
 
@@ -13,7 +13,7 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("glide-builder-{name}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("findr-builder-{name}-{}", std::process::id()));
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }

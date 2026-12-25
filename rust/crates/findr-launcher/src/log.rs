@@ -1,4 +1,4 @@
-//! `%LOCALAPPDATA%\Glide\glide.log`: what the launcher decided about dialogs
+//! `%LOCALAPPDATA%\Findr\findr.log`: what the launcher decided about dialogs
 //! and hooks, and what went wrong. A windowed program has nowhere to print.
 
 use std::fmt::Display;
@@ -7,15 +7,15 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
-use glide_core::folders;
+use findr_core::folders;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
 const MAX_BYTES: u64 = 256 * 1024;
 
 static FILE: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| {
     // The tests make things go wrong, which is no news for the log of the
-    // Glide in use.
-    let file = if cfg!(test) { None } else { folders::local_file("glide.log") };
+    // Findr in use.
+    let file = if cfg!(test) { None } else { folders::local_file("findr.log") };
 
     if let Some(folder) = file.as_ref().and_then(|file| file.parent()) {
         let _ = std::fs::create_dir_all(folder);

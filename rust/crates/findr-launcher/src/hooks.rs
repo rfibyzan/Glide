@@ -1,4 +1,4 @@
-//! What Glide is told about other programs, with nothing loaded into them:
+//! What Findr is told about other programs, with nothing loaded into them:
 //! letters typed into a file list, which window is in front, and where the
 //! window under a bar goes.
 

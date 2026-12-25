@@ -3,9 +3,9 @@
 
 use std::ops::Range;
 
-use glide_core::access::{Id, Line, Part, Role, SayKind, Saying, State, Tree, WINDOW};
-use glide_core::list;
-use glide_core::placement::Rect;
+use findr_core::access::{Id, Line, Part, Role, SayKind, Saying, State, Tree, WINDOW};
+use findr_core::list;
+use findr_core::placement::Rect;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 
 use crate::access::{Access, Act, Described};
@@ -44,7 +44,7 @@ impl Launcher {
         let (typed, is_empty) = (String::from_utf16_lossy(&line.text), line.text.is_empty());
 
         let across = |left, right| Rect { left, top: header, right, bottom: header + self.header_height() };
-        let whole = Part::new(WINDOW, WINDOW, Role::Window, "Glide", Rect::at(0, 0, width, height));
+        let whole = Part::new(WINDOW, WINDOW, Role::Window, "Findr", Rect::at(0, 0, width, height));
         let edit = across(place.text_left.get(), place.text_right.get().max(place.text_left.get()));
         let edit = Part {
             state: State::Value(typed),
@@ -242,7 +242,7 @@ impl Described for Launcher {
 
 #[cfg(test)]
 mod tests {
-    use glide_core::settings::Settings;
+    use findr_core::settings::Settings;
 
     use super::*;
     use crate::Source;
@@ -283,7 +283,7 @@ mod tests {
         let it = opened();
         let tree = it.tree(true);
         let mut expected = vec![
-            (Role::Window, "Glide"),
+            (Role::Window, "Findr"),
             (Role::Edit, "Search files and apps"),
             (Role::Button, "Options"),
             (Role::List, "Results"),

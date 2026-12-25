@@ -5,9 +5,9 @@
 
 use std::cell::{Cell, RefCell};
 
-use glide_core::list;
-use glide_core::placement::{self, Rect};
-use glide_core::settings::{DEFAULT_LAUNCHER_WIDTH, MOST_ROWS, Placement};
+use findr_core::list;
+use findr_core::placement::{self, Rect};
+use findr_core::settings::{DEFAULT_LAUNCHER_WIDTH, MOST_ROWS, Placement};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
@@ -56,7 +56,7 @@ pub(crate) struct Place {
     anchor: Cell<(i32, i32)>,
     /// The anchor when Windows began to move the window, while it does.
     before_move: Cell<Option<(i32, i32)>>,
-    /// Where the launcher and each bar were last moved to since Glide started,
+    /// Where the launcher and each bar were last moved to since Findr started,
     /// in the order of [`Mode`], for the Options window to offer.
     last_moves: RefCell<[Option<Placement>; 3]>,
     width: Cell<i32>,

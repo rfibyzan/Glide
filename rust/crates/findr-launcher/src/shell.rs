@@ -1,4 +1,4 @@
-//! What Glide asks of Windows once a row is chosen: opening, showing in
+//! What Findr asks of Windows once a row is chosen: opening, showing in
 //! Explorer, properties, dragging, and the clipboard.
 
 use std::cell::Cell;
@@ -215,7 +215,7 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use glide_core::placement::Rect;
+    use findr_core::placement::Rect;
 
     use super::*;
     use crate::launcher::tests::window;

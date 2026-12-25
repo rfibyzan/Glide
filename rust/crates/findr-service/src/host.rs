@@ -30,7 +30,7 @@ pub fn run(folder: PathBuf) -> ExitCode {
 
     let table = [
         SERVICE_TABLE_ENTRYW {
-            lpServiceName: PWSTR(w!("GlideIndex").as_ptr().cast_mut()),
+            lpServiceName: PWSTR(w!("FindrIndex").as_ptr().cast_mut()),
             lpServiceProc: Some(service_main),
         },
         SERVICE_TABLE_ENTRYW::default(),
@@ -50,7 +50,7 @@ pub fn run(folder: PathBuf) -> ExitCode {
 
 extern "system" fn service_main(_: u32, _: *mut PWSTR) {
     // SAFETY: the handler stays where it is for as long as the process runs.
-    let Ok(status) = (unsafe { RegisterServiceCtrlHandlerExW(w!("GlideIndex"), Some(control), None) }) else {
+    let Ok(status) = (unsafe { RegisterServiceCtrlHandlerExW(w!("FindrIndex"), Some(control), None) }) else {
         return;
     };
 

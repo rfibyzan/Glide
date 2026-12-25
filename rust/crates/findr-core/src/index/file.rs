@@ -54,7 +54,7 @@ pub fn read_header(file: &File) -> io::Result<Header> {
     }
 
     if !header.starts_with(MAGIC) {
-        return Err(invalid("Not a Glide index file."));
+        return Err(invalid("Not a Findr index file."));
     }
 
     let u32_at = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());

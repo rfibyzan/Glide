@@ -1,4 +1,4 @@
-//! Where Glide keeps its files.
+//! Where Findr keeps its files.
 
 use std::path::PathBuf;
 
@@ -13,7 +13,7 @@ use crate::index::file;
 
 /// Where the service keeps the index files.
 pub fn index_folder() -> Option<PathBuf> {
-    Some(known(&FOLDERID_ProgramData)?.join("Glide"))
+    Some(known(&FOLDERID_ProgramData)?.join("Findr"))
 }
 
 /// The index files the service wrote, one per volume, by name.
@@ -32,12 +32,12 @@ pub fn installed_indexes() -> Vec<PathBuf> {
 
 /// A file of the user's, such as `settings.json`.
 pub fn user_file(name: &str) -> Option<PathBuf> {
-    Some(known(&FOLDERID_RoamingAppData)?.join("Glide").join(name))
+    Some(known(&FOLDERID_RoamingAppData)?.join("Findr").join(name))
 }
 
 /// A file of the user's that stays on this machine, such as a log.
 pub fn local_file(name: &str) -> Option<PathBuf> {
-    Some(known(&FOLDERID_LocalAppData)?.join("Glide").join(name))
+    Some(known(&FOLDERID_LocalAppData)?.join("Findr").join(name))
 }
 
 /// The user's own folder, such as `C:\Users\Ana`.

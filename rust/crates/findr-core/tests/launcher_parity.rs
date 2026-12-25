@@ -4,17 +4,17 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
 
-use glide_core::editor::LineEditor;
-use glide_core::motion::{self, Refusal, Swap, Tick};
-use glide_core::palette::{Palette, Touch, mix};
-use glide_core::path_list::PathList;
-use glide_core::placement::{self, Rect};
-use glide_core::priority::Priorities;
-use glide_core::reading::{self, Unit};
-use glide_core::settings::{FileSearch, Placement, Settings};
-use glide_core::shortcut::Shortcut;
-use glide_core::store::Store;
-use glide_core::{browse, calculator, commands, list};
+use findr_core::editor::LineEditor;
+use findr_core::motion::{self, Refusal, Swap, Tick};
+use findr_core::palette::{Palette, Touch, mix};
+use findr_core::path_list::PathList;
+use findr_core::placement::{self, Rect};
+use findr_core::priority::Priorities;
+use findr_core::reading::{self, Unit};
+use findr_core::settings::{FileSearch, Placement, Settings};
+use findr_core::shortcut::Shortcut;
+use findr_core::store::Store;
+use findr_core::{browse, calculator, commands, list};
 use serde::Deserialize;
 
 #[derive(Deserialize)]

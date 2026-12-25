@@ -1,8 +1,8 @@
 //! Draws the picture on the Window page: a screen, an Explorer window or a
 //! dialog in rough shapes, and on it the window at its place.
 
-use glide_core::placement::Rect;
-use glide_core::settings::Settings;
+use findr_core::placement::Rect;
+use findr_core::settings::Settings;
 
 use super::Fonts;
 use super::preview::{Grip, Preview, View};

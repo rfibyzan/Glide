@@ -1,4 +1,4 @@
-//! "Start Glide when Windows starts". It is kept where Windows reads it and not
+//! "Start Findr when Windows starts". It is kept where Windows reads it and not
 //! in the settings, so that the check mark always tells what will happen.
 
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
@@ -8,7 +8,7 @@ use windows::Win32::System::Registry::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 const KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
-const NAME: PCWSTR = w!("Glide");
+const NAME: PCWSTR = w!("Findr");
 
 pub(crate) fn is_on() -> bool {
     is_on_in(KEY)
@@ -59,7 +59,7 @@ mod tests {
     #[test]
     fn it_can_be_turned_on_and_off() {
         // Not the real key: that would start the test at every sign-in.
-        let key = w!(r"Software\Glide.Test");
+        let key = w!(r"Software\Findr.Test");
         assert!(set_in(key, false) && !is_on_in(key));
         assert!(set_in(key, true) && is_on_in(key));
         assert!(set_in(key, true) && is_on_in(key));

@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use glide_core::motion::{self, Swap};
+use findr_core::motion::{self, Swap};
 
 use crate::launcher::{COPIED, Launcher};
 use crate::theme;
@@ -68,7 +68,7 @@ impl Launcher {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use glide_core::settings::Settings;
+    use findr_core::settings::Settings;
     use windows::Win32::UI::WindowsAndMessaging::KillTimer;
 
     use super::*;

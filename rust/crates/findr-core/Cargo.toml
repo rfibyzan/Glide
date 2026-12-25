@@ -1,5 +1,5 @@
 [package]
-name = "glide-core"
+name = "findr-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,16 +1,16 @@
 //! The service on a real volume, into a folder of the test's own. It needs an
-//! elevated prompt: `cargo test -p glide-service -- --ignored`.
+//! elevated prompt: `cargo test -p findr-service -- --ignored`.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use glide_core::index::search;
-use glide_core::priority::Priorities;
-use glide_core::settings::FileSearch;
-use glide_service::log::Log;
-use glide_service::stop::Stop;
-use glide_service::{volume, worker};
+use findr_core::index::search;
+use findr_core::priority::Priorities;
+use findr_core::settings::FileSearch;
+use findr_service::log::Log;
+use findr_service::stop::Stop;
+use findr_service::{volume, worker};
 
 /// A folder for one test, and the volume its service follows. It is on the volume
 /// that holds the build, and not the temporary folder, which is a quiet one.

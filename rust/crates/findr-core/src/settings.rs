@@ -52,7 +52,7 @@ pub enum Theme {
 pub struct Hotkey {
     pub modifiers: Vec<String>,
     pub key: String,
-    /// Pressing it while Glide is open hides Glide.
+    /// Pressing it while Findr is open hides Findr.
     pub press_again_hides: bool,
     pub disable_in_full_screen: bool,
 }
@@ -132,7 +132,7 @@ pub struct Layout {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Placement {
-    /// Whether `x` and `y` count, instead of Glide's own spot for the window.
+    /// Whether `x` and `y` count, instead of Findr's own spot for the window.
     pub custom: bool,
     /// The spot as shares of the room around the window, so that it survives
     /// another resolution: 0 is the left or top edge, 1 the right or bottom.
@@ -157,7 +157,7 @@ impl Settings {
             Ok(bytes) => bytes,
             Err(error) => {
                 if error.kind() != ErrorKind::NotFound {
-                    eprintln!("Glide: error loading settings, using defaults: {error}");
+                    eprintln!("Findr: error loading settings, using defaults: {error}");
                 }
 
                 return Self::default();
@@ -165,12 +165,12 @@ impl Settings {
         };
 
         Self::parse(&String::from_utf8_lossy(&bytes)).unwrap_or_else(|error| {
-            eprintln!("Glide: settings are not valid JSON, using defaults: {error}");
+            eprintln!("Findr: settings are not valid JSON, using defaults: {error}");
             let mut kept = path.as_os_str().to_owned();
             kept.push(".bad");
 
             if let Err(error) = std::fs::copy(path, kept) {
-                eprintln!("Glide: could not keep a copy of the broken settings: {error}");
+                eprintln!("Findr: could not keep a copy of the broken settings: {error}");
             }
 
             Self::default()
@@ -185,7 +185,7 @@ impl Settings {
         if !path.exists()
             && let Err(error) = settings.save(path)
         {
-            eprintln!("Glide: error saving settings: {error}");
+            eprintln!("Findr: error saving settings: {error}");
         }
 
         settings
@@ -515,7 +515,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_is_created_and_a_failed_save_leaves_the_old_one() {
-        let folder = std::env::temp_dir().join(format!("glide-settings-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("findr-settings-{}", std::process::id()));
         let file = folder.join("settings.json");
 
         assert_eq!(Settings::load_or_create(&file), Settings::default());

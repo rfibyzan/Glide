@@ -1,9 +1,9 @@
 //! The ten pages, and the settings while they are being edited.
 
-use glide_core::list;
-use glide_core::placement::Rect;
-use glide_core::settings::{CustomCommand, Hotkey, SearchFilter, Settings, Theme, WebSearch};
-use glide_core::{commands, folders, text};
+use findr_core::list;
+use findr_core::placement::Rect;
+use findr_core::settings::{CustomCommand, Hotkey, SearchFilter, Settings, Theme, WebSearch};
+use findr_core::{commands, folders, text};
 
 use super::controls::{Click, Kind, Style, Table};
 use super::form::Form;
@@ -314,8 +314,8 @@ pub(super) fn fill(page: Page, form: &mut Form) {
 
 fn general(form: &mut Form) {
     form.title("General");
-    form.check("Start Glide when Windows starts", |draft| &mut draft.auto_start);
-    form.check("Show Glide in the notification area", |draft| &mut draft.settings.show_tray_icon);
+    form.check("Start Findr when Windows starts", |draft| &mut draft.auto_start);
+    form.check("Show Findr in the notification area", |draft| &mut draft.settings.show_tray_icon);
     form.check("Hide the search window when it loses focus", |draft| {
         &mut draft.settings.hide_when_losing_focus
     });
@@ -431,11 +431,11 @@ fn window(form: &mut Form) {
     form.put(Rect { right: strip.left + scale(210), ..strip }, last_move);
     form.put(
         Rect { left: strip.left + scale(222), ..strip },
-        Kind::Label(Style::SmallLine, "Drag or Alt+arrows: moved until Glide closes.".to_owned()),
+        Kind::Label(Style::SmallLine, "Drag or Alt+arrows: moved until Findr closes.".to_owned()),
     );
 }
 
-fn last_move(mode: Mode) -> Option<glide_core::settings::Placement> {
+fn last_move(mode: Mode) -> Option<findr_core::settings::Placement> {
     let mut last = None;
     launcher::with(|launcher| last = launcher.last_move(mode));
     last
@@ -444,7 +444,7 @@ fn last_move(mode: Mode) -> Option<glide_core::settings::Placement> {
 fn hotkey(form: &mut Form) {
     form.title("Hotkey");
     form.shortcut(
-        "Show Glide",
+        "Show Findr",
         |draft| draft.settings.hotkey.name(),
         |draft, shortcut| draft.settings.hotkey.set(shortcut),
     );
@@ -454,8 +454,8 @@ fn hotkey(form: &mut Form) {
         (hotkey.modifiers, hotkey.key) = (modifiers, key);
     });
     form.choice(
-        "Pressing it while Glide is open",
-        &["Hides Glide", "Keeps Glide open"],
+        "Pressing it while Findr is open",
+        &["Hides Findr", "Keeps Findr open"],
         |draft| usize::from(!draft.settings.hotkey.press_again_hides),
         |draft, choice| draft.settings.hotkey.press_again_hides = choice == 0,
     );
@@ -584,12 +584,12 @@ fn integration(form: &mut Form) {
     form.check("Quick Switch to the folder open in Explorer (shortcut on the Hotkey page)", |draft| {
         &mut draft.settings.integration.enable_quick_switch
     });
-    form.note("Glide drives Explorer and dialogs from outside; nothing is loaded into other programs.");
+    form.note("Findr drives Explorer and dialogs from outside; nothing is loaded into other programs.");
 }
 
 fn about(form: &mut Form) {
     let (used, private) = shell::memory_in_use();
-    form.title("Glide");
+    form.title("Findr");
     form.note(format!(
         "Version {}. A file search launcher in one small native process.",
         env!("CARGO_PKG_VERSION")

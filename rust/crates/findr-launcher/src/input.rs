@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::path::Path;
 
-use glide_core::list;
+use findr_core::list;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_A,
     VK_APPS, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2, VK_HOME, VK_LEFT,
@@ -120,7 +120,7 @@ impl Launcher {
     }
 
     /// Changes the caret or the selection, but not the text.
-    pub(crate) fn edit(&self, change: impl FnOnce(&mut glide_core::editor::LineEditor)) {
+    pub(crate) fn edit(&self, change: impl FnOnce(&mut findr_core::editor::LineEditor)) {
         change(&mut self.editor.borrow_mut());
         self.is_on_row.set(false);
         self.redraw();

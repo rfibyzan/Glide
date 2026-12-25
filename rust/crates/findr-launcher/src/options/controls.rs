@@ -1,10 +1,10 @@
 //! What a page is made of. Each control draws itself and answers a click.
 
-use glide_core::motion::Tick;
-use glide_core::palette::{Touch, mix};
-use glide_core::placement::Rect;
-use glide_core::settings::Theme as Choice;
-use glide_core::{list, motion, shortcut::Shortcut};
+use findr_core::motion::Tick;
+use findr_core::palette::{Touch, mix};
+use findr_core::placement::Rect;
+use findr_core::settings::Theme as Choice;
+use findr_core::{list, motion, shortcut::Shortcut};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::WindowsAndMessaging::{

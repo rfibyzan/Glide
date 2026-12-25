@@ -5,8 +5,8 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-const NAME: &str = "GlideIndex";
-const DISPLAY_NAME: &str = "Glide Index";
+const NAME: &str = "FindrIndex";
+const DISPLAY_NAME: &str = "Findr Index";
 
 const ALREADY_EXISTS: i32 = 1073;
 const NOT_RUNNING: i32 = 1062;

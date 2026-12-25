@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
 
-use glide_core::index::search;
-use glide_core::intent::{self, Intent, Kind};
-use glide_core::priority::Priorities;
-use glide_core::scorer::SearchResult;
-use glide_core::settings::{FileSearch, Settings};
-use glide_core::{matcher, query, recent, text};
+use findr_core::index::search;
+use findr_core::intent::{self, Intent, Kind};
+use findr_core::priority::Priorities;
+use findr_core::scorer::SearchResult;
+use findr_core::settings::{FileSearch, Settings};
+use findr_core::{matcher, query, recent, text};
 use serde::Deserialize;
 
 #[derive(Deserialize)]

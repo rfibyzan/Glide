@@ -1,7 +1,7 @@
 //! The open and save dialogs of other programs, driven from outside through
 //! their windows: a path is typed into the name box and confirmed.
 
-use glide_core::placement::Rect;
+use findr_core::placement::Rect;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetClassNameW, GetDlgItem, GetParent, GetWindowRect, GetWindowTextW, IDOK,
@@ -108,7 +108,7 @@ impl NameToRestore {
     }
 }
 
-/// Every dialog on screen, whether Glide takes it for a file dialog, and the
+/// Every dialog on screen, whether Findr takes it for a file dialog, and the
 /// classes of the windows in it.
 pub(crate) fn describe_all() -> String {
     let mut text = String::new();

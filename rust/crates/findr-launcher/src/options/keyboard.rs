@@ -4,8 +4,8 @@
 use std::iter::once;
 use std::ops::Range;
 
-use glide_core::list;
-use glide_core::placement::Rect;
+use findr_core::list;
+use findr_core::placement::Rect;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Controls::{EM_GETSEL, EM_SCROLLCARET, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -446,8 +446,8 @@ impl Options {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use glide_core::placement::Rect;
-    use glide_core::settings::{Settings, Theme};
+    use findr_core::placement::Rect;
+    use findr_core::settings::{Settings, Theme};
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::UI::Accessibility::UiaRootObjectId;
     use windows::Win32::UI::Controls::EM_GETSEL;
@@ -525,8 +525,8 @@ pub(super) mod tests {
             (
                 Page::General,
                 &[
-                    "Start Glide when Windows starts",
-                    "Show Glide in the notification area",
+                    "Start Findr when Windows starts",
+                    "Show Findr in the notification area",
                     "Hide the search window when it loses focus",
                     "Program",
                     "Arguments",
@@ -537,9 +537,9 @@ pub(super) mod tests {
             (
                 Page::Hotkey,
                 &[
-                    "Show Glide",
+                    "Show Findr",
                     "Reset to default",
-                    "Pressing it while Glide is open",
+                    "Pressing it while Findr is open",
                     "Ignore the hotkey while a full-screen app is in front",
                     "Jump a dialog to the Explorer folder",
                 ],
@@ -658,7 +658,7 @@ pub(super) mod tests {
     fn space_and_enter_press_what_has_the_keyboard() {
         let options = open(Settings::default(), 96);
         let is_on = || options.draft.borrow().settings.show_tray_icon;
-        go(&options, Page::General, "Show Glide in the notification area");
+        go(&options, Page::General, "Show Findr in the notification area");
         assert!(press(&options, VK_SPACE, PLAIN) && !is_on());
         assert!(press(&options, VK_SPACE, PLAIN) && is_on());
 
@@ -670,12 +670,12 @@ pub(super) mod tests {
 
         // A menu that a test opens picks what comes next.
         let hides = || options.draft.borrow().settings.hotkey.press_again_hides;
-        go(&options, Page::Hotkey, "Pressing it while Glide is open");
+        go(&options, Page::Hotkey, "Pressing it while Findr is open");
         assert!(press(&options, VK_SPACE, PLAIN) && !hides());
         assert!(press(&options, VK_RETURN, PLAIN) && hides());
 
         for key in [VK_SPACE, VK_RETURN] {
-            go(&options, Page::Hotkey, "Show Glide");
+            go(&options, Page::Hotkey, "Show Findr");
             press(&options, key, PLAIN);
             assert!(options.recording.get().is_some());
             assert_eq!(options.recording.take(), options.focused());
@@ -704,7 +704,7 @@ pub(super) mod tests {
     #[test]
     fn enter_is_ok_and_escape_is_cancel() {
         let stops = [
-            (Page::General, "Show Glide in the notification area"),
+            (Page::General, "Show Findr in the notification area"),
             (Page::General, "Program"),
             (Page::Appearance, "Use the Windows setting"),
             (Page::Appearance, GLASS),
@@ -774,10 +774,10 @@ pub(super) mod tests {
         }
 
         let hides = || options.draft.borrow().settings.hotkey.press_again_hides;
-        go(&options, Page::Hotkey, "Pressing it while Glide is open");
+        go(&options, Page::Hotkey, "Pressing it while Findr is open");
         assert!(press(&options, VK_UP, PLAIN) && hides());
         assert!(press(&options, VK_DOWN, PLAIN) && !hides());
-        assert_eq!(name(&options), "Pressing it while Glide is open");
+        assert_eq!(name(&options), "Pressing it while Findr is open");
         options.close();
     }
 
@@ -889,7 +889,7 @@ pub(super) mod tests {
 
         // The key that asked for a shortcut is not that shortcut.
         const REPEAT: LPARAM = LPARAM(1 << 30);
-        go(&options, Page::Hotkey, "Show Glide");
+        go(&options, Page::Hotkey, "Show Findr");
         press(&options, VK_SPACE, PLAIN);
         options.handle(WM_KEYDOWN, WPARAM(VK_SPACE.0.into()), REPEAT);
         assert!(options.recording.get().is_some() && options.status.borrow().is_none());
@@ -1055,7 +1055,7 @@ pub(super) mod tests {
         assert_eq!(name(&options), "OK");
 
         // While it waits for a shortcut, every key is one.
-        go(&options, Page::Hotkey, "Show Glide");
+        go(&options, Page::Hotkey, "Show Findr");
         assert!(key(options.window, WM_KEYDOWN, VK_SPACE));
         assert!(!key(options.window, WM_KEYDOWN, VK_TAB));
         options.recording.take();

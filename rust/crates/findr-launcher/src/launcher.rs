@@ -10,13 +10,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
-use glide_core::editor::LineEditor;
-use glide_core::folders;
-use glide_core::path_list::PathList;
-use glide_core::placement::Rect;
-use glide_core::priority::Priorities;
-use glide_core::settings::{MOST_ROWS, Settings};
-use glide_core::shortcut::Shortcut;
+use findr_core::editor::LineEditor;
+use findr_core::folders;
+use findr_core::path_list::PathList;
+use findr_core::placement::Rect;
+use findr_core::priority::Priorities;
+use findr_core::settings::{MOST_ROWS, Settings};
+use findr_core::shortcut::Shortcut;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
@@ -56,9 +56,9 @@ use crate::theme::{self, Fonts, Theme};
 use crate::tray::Tray;
 use crate::{Start, log, options, shell};
 
-pub(crate) const CLASS: PCWSTR = w!("Glide.SearchWindow");
+pub(crate) const CLASS: PCWSTR = w!("Findr.SearchWindow");
 
-// The first two also come from a second Glide, of either version.
+// The first two also come from a second Findr, of either version.
 pub(crate) const WM_SHOW: u32 = WM_APP + 1;
 pub(crate) const WM_SHOW_SETTINGS: u32 = WM_APP + 3;
 /// A search or a scan has something in the channel.
@@ -210,7 +210,7 @@ fn create_window() -> windows::core::Result<HWND> {
 
         // A tool window has no button in the taskbar and is not in Alt+Tab.
         let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
-        CreateWindowExW(style, CLASS, w!("Glide"), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance), None)
+        CreateWindowExW(style, CLASS, w!("Findr"), WS_POPUP, 0, 0, 100, 100, None, None, Some(instance), None)
     }
 }
 
@@ -684,7 +684,7 @@ impl Launcher {
         let name = wanted.map_or_else(|| settings.hotkey.name(), |wanted| wanted.to_string());
         self.set_notice(match self.hotkey.get() {
             Some(live) => format!(
-                "{name} is taken by another application. Glide listens on {live} for now; \
+                "{name} is taken by another application. Findr listens on {live} for now; \
                  pick another shortcut in Options, Hotkey."
             ),
             None => {
@@ -1017,7 +1017,7 @@ impl Launcher {
     }
 
     /// Quick Switch: takes the dialog in front to the folder of the last
-    /// Explorer window. Without one, Glide opens with recent folders.
+    /// Explorer window. Without one, Findr opens with recent folders.
     fn switch_dialog(&self) {
         // SAFETY: it only returns a handle.
         let dialog = FileDialog::of(unsafe { GetForegroundWindow() });
@@ -1055,7 +1055,7 @@ impl Launcher {
 }
 
 /// What is wrong with a shortcut that Windows did not give. Without the one
-/// before it, Glide has none.
+/// before it, Findr has none.
 pub(crate) fn taken(wanted: Shortcut, was_restored: bool) -> String {
     if was_restored {
         format!("{wanted} is already used by another application.")
@@ -1070,8 +1070,8 @@ fn saved_at(file: &std::path::Path) -> Option<SystemTime> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use glide_core::settings::{DEFAULT_LAUNCHER_WIDTH, Placement};
-    use glide_core::store::Store;
+    use findr_core::settings::{DEFAULT_LAUNCHER_WIDTH, Placement};
+    use findr_core::store::Store;
     use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE;
 

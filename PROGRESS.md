@@ -1,4 +1,4 @@
-# Glide: Progress Handoff
+# Findr: Progress Handoff
 
 Snapshot taken 2026-10-30, after v0.5.0.
 
@@ -15,6 +15,19 @@ on this machine: Listary 6.3.5.94 idles at 426 MB working set, 389 MB of it in a
 WPF UI process.
 
 ---
+
+## Findr, and no longer Glide
+
+Design: `docs/superpowers/specs/2026-12-26-findr-design.md`. From v0.9.0 on the program is called
+Findr, `findr.exe`, with the service `FindrIndex` and folders of its own. The notes below this
+section were written before that and say Glide, `glide-rs` and `glide-core` for the same things.
+
+- The old name is left in two places that nobody sees: the marks `GLIDX002` and `glide-delta 2` in
+  the index files, and test data. `tests/name.rs` looks through the built program for it.
+- There is no code for moving from Glide, because no version of it was ever published with a
+  download. The README says which files to copy.
+- The logo, an F of three slanted rows, is drawn by `scripts\draw-icon.ps1`, in greys only. The rows
+  sit on whole pixels in small sizes.
 
 ## Glass
 

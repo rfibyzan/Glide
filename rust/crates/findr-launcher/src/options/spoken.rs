@@ -2,9 +2,9 @@
 
 use std::cell::RefMut;
 
-use glide_core::access::{Id, Part, Role, SayKind, Saying, State, Tree, WINDOW};
-use glide_core::list;
-use glide_core::placement::Rect;
+use findr_core::access::{Id, Part, Role, SayKind, Saying, State, Tree, WINDOW};
+use findr_core::list;
+use findr_core::placement::Rect;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
@@ -262,7 +262,7 @@ impl Options {
         // There are none before the first page is ready.
         let on_page = controls.len().saturating_sub(FOOTER_BUTTONS);
 
-        let whole = Part::new(WINDOW, WINDOW, Role::Window, "Glide Options", Rect::at(0, 0, width, height));
+        let whole = Part::new(WINDOW, WINDOW, Role::Window, "Findr Options", Rect::at(0, 0, width, height));
         let names = Rect { left: 0, top: title, right: sidebar, bottom: height };
         let mut parts = vec![whole, Part::new(PAGE_LIST, WINDOW, Role::Tab, "Pages", names)];
 
@@ -461,8 +461,8 @@ mod tests {
     use std::collections::HashSet;
     use std::rc::Rc;
 
-    use glide_core::access::{Change, Part, Role, State, WINDOW, changes};
-    use glide_core::settings::{Settings, Theme};
+    use findr_core::access::{Change, Part, Role, State, WINDOW, changes};
+    use findr_core::settings::{Settings, Theme};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -547,7 +547,7 @@ mod tests {
         // The window is there a little before its first page.
         let options = open(Settings::default(), 96);
         let tree = options.describe();
-        assert_eq!(names(&tree)[..2], [(Role::Window, "Glide Options"), (Role::Tab, "Pages")]);
+        assert_eq!(names(&tree)[..2], [(Role::Window, "Findr Options"), (Role::Tab, "Pages")]);
         assert_eq!(tree.parts.iter().filter(|part| part.role == Role::Button).count(), 2);
         assert!(!options.act([FOOTER_BUTTON, 1, 0], Act::Press));
 
@@ -609,14 +609,14 @@ mod tests {
         let tree = options.tree(true);
         assert_eq!(
             names(&tree)[..3],
-            [(Role::Window, "Glide Options"), (Role::Tab, "Pages"), (Role::TabItem, "General")]
+            [(Role::Window, "Findr Options"), (Role::Tab, "Pages"), (Role::TabItem, "General")]
         );
         assert_eq!(
             names(&tree)[12..15],
             [
                 (Role::Group, "General"),
-                (Role::CheckBox, "Start Glide when Windows starts"),
-                (Role::CheckBox, "Show Glide in the notification area")
+                (Role::CheckBox, "Start Findr when Windows starts"),
+                (Role::CheckBox, "Show Findr in the notification area")
             ]
         );
         let end = tree.parts.len() - 5;
@@ -655,20 +655,20 @@ mod tests {
     #[test]
     fn check_boxes_choices_and_themes_say_what_they_are_set_to() {
         let options = opened(Page::General);
-        go(&options, Page::General, "Show Glide in the notification area");
-        let tray = || part(&options, Role::CheckBox, "Show Glide in the notification area");
+        go(&options, Page::General, "Show Findr in the notification area");
+        let tray = || part(&options, Role::CheckBox, "Show Findr in the notification area");
         assert_eq!(tray().state, State::On(true));
         assert_eq!(
             told(&options, || press(&options, VK_SPACE, PLAIN)),
-            ["Show Glide in the notification area false"]
+            ["Show Findr in the notification area false"]
         );
 
-        go(&options, Page::Hotkey, "Pressing it while Glide is open");
-        let choice = part(&options, Role::ComboBox, "Pressing it while Glide is open");
-        assert_eq!((choice.state, choice.takes_press), (State::Value("Hides Glide".into()), true));
+        go(&options, Page::Hotkey, "Pressing it while Findr is open");
+        let choice = part(&options, Role::ComboBox, "Pressing it while Findr is open");
+        assert_eq!((choice.state, choice.takes_press), (State::Value("Hides Findr".into()), true));
         assert_eq!(
             told(&options, || press(&options, VK_DOWN, PLAIN)),
-            ["Pressing it while Glide is open = Keeps Glide open"]
+            ["Pressing it while Findr is open = Keeps Findr open"]
         );
 
         options.draft.borrow_mut().settings.theme = Theme::Light;
@@ -684,8 +684,8 @@ mod tests {
     #[test]
     fn a_shortcut_is_told_when_it_changes() {
         let options = opened(Page::Hotkey);
-        go(&options, Page::Hotkey, "Show Glide");
-        assert_eq!(part(&options, Role::Button, "Show Glide, Ctrl+Shift+Alt+/").place, None);
+        go(&options, Page::Hotkey, "Show Findr");
+        assert_eq!(part(&options, Role::Button, "Show Findr, Ctrl+Shift+Alt+/").place, None);
         let waits = told(&options, || press(&options, VK_RETURN, PLAIN));
         assert_eq!(waits, ["Press the new shortcut. Esc cancels."]);
 
@@ -783,7 +783,7 @@ mod tests {
     #[test]
     fn a_reader_can_do_what_a_click_does() {
         let options = opened(Page::General);
-        let tray = part(&options, Role::CheckBox, "Show Glide in the notification area").id;
+        let tray = part(&options, Role::CheckBox, "Show Findr in the notification area").id;
         assert!(options.act(tray, Act::Switch));
         assert!(!options.draft.borrow().settings.show_tray_icon);
         assert_eq!(options.tree(true).focus, Some(tray));
@@ -804,11 +804,11 @@ mod tests {
 
         // The menu picks the next one in a test.
         draw_page(&options, Page::Hotkey);
-        let choice = part(&options, Role::ComboBox, "Pressing it while Glide is open");
+        let choice = part(&options, Role::ComboBox, "Pressing it while Findr is open");
         assert!(options.act(choice.id, Act::Press));
         assert_eq!(
             options.tree(true).find(choice.id).unwrap().state,
-            State::Value("Keeps Glide open".into())
+            State::Value("Keeps Findr open".into())
         );
 
         draw_page(&options, Page::WebSearch);

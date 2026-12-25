@@ -1,5 +1,5 @@
 [package]
-name = "glide-service"
+name = "findr-service"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,7 +7,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-glide-core = { path = "../glide-core" }
+findr-core = { path = "../findr-core" }
 
 [dependencies.windows]
 workspace = true

@@ -96,7 +96,7 @@ mod tests {
 
     #[test]
     fn hidden_files_and_a_cancelled_listing() {
-        let folder = std::env::temp_dir().join(format!("glide-browse-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("findr-browse-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
 
         for number in 0..300 {

@@ -1,4 +1,4 @@
-//! Glide in one executable: the launcher, the index service, and commands for a
+//! Findr in one executable: the launcher, the index service, and commands for a
 //! terminal.
 #![windows_subsystem = "windows"]
 
@@ -7,19 +7,19 @@ use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use glide_core::index::{file, search};
-use glide_core::path_list::PathList;
-use glide_core::priority::Priorities;
-use glide_core::settings::{FileSearch, Settings};
-use glide_core::{folders, intent, recent};
+use findr_core::index::{file, search};
+use findr_core::path_list::PathList;
+use findr_core::priority::Priorities;
+use findr_core::settings::{FileSearch, Settings};
+use findr_core::{folders, intent, recent};
 use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 
 const USAGE: &str = "\
-glide-rs --search <query>        search the installed indexes as the window does
-glide-rs --index-info <index>
-glide-rs --index-bench <index file or folder> [--query <text>] [--iterations <n>] [--warmup <n>] [--repeats <n>] [--budget-ms <n>]
-glide-rs --explorer-tabs         the folders open in Explorer, as Glide sees them
-glide-rs --dialog-probe          the dialogs on screen, and which of them Glide can use";
+findr --search <query>        search the installed indexes as the window does
+findr --index-info <index>
+findr --index-bench <index file or folder> [--query <text>] [--iterations <n>] [--warmup <n>] [--repeats <n>] [--budget-ms <n>]
+findr --explorer-tabs         the folders open in Explorer, as Findr sees them
+findr --dialog-probe          the dialogs on screen, and which of them Findr can use";
 
 /// What prints something, besides the commands for the service.
 const PRINTING: [&str; 8] =
@@ -39,7 +39,7 @@ fn main() -> ExitCode {
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
     }
 
-    if let Some(code) = glide_service::run(&args.0) {
+    if let Some(code) = findr_service::run(&args.0) {
         return code;
     }
 
@@ -50,16 +50,16 @@ fn main() -> ExitCode {
     } else if let Some(index) = args.value("--index-bench") {
         run_bench(Path::new(index), &args)
     } else if args.has("--explorer-tabs") {
-        print!("{}", glide_launcher::explorer_tabs());
+        print!("{}", findr_launcher::explorer_tabs());
         Ok(ExitCode::SUCCESS)
     } else if args.has("--dialog-probe") {
-        print!("{}", glide_launcher::dialogs());
+        print!("{}", findr_launcher::dialogs());
         Ok(ExitCode::SUCCESS)
     } else if ["--help", "-h", "/?"].iter().any(|name| args.has(name)) {
-        println!("{}\n\n{USAGE}\n\n{}", glide_launcher::USAGE, glide_service::USAGE);
+        println!("{}\n\n{USAGE}\n\n{}", findr_launcher::USAGE, findr_service::USAGE);
         Ok(ExitCode::SUCCESS)
     } else {
-        glide_launcher::run(&args.0).map(|()| ExitCode::SUCCESS)
+        findr_launcher::run(&args.0).map(|()| ExitCode::SUCCESS)
     };
 
     outcome.unwrap_or_else(|error| {
@@ -132,7 +132,7 @@ fn run_bench(path: &Path, args: &Args) -> Result<ExitCode> {
         return Err(format!("no index files at {}", path.display()).into());
     }
 
-    let query = args.value("--query").unwrap_or("glide");
+    let query = args.value("--query").unwrap_or("findr");
     let iterations: usize = args.number("--iterations", 50)?;
     let warmup: usize = args.number("--warmup", 5)?;
     let repeats: usize = args.number("--repeats", 1)?;

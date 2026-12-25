@@ -25,10 +25,10 @@ mod tray;
 
 use std::path::PathBuf;
 
-use glide_core::index::file;
-use glide_core::settings::{Settings, Theme};
-use glide_core::store::Store;
-use glide_core::{folders, shortcut::Shortcut};
+use findr_core::index::file;
+use findr_core::settings::{Settings, Theme};
+use findr_core::store::Store;
+use findr_core::{folders, shortcut::Shortcut};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Threading::CreateMutexW;
@@ -42,8 +42,8 @@ pub const USAGE: &str = "\
 Without a command, starts the launcher, or opens the settings of the one that runs:
   --show                open the window at once
   --settings            open the settings at once
-  --theme dark|light    use this theme until Glide is closed
-  --hotkey <shortcut>   use this shortcut, such as Ctrl+Alt+Space, until Glide is closed
+  --theme dark|light    use this theme until Findr is closed
+  --hotkey <shortcut>   use this shortcut, such as Ctrl+Alt+Space, until Findr is closed
   --index <path>        search this index file, or those in this folder
   --no-index            search the user's folder instead of an index
   --scan <folder>       search this folder instead of an index
@@ -73,8 +73,8 @@ pub(crate) struct Start {
     pub(crate) show_settings: bool,
 }
 
-/// Runs until the user exits. Returns at once when a launcher already runs, an
-/// old one in C# too: they share a mutex, a window class and the messages.
+/// Runs until the user exits. Returns at once when a launcher already runs: that
+/// one is told to show itself.
 pub fn run(args: &[String]) -> Result<()> {
     let has = |name: &str| args.iter().any(|arg| arg == name);
     let value = |name: &str| {
@@ -84,7 +84,7 @@ pub fn run(args: &[String]) -> Result<()> {
 
     // SAFETY: the mutex is kept, by never closing it, until the process ends.
     let is_first = unsafe {
-        CreateMutexW(None, true, w!(r"Local\Glide.Singleton"))?;
+        CreateMutexW(None, true, w!(r"Local\Findr.Singleton"))?;
         GetLastError() != ERROR_ALREADY_EXISTS
     };
 
@@ -169,7 +169,7 @@ pub fn explorer_tabs() -> String {
     text
 }
 
-/// The dialogs on screen, and which of them Glide takes for file dialogs.
+/// The dialogs on screen, and which of them Findr takes for file dialogs.
 pub fn dialogs() -> String {
     dialog::describe_all()
 }

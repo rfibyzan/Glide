@@ -1,7 +1,7 @@
 //! Which colors the windows have, the brushes made of them, and the fonts.
 
-use glide_core::palette::Palette;
-use glide_core::settings::{Settings, Theme as Choice};
+use findr_core::palette::Palette;
+use findr_core::settings::{Settings, Theme as Choice};
 use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
 use windows::Win32::Graphics::Dwm::{
@@ -226,7 +226,7 @@ mod tests {
     use super::*;
     use crate::gdi::tests::{is_grey, pixels};
     use crate::gdi::{Canvas, Fit};
-    use glide_core::placement::Rect;
+    use findr_core::placement::Rect;
     use windows::Win32::Graphics::Gdi::{SetBkMode, TRANSPARENT};
 
     /// Without the colors of ClearType, a sign is still about as strong as

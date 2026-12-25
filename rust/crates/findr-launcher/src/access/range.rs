@@ -8,9 +8,9 @@ use std::cmp::Ordering;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use glide_core::access::Id;
-use glide_core::reading::{self, Unit};
-use glide_core::text;
+use findr_core::access::Id;
+use findr_core::reading::{self, Unit};
+use findr_core::text;
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::System::Com::SAFEARRAY;
 use windows::Win32::System::Ole::{SafeArrayCreateVector, SafeArrayPutElement};

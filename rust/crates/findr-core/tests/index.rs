@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use std::slice;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use glide_core::constraints::Constraints;
-use glide_core::index::file::{ASCII_PATH_FLAG, DIRECTORY_FLAG, HEADER_SIZE, VERSION, resolve};
-use glide_core::index::search::{SCAN_CHUNK_BYTES, SearchError, count, covers_scope, search};
-use glide_core::priority::Priorities;
-use glide_core::scorer::{SearchResult, Terms};
-use glide_core::settings::FileSearch;
-use glide_core::text;
+use findr_core::constraints::Constraints;
+use findr_core::index::file::{ASCII_PATH_FLAG, DIRECTORY_FLAG, HEADER_SIZE, VERSION, resolve};
+use findr_core::index::search::{SCAN_CHUNK_BYTES, SearchError, count, covers_scope, search};
+use findr_core::priority::Priorities;
+use findr_core::scorer::{SearchResult, Terms};
+use findr_core::settings::FileSearch;
+use findr_core::text;
 
 /// A folder of its own for each test, removed at the end.
 struct Folder(PathBuf);
@@ -20,7 +20,7 @@ struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let name = format!("glide-core-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let name = format!("findr-core-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let path = std::env::temp_dir().join(name);
         std::fs::create_dir(&path).unwrap();
         Self(path)

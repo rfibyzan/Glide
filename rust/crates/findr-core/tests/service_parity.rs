@@ -5,10 +5,10 @@ use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use glide_core::index::builder::{self, Block};
-use glide_core::index::changes::Recorder;
-use glide_core::index::quiet::ChangeFilter;
-use glide_core::index::usn::Record;
+use findr_core::index::builder::{self, Block};
+use findr_core::index::changes::Recorder;
+use findr_core::index::quiet::ChangeFilter;
+use findr_core::index::usn::Record;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -33,7 +33,7 @@ fn cases<T: serde::de::DeserializeOwned>(name: &str) -> T {
 fn the_same_records_make_the_same_index() {
     let records = std::fs::read(shared("records.bin")).unwrap();
     let expected = std::fs::read(shared("index.gidx")).unwrap();
-    let index = std::env::temp_dir().join(format!("glide-service-parity-{}.gidx", std::process::id()));
+    let index = std::env::temp_dir().join(format!("findr-service-parity-{}.gidx", std::process::id()));
 
     let mut read = |visit: Block| -> io::Result<()> {
         let mut rest = records.as_slice();
@@ -101,7 +101,7 @@ struct JournalRecord {
 fn the_same_changes_make_the_same_delta() {
     let mut elements: Vec<serde_json::Value> = cases("changes.json");
     let volume: Volume = serde_json::from_value(elements.remove(0)).unwrap();
-    let file = std::env::temp_dir().join(format!("glide-service-parity-{}.delta", std::process::id()));
+    let file = std::env::temp_dir().join(format!("findr-service-parity-{}.delta", std::process::id()));
     let mut filter = ChangeFilter::new(volume.quiet.clone());
     let mut recorder = Recorder::default();
 

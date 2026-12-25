@@ -1,8 +1,8 @@
 //! The window as a sheet of glass. Windows blurs what is behind it, and each
 //! pixel of the window says how much of that shows through.
 
-use glide_core::palette::Palette;
-use glide_core::placement::Rect;
+use findr_core::palette::Palette;
+use findr_core::placement::Rect;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_TRANSITIONS_FORCEDISABLED,
@@ -226,7 +226,7 @@ pub(crate) fn answer(window: HWND, message: u32, lparam: LPARAM) -> Option<LRESU
 
 #[cfg(test)]
 mod tests {
-    use glide_core::settings::{Settings, Theme};
+    use findr_core::settings::{Settings, Theme};
     use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
     use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, ICONINFO};
 
@@ -363,7 +363,7 @@ mod tests {
             it.apply_theme();
             assert_eq!(it.glass.borrow().is_some(), is_possible && glass);
 
-            // Windows' switch goes the other way while Glide runs.
+            // Windows' switch goes the other way while Findr runs.
             IS_POSSIBLE.set(Some(!is_possible));
             it.apply_theme();
             assert_eq!(it.glass.borrow().is_some(), !is_possible && glass);

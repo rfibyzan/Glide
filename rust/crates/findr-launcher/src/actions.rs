@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use glide_core::commands;
+use findr_core::commands;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, DestroyWindow, MF_CHECKED, MF_SEPARATOR, MF_STRING,
@@ -133,7 +133,7 @@ impl Launcher {
         true
     }
 
-    /// Enters a path in the dialog Glide was opened over.
+    /// Enters a path in the dialog Findr was opened over.
     fn give_to_dialog(&self, path: &str) -> bool {
         if !self.settings().integration.enable_file_dialog_integration {
             return false;
@@ -263,7 +263,7 @@ impl Launcher {
 
     pub(crate) fn show_tray_menu(&self) {
         let items = [
-            Item::Do(Action::Show, "Open Glide"),
+            Item::Do(Action::Show, "Open Findr"),
             Item::Do(Action::Settings, "Options"),
             Item::Line,
             Item::Do(Action::Exit, "Exit"),

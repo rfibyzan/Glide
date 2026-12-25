@@ -3,8 +3,8 @@
 use crate::{query, text};
 
 /// Targets the launcher handles itself. Windows opens all others.
-pub const SETTINGS: &str = "glide:settings";
-pub const EXIT: &str = "glide:exit";
+pub const SETTINGS: &str = "findr:settings";
+pub const EXIT: &str = "findr:exit";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Command {
@@ -23,8 +23,8 @@ pub fn built_in() -> Vec<Command> {
     };
 
     vec![
-        command("Glide Options", SETTINGS, &["settings", "preferences", "config"]),
-        command("Exit Glide", EXIT, &["quit", "close"]),
+        command("Findr Options", SETTINGS, &["settings", "preferences", "config"]),
+        command("Exit Findr", EXIT, &["quit", "close"]),
         command("Recycle Bin", "shell:RecycleBinFolder", &["trash"]),
         command("Windows Settings", "ms-settings:", &["system", "preferences"]),
         command("Control Panel", "control.exe", &[]),
