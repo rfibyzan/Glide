@@ -3,7 +3,6 @@
 //! `Glide.Core` that must give the same answers; `tests/Glide.Parity` holds it
 //! to that.
 
-pub mod accent;
 pub mod access;
 pub mod browse;
 pub mod calculator;
@@ -18,6 +17,7 @@ mod json;
 pub mod list;
 pub mod matcher;
 pub mod motion;
+pub mod palette;
 pub mod path_list;
 pub mod placement;
 pub mod priority;

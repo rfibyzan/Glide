@@ -113,10 +113,6 @@ impl<'a> Form<'a> {
         self.put(area, Kind::Theme(text, theme));
     }
 
-    pub(super) fn accents(&mut self) {
-        self.add(self.scale(44), Kind::Accents);
-    }
-
     pub(super) fn choice(
         &mut self,
         label: &'static str,

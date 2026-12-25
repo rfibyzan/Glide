@@ -10,28 +10,31 @@ use crate::gdi::{Brush, Canvas, Fit, units};
 use crate::layout::Mode;
 use crate::theme::Theme;
 
-const GUIDE: u32 = 0xF472B6;
+// How light the icons in a list are.
+const FOLDER: u32 = 0xC2C2C2;
+const SHEET: u32 = 0xA3A3A3;
+const OTHER: u32 = 0x8B8B8B;
 
-/// The colors and line lengths of the files in a list.
+/// The icons and line lengths of the files in a list.
 const FILES: [(u32, i32); 12] = [
-    (0xF2C14E, 260),
-    (0xF2C14E, 200),
-    (0x7FA7E8, 320),
-    (0x7FA7E8, 240),
-    (0xE57373, 180),
-    (0x7FA7E8, 290),
-    (0xF2C14E, 220),
-    (0x7FA7E8, 300),
-    (0x7FA7E8, 170),
-    (0xE57373, 250),
-    (0x7FA7E8, 280),
-    (0xF2C14E, 210),
+    (FOLDER, 260),
+    (FOLDER, 200),
+    (SHEET, 320),
+    (SHEET, 240),
+    (OTHER, 180),
+    (SHEET, 290),
+    (FOLDER, 220),
+    (SHEET, 300),
+    (SHEET, 170),
+    (OTHER, 250),
+    (SHEET, 280),
+    (FOLDER, 210),
 ];
 
 /// How much of the window the name in each of its rows takes.
 const NAMES: [f64; 9] = [0.55, 0.42, 0.62, 0.38, 0.5, 0.46, 0.58, 0.4, 0.52];
 
-/// The colors of Windows' own windows.
+/// The colors of Windows' own windows, as greys.
 struct Colors {
     window: u32,
     title: u32,
@@ -43,7 +46,7 @@ struct Colors {
 const DARK: Colors =
     Colors { window: 0x1C1C1C, title: 0x2B2B2B, pane: 0x242424, line: 0x4A4A4A, field: 0x333333 };
 const LIGHT: Colors =
-    Colors { window: 0xFAFAFA, title: 0xE6EAF0, pane: 0xF1F1F1, line: 0xC4C4C4, field: 0xE6E6E6 };
+    Colors { window: 0xFAFAFA, title: 0xE9E9E9, pane: 0xF1F1F1, line: 0xC4C4C4, field: 0xE6E6E6 };
 
 struct Artist<'a> {
     preview: &'a Preview,
@@ -63,8 +66,8 @@ pub(crate) fn draw(
 ) {
     let it = Artist { preview, view: preview.view(settings), canvas, theme };
     let inside = preview.frame.inset(it.scale(1));
-    canvas.rounded(preview.frame, it.scale(8), &theme.border);
-    canvas.rounded(inside, it.scale(7), &theme.background);
+    canvas.rounded(preview.frame, it.scale(8), &Brush::new(theme.palette.card_line));
+    canvas.rounded(inside, it.scale(7), &Brush::new(theme.palette.card));
 
     canvas.clipped(inside, || {
         match preview.mode {
@@ -105,14 +108,14 @@ impl Artist<'_> {
         let part = |left, top, right, bottom| {
             [width * left / 100, height * top / 100, width * right / 100, height * bottom / 100]
         };
-        self.part(part(0, 0, 100, 100), 0x1F2A3A);
-        self.part(part(8, 28, 46, 78), 0x2A3446);
-        self.part(part(58, 46, 92, 88), 0x2A3446);
+        self.part(part(0, 0, 100, 100), 0x282828);
+        self.part(part(8, 28, 46, 78), 0x333333);
+        self.part(part(58, 46, 92, 88), 0x333333);
 
         let taskbar = (height * 45 / 1000).max(24);
         self.part([0, height - taskbar, width, height], 0x202020);
         let icons = [width / 2 - 90, height - taskbar * 2 / 3, width / 2 + 90, height - taskbar / 3];
-        self.part(icons, 0x4A4A55);
+        self.part(icons, 0x4A4A4A);
     }
 
     fn frame(&self) {
@@ -163,7 +166,7 @@ impl Artist<'_> {
         self.part([200, 426, 290, 436], line);
         self.part([300, 418, 840, 446], line);
         self.part([301, 419, 839, 445], window);
-        self.part([580, 466, 700, 496], 0x2F6FDE);
+        self.part([580, 466, 700, 496], 0x696969);
         self.part([716, 466, 840, 496], field);
     }
 
@@ -172,7 +175,7 @@ impl Artist<'_> {
         let window = self.view.map(scene.window);
         let ring = self.scale(2);
         let radius = ((8.0 * scale) as i32 + ring).max(2);
-        canvas.rounded(window.inset(-ring), radius, &theme.accent);
+        canvas.rounded(window.inset(-ring), radius, &theme.ink);
         canvas.rounded(window, (radius - ring).max(2), &theme.background);
 
         // The search line, then the rows, growing away from it.
@@ -181,7 +184,7 @@ impl Artist<'_> {
         let lens = (header / 3).max(4);
         let edge = (header / 3).max(3);
         let circle = Rect::at(window.left + edge, top + (header - lens) / 2, lens, lens);
-        canvas.rounded(circle, lens / 2, &theme.accent);
+        canvas.rounded(circle, lens / 2, &theme.ink);
         canvas.rounded(circle.inset(1), lens / 2, &theme.background);
 
         let height = (header / 6).max(2);
@@ -228,8 +231,8 @@ impl Artist<'_> {
     fn handle(&self, x: i32, y: i32) {
         let (width, height) = (self.scale(4), self.scale(6));
         let area = Rect::at(x - width, y - height, 2 * width, 2 * height);
-        self.canvas.rounded(area, self.scale(3), &self.theme.accent);
-        self.canvas.rounded(area.inset(self.scale(2)), self.scale(2), &Brush::new(0xFFFFFF));
+        self.canvas.rounded(area, self.scale(3), &self.theme.ink);
+        self.canvas.rounded(area.inset(self.scale(2)), self.scale(2), &self.theme.on_ink);
     }
 
     /// Dashed lines through the middle of the room, when the window is there.
@@ -237,7 +240,9 @@ impl Artist<'_> {
         let scene = &self.view.scene;
         let area = self.view.map(scene.area);
         let (dash, step, thickness) = (self.scale(4), self.scale(4) + self.scale(3), self.scale(1));
-        let brush = Brush::new(GUIDE);
+        // The screen is dark in both themes; a window is as light as its own.
+        let is_on_screen = self.preview.mode == Mode::Launcher;
+        let brush = Brush::new(if is_on_screen { 0xFFFFFF } else { self.theme.palette.ink });
         let middle = |start: i32, size: i32| f64::from(start) + f64::from(size) / 2.0;
 
         if scene.is_centered.0 {
@@ -283,7 +288,7 @@ impl Artist<'_> {
         }
 
         let area = Rect::at(left, top, width, height);
-        canvas.rounded(area, self.scale(4), &self.theme.accent);
-        canvas.text(&text, area, Fit::Center, self.theme.palette.background);
+        canvas.rounded(area, self.scale(4), &self.theme.ink);
+        canvas.text(&text, area, Fit::Center, self.theme.palette.on_ink);
     }
 }

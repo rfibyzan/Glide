@@ -83,14 +83,12 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
     private IntPtr _fontSection;
     private IntPtr _fontBody;
     private IntPtr _fontSmall;
+    private IntPtr _fontSmallBold;
     private IntPtr _fontGlyph;
     private IntPtr _fontGlyphSmall;
-    private IntPtr _brushBackground;
-    private IntPtr _brushSurface;
-    private IntPtr _brushDim;
-    private IntPtr _brushRaised;
-    private IntPtr _brushBorder;
-    private IntPtr _brushAccent;
+
+    /// <summary>The check mark, on its solid box.</summary>
+    private IntPtr _fontCheck;
     private IntPtr _logo;
 
     private IntPtr _backDc;
@@ -167,7 +165,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
         _owner = owner;
         _draft = SettingsManager.Clone(owner.CurrentSettings);
         _autoStart = AutoStart.IsEnabled();
-        _palette = Palette.For(IsDark(_draft.Theme), _draft.Accent);
+        _palette = Palette.Of(IsDark(_draft.Theme));
         _automation = new AutomationHost(this);
     }
 
@@ -222,7 +220,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
         _screenDpi = SearchWindow.DpiOf(IntPtr.Zero);
         _dpi = WindowGeometry.FitDpi(screen, WindowWidth, WindowHeight, _screenDpi);
 
-        CreateResources();
+        CreateFonts();
         UiNative.StyleWindow(_hwnd, _palette);
         MoveTo(
             screen.Left + ((screen.Width - Scale(WindowWidth)) / 2),
@@ -291,13 +289,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
         }
     }
 
-    private void CreateResources()
-    {
-        CreateFonts();
-        CreateBrushes();
-    }
-
-    private IntPtr[] Fonts => [_fontTitle, _fontSection, _fontBody, _fontSmall, _fontGlyph, _fontGlyphSmall];
+    private IntPtr[] Fonts => [_fontTitle, _fontSection, _fontBody, _fontSmall, _fontSmallBold, _fontGlyph, _fontGlyphSmall, _fontCheck];
 
     /// <summary>The fonts, and the logo of the title bar.</summary>
     private void CreateFonts()
@@ -307,8 +299,10 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
         _fontSection = CreateFont(10.5, NativeMethods.FwSemiBold, text);
         _fontBody = CreateFont(10, NativeMethods.FwNormal, text);
         _fontSmall = CreateFont(9, NativeMethods.FwNormal, text);
+        _fontSmallBold = CreateFont(9, NativeMethods.FwSemiBold, text);
         _fontGlyph = CreateFont(11, NativeMethods.FwNormal, UiNative.IconFontFace);
         _fontGlyphSmall = CreateFont(8, NativeMethods.FwNormal, UiNative.IconFontFace);
+        _fontCheck = CreateFont(9, NativeMethods.FwBold, UiNative.IconFontFace);
 
         DestroyLogo();
         _logo = UiNative.LoadAppIcon(Scale(16));
@@ -321,19 +315,6 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             UiNative.DestroyIcon(_logo);
         }
     }
-
-    private void CreateBrushes()
-    {
-        _brushBackground = Brush(_palette.Background);
-        _brushSurface = Brush(_palette.Surface);
-        _brushDim = Brush(_palette.Dim);
-        _brushRaised = Brush(_palette.Raised);
-        _brushBorder = Brush(_palette.Border);
-        _brushAccent = Brush(_palette.Accent);
-    }
-
-    private void DeleteBrushes() =>
-        DeleteAll([_brushBackground, _brushSurface, _brushRaised, _brushBorder, _brushAccent, _brushDim]);
 
     private static void DeleteAll(IntPtr[] objects)
     {
@@ -361,7 +342,6 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             _backDc = IntPtr.Zero;
         }
 
-        DeleteBrushes();
         DeleteAll(Fonts);
         DestroyLogo();
     }
@@ -369,15 +349,13 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
     /// <summary>Switches colors when the theme is changed on the Appearance page.</summary>
     private void Retheme()
     {
-        Palette next = Palette.For(IsDark(_draft.Theme), _draft.Accent);
+        Palette next = Palette.Of(IsDark(_draft.Theme));
         if (next == _palette)
         {
             return;
         }
 
         _palette = next;
-        DeleteBrushes();
-        CreateBrushes();
         UiNative.StyleWindow(_hwnd, _palette);
         BuildPage();
     }
@@ -526,10 +504,9 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
                 return IntPtr.Zero;
 
             case WmCtlColorEdit:
-                // Fields are wells: the page background inside a framed box.
                 SetTextColor(wParam, Palette.ToColorRef(_palette.Ink));
-                SetBkColor(wParam, Palette.ToColorRef(_palette.Background));
-                return _brushBackground;
+                SetBkColor(wParam, Palette.ToColorRef(_palette.Field));
+                return UiNative.Brush(wParam, _palette.Field);
 
             case WmClose:
                 Close();
@@ -737,13 +714,6 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
                 Retheme();
             });
         }
-
-        layout.Section("Accent color");
-        layout.Swatches(() => _draft.Accent, name =>
-        {
-            _draft.Accent = name;
-            Retheme();
-        });
 
         layout.Note("The size and place of the search window and the bars are on the Window page.");
     }
@@ -1232,7 +1202,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             checkMods != mods || checkVk != vk)
         {
             Refuse(field);
-            SetStatus("That combination cannot be a shortcut. Hold Ctrl, Alt, Shift or Win with a letter, digit, F-key, Space or /.", isError: true);
+            SetStatus("That cannot be a shortcut. Hold Ctrl, Alt, Shift or Win with a letter, digit, F-key, Space or /.", isError: true);
             return;
         }
 
@@ -1302,15 +1272,15 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
         NativeMethods.IntersectClipRect(dc, part.Left, part.Top, part.Right, part.Bottom);
         NativeMethods.SelectObject(dc, _fontBody);
 
-        Fill(dc, 0, 0, client.Width, client.Height, _brushBackground);
+        UiNative.Fill(dc, 0, 0, client.Width, client.Height, _palette.Side);
 
-        // The page sits on a Surface panel set into the window, rounded at
+        // The page sits on a panel set into the window, rounded at
         // its top-left corner; its other corners run past the window edges.
         int panelLeft = Scale(SidebarWidth);
         int panelTop = Scale(TitleHeight);
         int overhang = Scale(20);
-        UiNative.FillRounded(dc, panelLeft, panelTop, client.Width + overhang, client.Height + overhang, Scale(10), _brushBorder);
-        UiNative.FillRounded(dc, panelLeft + Scale(1), panelTop + Scale(1), client.Width + overhang, client.Height + overhang, Scale(9), _brushSurface);
+        UiNative.FillRounded(dc, panelLeft, panelTop, client.Width + overhang, client.Height + overhang, Scale(10), _palette.Border);
+        UiNative.FillRounded(dc, panelLeft + Scale(1), panelTop + Scale(1), client.Width + overhang, client.Height + overhang, Scale(9), _palette.Page);
         NativeMethods.SetBkMode(dc, NativeMethods.Transparent);
 
         if (part.Top < panelTop)
@@ -1333,18 +1303,28 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
 
         // Footer rule and status line.
         int footerTop = client.Height - Scale(FooterHeight);
-        Fill(dc, Scale(SidebarWidth), footerTop, client.Width, footerTop + Scale(1), _brushBorder);
+        UiNative.Fill(dc, Scale(SidebarWidth), footerTop, client.Width, footerTop + Scale(1), _palette.Border);
 
         if (_showsFocus && FocusLine() is (NativeMethods.Rect area, int radius))
         {
-            UiNative.DrawRing(dc, area, radius, Scale(2), LineColor(Focused, _palette.Accent));
+            UiNative.DrawRing(dc, area, radius, Scale(2), _palette.Ink);
         }
 
         if (_status is not null)
         {
-            NativeMethods.SelectObject(dc, _fontSmall);
-            SetColor(dc, _statusIsError ? _palette.Warning : _palette.Accent);
             var rect = Rect(ContentLeft, footerTop + Scale(6), client.Width - Scale(350), client.Height - Scale(2));
+            SetColor(dc, _palette.Ink);
+
+            // An error is told by its weight and by a sign, which stands in the
+            // margin: there is just enough room for the words.
+            if (_statusIsError)
+            {
+                int size = Scale(16);
+                int left = rect.Left - Scale(6) - size;
+                UiNative.DrawSign(dc, _fontGlyph, UiNative.GlyphError, left, rect.Top, left + size, rect.Top + size, _palette.Ink);
+            }
+
+            NativeMethods.SelectObject(dc, _statusIsError ? _fontSmallBold : _fontSmall);
             NativeMethods.DrawTextW(dc, _status, _status.Length, ref rect, NativeMethods.DtLeft | DtWordBreak | NativeMethods.DtNoPrefix);
         }
 
@@ -1368,24 +1348,34 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
         DrawText(dc, "Glide Options", Scale(40), 0, width / 2, height);
 
         int buttonWidth = Scale(46);
-        PaintTitleButton(dc, width - buttonWidth, buttonWidth, height, "", TitleButton.Close);
-        PaintTitleButton(dc, width - (2 * buttonWidth), buttonWidth, height, "", TitleButton.Minimize);
+        PaintTitleButton(dc, width - buttonWidth, buttonWidth, height, TitleButton.Close);
+        PaintTitleButton(dc, width - (2 * buttonWidth), buttonWidth, height, TitleButton.Minimize);
     }
 
-    private void PaintTitleButton(IntPtr dc, int left, int width, int height, string glyph, TitleButton button)
+    private void PaintTitleButton(IntPtr dc, int left, int width, int height, TitleButton button)
     {
-        const int CloseRed = 0xC42B1C;
         (int ground, int color) = (button, TouchOf(Target.Of(button))) switch
         {
-            (TitleButton.Close, Touch.Hovered) => (CloseRed, 0xFFFFFF),
-            (TitleButton.Close, Touch.Pressed) => (AccentPresets.Mix(0xFFFFFF, CloseRed, 0.1), 0xFFFFFF),
-            (_, Touch touch) => (_palette.Shaded(_palette.Background, touch), _palette.Ink),
+            (TitleButton.Close, Touch.Hovered) => (_palette.Ink, _palette.OnInk),
+            (TitleButton.Close, Touch.Pressed) => (_palette.Shaded(_palette.Ink, Touch.Pressed), _palette.OnInk),
+            (_, Touch touch) => (_palette.Shaded(_palette.Side, touch), _palette.Ink),
         };
 
-        FillBox(dc, left, 0, left + width, height, ground);
-        NativeMethods.SelectObject(dc, _fontGlyphSmall);
-        SetColor(dc, color);
-        DrawCentered(dc, glyph, left, 0, left + width, height);
+        UiNative.Fill(dc, left, 0, left + width, height, ground);
+
+        if (button == TitleButton.Close)
+        {
+            UiNative.DrawSign(dc, _fontGlyphSmall, "", left, 0, left + width, height, color);
+        }
+        else
+        {
+            // The sign of the font lies between two pixels, where it is pale.
+            int length = Scale(10);
+            int thickness = Scale(1);
+            int lineLeft = left + ((width - length) / 2);
+            int lineTop = (height - thickness) / 2;
+            UiNative.Fill(dc, lineLeft, lineTop, lineLeft + length, lineTop + thickness, color);
+        }
     }
 
     /// <summary>A page in the list on the left.</summary>
@@ -1406,27 +1396,25 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
         // At rest the marker covers all of its row.
         if (touched >= 0 && PageArea(touched) is var under && under.Top != marker.Top)
         {
-            int color = _palette.Shaded(_palette.Background, TouchOf(Target.Of(touched)));
-            FillRoundedBox(dc, under.Left, under.Top, under.Right, under.Bottom, Scale(6), color);
+            int color = _palette.Shaded(_palette.Side, TouchOf(Target.Of(touched)));
+            UiNative.FillRounded(dc, under.Left, under.Top, under.Right, under.Bottom, Scale(6), color);
         }
 
-        int ground = _palette.Shaded(_palette.Selection, TouchOf(Target.Of(PageNumber)));
-        FillRoundedBox(dc, marker.Left, marker.Top, marker.Right, marker.Bottom, Scale(6), ground);
+        int ground = _palette.Shaded(_palette.SideSelection, TouchOf(Target.Of(PageNumber)));
+        UiNative.FillRounded(dc, marker.Left, marker.Top, marker.Right, marker.Bottom, Scale(6), ground);
 
         int gap = Scale(11) - Scale(2);
-        UiNative.FillRounded(dc, marker.Left, marker.Top + gap, marker.Left + Scale(3), marker.Bottom - gap, Scale(2), _brushAccent);
+        UiNative.FillRounded(dc, marker.Left, marker.Top + gap, marker.Left + Scale(3), marker.Bottom - gap, Scale(2), _palette.Ink);
 
         for (int i = 0; i < Pages.Length; i++)
         {
             NativeMethods.Rect row = PageArea(i);
             double share = Motion.Cover(marker.Top, row.Top, row.Height);
 
-            NativeMethods.SelectObject(dc, _fontGlyph);
-            SetColor(dc, AccentPresets.Mix(_palette.Accent, _palette.Dim, share));
-            DrawCentered(dc, Pages[i].Glyph, row.Left + Scale(10), row.Top, row.Left + Scale(32), row.Bottom);
+            UiNative.DrawSign(dc, _fontGlyph, Pages[i].Glyph, row.Left + Scale(10), row.Top, row.Left + Scale(32), row.Bottom, Palette.Mix(_palette.Ink, _palette.Dim, share));
 
             NativeMethods.SelectObject(dc, _fontBody);
-            SetColor(dc, AccentPresets.Mix(_palette.Ink, _palette.Dim, i == touched ? 1 : share));
+            SetColor(dc, Palette.Mix(_palette.Ink, _palette.Dim, i == touched ? 1 : share));
             DrawText(dc, Pages[i].Label, row.Left + Scale(42), row.Top, row.Right, row.Bottom);
         }
     }
@@ -1458,12 +1446,6 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
     // ------------------------------------------------------------------
     // Helpers
 
-    private static void Fill(IntPtr dc, int left, int top, int right, int bottom, IntPtr brush)
-    {
-        var rect = new NativeMethods.Rect { Left = left, Top = top, Right = right, Bottom = bottom };
-        NativeMethods.FillRect(dc, ref rect, brush);
-    }
-
     private static void SetColor(IntPtr dc, int rgb) => NativeMethods.SetTextColor(dc, Palette.ToColorRef(rgb));
 
     private static void DrawText(IntPtr dc, string text, int left, int top, int right, int bottom)
@@ -1486,10 +1468,8 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
     private static NativeMethods.Rect Rect(int left, int top, int right, int bottom) =>
         new() { Left = left, Top = top, Right = right, Bottom = bottom };
 
-    private static IntPtr Brush(int rgb) => NativeMethods.CreateSolidBrush(Palette.ToColorRef(rgb));
-
     private IntPtr CreateFont(double points, int weight, string face) =>
-        NativeMethods.CreateFontW(-(int)Math.Round(points * _dpi / 72.0), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face);
+        NativeMethods.CreateFontW(-(int)Math.Round(points * _dpi / 72.0), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, UiNative.QualityOf(face), 0, face);
 
     private int Scale(int value) => (int)Math.Round(value * _dpi / 96.0);
 
@@ -1625,16 +1605,28 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
     /// <summary>A rounded box with an outline, drawn as one box in another.</summary>
     private static void Framed(IntPtr dc, int left, int top, int right, int bottom, int radius, int edge, int outline, int inside)
     {
-        FillRoundedBox(dc, left, top, right, bottom, radius, outline);
-        FillRoundedBox(dc, left + edge, top + edge, right - edge, bottom - edge, Math.Max(1, radius - edge), inside);
+        UiNative.FillRounded(dc, left, top, right, bottom, radius, outline);
+        UiNative.FillRounded(dc, left + edge, top + edge, right - edge, bottom - edge, Math.Max(1, radius - edge), inside);
     }
 
     /// <summary>
     /// The box of something to type in or to choose from. Its color is close to
-    /// that of what it lies on, so the line has to show where it is.
+    /// that of what it lies on, so the line at its foot has to show where it is.
     /// </summary>
-    private void Boxed(IntPtr dc, int left, int top, int right, int bottom, Touch touch) =>
-        Framed(dc, left, top, right, bottom, Scale(5), Scale(1), _palette.Dim, _palette.Shaded(_palette.Background, touch));
+    private void Boxed(IntPtr dc, int left, int top, int right, int bottom, Touch touch)
+    {
+        int edge = Scale(1);
+        UiNative.FillRounded(dc, left, top, right, bottom, Scale(5), _palette.Placeholder);
+        UiNative.FillRounded(dc, left, top, right, bottom - edge, Scale(5), _palette.Line);
+        UiNative.FillRounded(dc, left + edge, top + edge, right - edge, bottom - edge, Scale(4), _palette.Shaded(_palette.Field, touch));
+    }
+
+    /// <summary>A button that stays down while it is on.</summary>
+    private void Switch(IntPtr dc, NativeMethods.Rect area, bool isOn, Touch touch)
+    {
+        (int line, int ground) = isOn ? (_palette.Ink, _palette.Lit) : (_palette.Line, _palette.Button);
+        Framed(dc, area.Left, area.Top, area.Right, area.Bottom, Scale(5), Scale(1), line, _palette.Shaded(ground, touch));
+    }
 
     /// <summary>The box after the label of a choice or a shortcut.</summary>
     private NativeMethods.Rect FieldArea(NativeMethods.Rect bounds, int left, int width) =>
@@ -1687,26 +1679,24 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
 
             if (get())
             {
-                FillRoundedBox(dc, Bounds.Left, top, Bounds.Left + size, top + size, radius, colors.Shaded(colors.Accent, touch));
+                UiNative.FillRounded(dc, Bounds.Left, top, Bounds.Left + size, top + size, radius, colors.Shaded(colors.Ink, touch));
 
                 if (radio)
                 {
                     int dot = Owner.Scale(6);
                     int dotLeft = Bounds.Left + ((size - dot) / 2);
                     int dotTop = top + ((size - dot) / 2);
-                    UiNative.FillRounded(dc, dotLeft, dotTop, dotLeft + dot, dotTop + dot, dot / 2, Owner._brushBackground);
+                    UiNative.FillRounded(dc, dotLeft, dotTop, dotLeft + dot, dotTop + dot, dot / 2, colors.OnInk);
                 }
                 else
                 {
-                    NativeMethods.SelectObject(dc, Owner._fontGlyphSmall);
-                    SetColor(dc, Owner._palette.OnAccent);
-                    DrawCentered(dc, "", Bounds.Left, top, Bounds.Left + size, top + size);
+                    UiNative.DrawSign(dc, Owner._fontCheck, "", Bounds.Left, top, Bounds.Left + size, top + size, colors.OnInk);
                 }
             }
             else
             {
-                int outline = touch == Touch.None ? colors.Dim : colors.Accent;
-                Framed(dc, Bounds.Left, top, Bounds.Left + size, top + size, radius, Owner.Scale(1), outline, colors.Shaded(colors.Background, touch));
+                int outline = touch == Touch.None ? colors.Placeholder : colors.Ink;
+                Framed(dc, Bounds.Left, top, Bounds.Left + size, top + size, radius, Owner.Scale(1), outline, colors.Shaded(colors.Field, touch));
             }
 
             NativeMethods.SelectObject(dc, Owner._fontBody);
@@ -1748,119 +1738,26 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
 
         public override void Paint(IntPtr dc)
         {
-            int ground = Owner._palette.Shaded(primary ? Owner._palette.Accent : Owner._palette.Raised, TouchOf());
-            FillRoundedBox(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), ground);
+            Palette colors = Owner._palette;
+            int ground = colors.Shaded(primary ? colors.Ink : colors.Button, TouchOf());
+
+            if (primary)
+            {
+                UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(6), ground);
+            }
+            else
+            {
+                Framed(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(6), Owner.Scale(1), colors.Line, ground);
+            }
 
             NativeMethods.SelectObject(dc, Owner._fontBody);
-            SetColor(dc, primary ? Owner._palette.OnAccent : IsEnabled ? Owner._palette.Ink : Owner._palette.Placeholder);
+            SetColor(dc, primary ? colors.OnInk : IsEnabled ? colors.Ink : colors.Placeholder);
             DrawCentered(dc, text, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom);
         }
 
         public override void Click(int part) => click();
 
         public override bool TakesEnter => true;
-    }
-
-    /// <summary>
-    /// The accent presets as a row of circles in the current theme's values,
-    /// the chosen one ringed, with its name after the row.
-    /// </summary>
-    private sealed partial class Swatches(SettingsWindow owner, Func<string> get, Action<string> set) : Control(owner)
-    {
-        private int Size => Owner.Scale(24);
-
-        private int Pitch => Size + Owner.Scale(12);
-
-        private int Left => Bounds.Left + Owner.Scale(5);
-
-        private int Chosen
-        {
-            get
-            {
-                string current = AccentPresets.Find(get()).Name;
-                int at = 0;
-
-                while (AccentPresets.All[at].Name != current)
-                {
-                    at++;
-                }
-
-                return at;
-            }
-        }
-
-        public override void Paint(IntPtr dc)
-        {
-            string current = AccentPresets.Find(get()).Name;
-            int top = Bounds.Top + ((Bounds.Bottom - Bounds.Top - Size) / 2);
-            int ring = Owner.Scale(5);
-            int gap = Owner.Scale(3);
-            string label = string.Empty;
-
-            for (int i = 0; i < AccentPresets.All.Count; i++)
-            {
-                AccentPreset preset = AccentPresets.All[i];
-                int left = Left + (i * Pitch);
-
-                bool chosen = preset.Name == current;
-                Touch touch = TouchOf(i);
-
-                if (chosen)
-                {
-                    label = preset.Label;
-                }
-
-                if (chosen || touch != Touch.None)
-                {
-                    int color = chosen || touch == Touch.Pressed ? Owner._palette.Ink : Owner._palette.Dim;
-                    FillRoundedBox(dc, left - ring, top - ring, left + Size + ring, top + Size + ring, (Size / 2) + ring, color);
-                    UiNative.FillRounded(dc, left - gap, top - gap, left + Size + gap, top + Size + gap, (Size / 2) + gap, Owner._brushSurface);
-                }
-
-                IntPtr fill = NativeMethods.CreateSolidBrush(Palette.ToColorRef(Owner._palette.IsDark ? preset.Dark : preset.Light));
-                UiNative.FillRounded(dc, left, top, left + Size, top + Size, Size / 2, fill);
-                NativeMethods.DeleteObject(fill);
-            }
-
-            NativeMethods.SelectObject(dc, Owner._fontBody);
-            SetColor(dc, Owner._palette.Dim);
-            int textLeft = Left + (AccentPresets.All.Count * Pitch) + Owner.Scale(6);
-            DrawText(dc, label, textLeft, Bounds.Top, Bounds.Right, Bounds.Bottom);
-        }
-
-        public override int PartAt(int x, int y)
-        {
-            int offset = x - Left + Owner.Scale(6);
-            return offset >= 0 && offset / Pitch < AccentPresets.All.Count ? offset / Pitch : -1;
-        }
-
-        public override void Click(int part)
-        {
-            if (part >= 0)
-            {
-                set(AccentPresets.All[part].Name);
-            }
-        }
-
-        public override bool Lead(int key, bool isShifted)
-        {
-            if (Led(key, Chosen, AccentPresets.All.Count) is not int to)
-            {
-                return false;
-            }
-
-            Click(to);
-            return true;
-        }
-
-        /// <summary>Around all circles, as far from them as from a button.</summary>
-        public override (NativeMethods.Rect Area, int Radius)? FocusLine()
-        {
-            int edge = Owner.Scale(9);
-            int top = Bounds.Top + ((Bounds.Bottom - Bounds.Top - Size) / 2);
-            int right = Left + ((AccentPresets.All.Count - 1) * Pitch) + Size;
-            return (Around(SettingsWindow.Rect(Left, top, right, top + Size), edge, edge), (Size / 2) + edge);
-        }
     }
 
     /// <summary>A label and a value box; clicking opens the choices as a menu.</summary>
@@ -1880,9 +1777,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             int index = Math.Clamp(get(), 0, options.Length - 1);
             DrawText(dc, options[index], boxLeft + Owner.Scale(12), Bounds.Top, right - Owner.Scale(30), Bounds.Bottom);
 
-            NativeMethods.SelectObject(dc, Owner._fontGlyphSmall);
-            SetColor(dc, Owner._palette.Dim);
-            DrawCentered(dc, "", right - Owner.Scale(30), Bounds.Top, right - Owner.Scale(6), Bounds.Bottom);
+            UiNative.DrawSign(dc, Owner._fontGlyphSmall, "", right - Owner.Scale(30), Bounds.Top, right - Owner.Scale(6), Bounds.Bottom, Owner._palette.Dim);
         }
 
         public override void Click(int part)
@@ -1954,11 +1849,19 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             SetColor(dc, palette.Ink);
             DrawText(dc, label, Bounds.Left, Bounds.Top, boxLeft - Owner.Scale(12), Bounds.Bottom);
 
-            int line = Owner.LineColor(this, recording ? palette.Accent : palette.Dim);
-            int ground = recording ? palette.AccentSoft : palette.Shaded(palette.Background, TouchOf());
-            Framed(dc, box.Left, box.Top, box.Right, box.Bottom, Owner.Scale(5), Owner.Scale(1), line, ground);
+            bool isRefused = Owner.RefusalOf(this) is not null;
 
-            SetColor(dc, recording ? palette.Accent : palette.Ink);
+            if (recording || isRefused)
+            {
+                (int line, int ground) = recording ? (palette.Ink, palette.Lit) : (palette.Line, palette.Field);
+                int edge = Owner.Scale(isRefused ? 2 : 1);
+                Framed(dc, box.Left, box.Top, box.Right, box.Bottom, Owner.Scale(5), edge, Owner.LineColor(this, line), ground);
+            }
+            else
+            {
+                Owner.Boxed(dc, box.Left, box.Top, box.Right, box.Bottom, TouchOf());
+            }
+
             string text = recording ? "Press the new shortcut…   Esc cancels" : get();
             DrawText(dc, text, box.Left + Owner.Scale(12), Bounds.Top, box.Right - Owner.Scale(8), Bounds.Bottom);
         }
@@ -1996,7 +1899,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
         public override void Paint(IntPtr dc)
         {
             Palette colors = Owner._palette;
-            Framed(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(6), Owner.Scale(1), colors.Dim, colors.Background);
+            Framed(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(8), Owner.Scale(1), colors.CardLine, colors.Card);
 
             // The mark of a long list takes a little from the end of its rows.
             (int Offset, int Height)? mark = ListScroll.Thumb(RowHeight * rows, Owner.Scale(24), place.First, rows, count);
@@ -2016,13 +1919,13 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
                 x += columnWidth;
             }
 
-            Fill(dc, Bounds.Left + Owner.Scale(6), top + RowHeight, Bounds.Right - Owner.Scale(6), top + RowHeight + Owner.Scale(1), Owner._brushBorder);
+            UiNative.Fill(dc, Bounds.Left + Owner.Scale(6), top + RowHeight, Bounds.Right - Owner.Scale(6), top + RowHeight + Owner.Scale(1), colors.Border);
             top += RowHeight + Owner.Scale(2);
 
             if (mark is (int offset, int height))
             {
                 int markRight = Bounds.Right - Owner.Scale(4);
-                FillRoundedBox(dc, markRight - Owner.Scale(3), top + offset, markRight, top + offset + height, Owner.Scale(2), colors.Placeholder);
+                UiNative.FillRounded(dc, markRight - Owner.Scale(3), top + offset, markRight, top + offset + height, Owner.Scale(2), colors.Placeholder);
             }
 
             NativeMethods.SelectObject(dc, Owner._fontBody);
@@ -2034,13 +1937,13 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
 
                 if (chosen || touch != Touch.None)
                 {
-                    int ground = colors.Shaded(chosen ? colors.Selection : colors.Background, touch);
-                    FillRoundedBox(dc, Bounds.Left + Owner.Scale(4), top, right - Owner.Scale(4), top + RowHeight, Owner.Scale(4), ground);
+                    int ground = colors.Shaded(chosen ? colors.Selection : colors.Card, touch);
+                    UiNative.FillRounded(dc, Bounds.Left + Owner.Scale(4), top, right - Owner.Scale(4), top + RowHeight, Owner.Scale(4), ground);
                 }
 
                 if (chosen)
                 {
-                    UiNative.FillRounded(dc, Bounds.Left + Owner.Scale(6), top + Owner.Scale(8), Bounds.Left + Owner.Scale(9), top + RowHeight - Owner.Scale(8), Owner.Scale(1), Owner._brushAccent);
+                    UiNative.FillRounded(dc, Bounds.Left + Owner.Scale(6), top + Owner.Scale(8), Bounds.Left + Owner.Scale(9), top + RowHeight - Owner.Scale(8), Owner.Scale(1), colors.Ink);
                 }
 
                 x = Bounds.Left + Owner.Scale(12);
@@ -2092,7 +1995,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             return true;
         }
 
-        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Bounds, Owner.Scale(6));
+        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Bounds, Owner.Scale(8));
     }
 
     /// <summary>The panel behind a run of check, radio and text rows.</summary>
@@ -2104,14 +2007,12 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
 
         public override void Paint(IntPtr dc)
         {
-            int radius = Owner.Scale(8);
             int edge = Owner.Scale(1);
-            UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, radius, Owner._brushBorder);
-            UiNative.FillRounded(dc, Bounds.Left + edge, Bounds.Top + edge, Bounds.Right - edge, Bounds.Bottom - edge, radius - edge, Owner._brushRaised);
+            Framed(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(8), edge, Owner._palette.CardLine, Owner._palette.Card);
 
             foreach (int y in Dividers)
             {
-                Fill(dc, Bounds.Left + edge, y, Bounds.Right - edge, y + edge, Owner._brushBorder);
+                UiNative.Fill(dc, Bounds.Left + edge, y, Bounds.Right - edge, y + edge, Owner._palette.Border);
             }
         }
     }
@@ -2148,11 +2049,11 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             int boxTopEdge = boxTop + Owner.Scale(2);
             int boxBottom = Bounds.Bottom - Owner.Scale(2);
 
-            // The field with the keyboard gets a 2 px accent ring, the only
-            // sign of focus a native edit gives here otherwise is its caret.
+            // The caret alone is easy to miss, so the frame says which box has the
+            // keyboard.
             if (Edit != IntPtr.Zero && Edit == Owner._focusedEdit)
             {
-                Framed(dc, boxLeft, boxTopEdge, Bounds.Right, boxBottom, Owner.Scale(6), Owner.Scale(2), Owner._palette.Accent, Owner._palette.Background);
+                Framed(dc, boxLeft, boxTopEdge, Bounds.Right, boxBottom, Owner.Scale(6), Owner.Scale(2), Owner._palette.Ink, Owner._palette.Field);
                 return;
             }
 
@@ -2248,12 +2149,6 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             int rowTop = GroupRowTop();
             control.Bounds = SettingsWindow.Rect(left + Inset, rowTop, right - Inset, rowTop + GroupRow);
             owner._controls.Add(control);
-        }
-
-        public void Swatches(Func<string> get, Action<string> set)
-        {
-            EndGroup();
-            Add(new Swatches(owner, get, set), owner.Scale(44));
         }
 
         public void Choice(string label, string[] options, Func<int> get, Action<int> set) =>

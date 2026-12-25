@@ -3,8 +3,8 @@
 use std::cell::RefMut;
 
 use glide_core::access::{Id, Part, Role, SayKind, Saying, State, Tree, WINDOW};
+use glide_core::list;
 use glide_core::placement::Rect;
-use glide_core::{accent, list};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
@@ -120,15 +120,6 @@ impl Listing<'_> {
                     takes_focus: true,
                     ..part
                 });
-            }
-            Kind::Accents => {
-                let chosen = accent::find(&self.draft.settings.accent);
-
-                for (at, accent) in accent::ALL.iter().enumerate() {
-                    let area = it.accent_area(area, at as i32);
-                    let state = State::Chosen(accent == chosen);
-                    self.piece(number, (at, accent::ALL.len()), Role::RadioButton, accent.label, area, state);
-                }
             }
             Kind::Button { text, is_enabled, .. } => {
                 let part = self.part(id, Role::Button, *text, area);
@@ -348,10 +339,6 @@ impl Options {
 
         let mut draft = self.draft.borrow_mut();
         let chosen = match &controls[number].kind {
-            Kind::Accents => {
-                let chosen = accent::find(&draft.settings.accent);
-                accent::ALL.iter().position(|accent| accent == chosen)
-            }
             Kind::Tabs => TABS.iter().position(|(_, mode)| *mode == draft.tab),
             Kind::Table(table) if !(table.cells)(&mut draft).is_empty() => {
                 Some((table.place)(&mut draft).chosen)
@@ -424,7 +411,7 @@ impl Described for Options {
                     (Act::Focus, _) => control.is_stop(),
                     (Act::Switch, Kind::Check(..) | Kind::Align(..) | Kind::UnderDialog) => true,
                     (Act::Choose, Kind::Theme(..)) => true,
-                    (Act::Choose, Kind::Accents | Kind::Table(_) | Kind::Tabs) => piece.is_some(),
+                    (Act::Choose, Kind::Table(_) | Kind::Tabs) => piece.is_some(),
                     (Act::Reveal, Kind::Table(_)) => piece.is_some(),
                     (Act::Press, Kind::Button { is_enabled, .. }) => *is_enabled,
                     (Act::Press, Kind::Choice { .. } | Kind::Shortcut { .. }) => true,
@@ -689,12 +676,9 @@ mod tests {
         let light = part(&options, Role::RadioButton, "Light");
         assert_eq!((light.state, light.place), (State::Chosen(true), Some((2, 3))));
         assert_eq!(told(&options, || press(&options, VK_DOWN, PLAIN)), ["focus Dark"]);
-        press(&options, VK_TAB, PLAIN);
-        let accents: Vec<Part> =
-            options.tree(true).parts.into_iter().filter(|part| part.role == Role::RadioButton).collect();
-        assert_eq!(accents.len(), 3 + 8);
-        assert_eq!(accents[4].place, Some((2, 8)));
-        assert_eq!(accents[3].parent, part(&options, Role::Group, "Accent color").id);
+        assert_eq!(light.parent, part(&options, Role::Group, "Theme").id);
+        let count = options.tree(true).parts.iter().filter(|part| part.role == Role::RadioButton).count();
+        assert_eq!(count, 3);
     }
 
     #[test]
@@ -706,7 +690,7 @@ mod tests {
         assert_eq!(waits, ["Press the new shortcut. Esc cancels."]);
 
         // It says so each time.
-        let refused = "That combination cannot be a shortcut. Hold Ctrl, Alt, Shift or Win with a letter, \
+        let refused = "That cannot be a shortcut. Hold Ctrl, Alt, Shift or Win with a letter, \
                        digit, F-key, Space or /.";
         let status =
             |told: Vec<String>| told.into_iter().filter(|text| text != "structure").collect::<Vec<_>>();

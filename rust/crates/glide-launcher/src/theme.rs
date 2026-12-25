@@ -1,7 +1,7 @@
-//! The colors of the window, the brushes made of them, and its fonts.
+//! Which colors the windows have, the brushes made of them, and the fonts.
 
-use glide_core::settings::Theme as Choice;
-use glide_core::{accent, settings::Settings};
+use glide_core::palette::Palette;
+use glide_core::settings::{Settings, Theme as Choice};
 use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
 use windows::Win32::Graphics::Dwm::{
@@ -15,107 +15,26 @@ use windows::core::{PCWSTR, w};
 
 use crate::gdi::{Brush, Font, color_ref};
 
-/// Colors as 0xRRGGBB. Dark is close to black, as Windows 11's own surfaces
-/// are; what lies higher is a little lighter, not outlined.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Palette {
-    pub(crate) is_dark: bool,
-    pub(crate) background: u32,
-    pub(crate) surface: u32,
-    pub(crate) raised: u32,
-    pub(crate) selection: u32,
-    /// Divides, and says nothing: it is hard to see. The line around a field is
-    /// `dim`.
-    pub(crate) border: u32,
-    pub(crate) ink: u32,
-    pub(crate) dim: u32,
-    /// For signs, and for what cannot be used. Too faint for text.
-    pub(crate) placeholder: u32,
-    pub(crate) warning: u32,
-    pub(crate) accent: u32,
-    /// The accent laid thinly over the background.
-    pub(crate) accent_soft: u32,
+/// The colors the settings ask for, or Windows.
+pub(crate) fn palette(settings: &Settings) -> Palette {
+    Palette::new(match settings.theme {
+        Choice::Dark => true,
+        Choice::Light => false,
+        Choice::System => personal(w!("AppsUseLightTheme")) == Some(0),
+    })
 }
 
-/// What the pointer does with something.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Touch {
-    None,
-    Hovered,
-    Pressed,
-}
+/// Round corners, a thin border and a dark or light frame. Windows 10 does
+/// not know the first two and leaves the window square.
+pub(crate) fn style(window: HWND, palette: &Palette) {
+    let set = |attribute: DWMWINDOWATTRIBUTE, value: i32| {
+        // SAFETY: each of these attributes is four bytes long.
+        let _ = unsafe { DwmSetWindowAttribute(window, attribute, (&raw const value).cast(), 4) };
+    };
 
-impl Palette {
-    pub(crate) fn of(settings: &Settings) -> Self {
-        let is_dark = match settings.theme {
-            Choice::Dark => true,
-            Choice::Light => false,
-            Choice::System => personal(w!("AppsUseLightTheme")) == Some(0),
-        };
-
-        Self::new(is_dark, accent::find(&settings.accent))
-    }
-
-    fn new(is_dark: bool, chosen: &accent::Accent) -> Self {
-        if is_dark {
-            Self {
-                is_dark,
-                background: 0x0C0C0E,
-                surface: 0x111114,
-                raised: 0x19191D,
-                selection: 0x1E1E23,
-                border: 0x26262C,
-                ink: 0xF2F2F4,
-                dim: 0x8C8C95,
-                placeholder: 0x6B6B73,
-                warning: 0xF87171,
-                accent: chosen.dark,
-                accent_soft: accent::mix(chosen.dark, 0x0C0C0E, 0.2),
-            }
-        } else {
-            Self {
-                is_dark,
-                background: 0xFFFFFF,
-                surface: 0xF6F6F8,
-                raised: 0xEFEFF2,
-                selection: 0xEDF1F5,
-                border: 0xE2E2E6,
-                ink: 0x141416,
-                dim: 0x6B6B73,
-                placeholder: 0x8A8A92,
-                warning: 0xB91C1C,
-                accent: chosen.light,
-                accent_soft: accent::mix(chosen.light, 0xFFFFFF, 0.1),
-            }
-        }
-    }
-
-    /// A color with ink laid thinly over it while the pointer is there, and more
-    /// of it while the button is down. The accent takes more before it shows.
-    ///
-    /// Text on it is in ink: a fainter one would be too close to it.
-    pub(crate) fn shaded(&self, color: u32, touch: Touch) -> u32 {
-        let share = match touch {
-            Touch::None => return color,
-            Touch::Hovered => 0.05,
-            Touch::Pressed => 0.1,
-        };
-
-        accent::mix(self.ink, color, if color == self.accent { 2.0 * share } else { share })
-    }
-
-    /// Round corners, a thin border and a dark or light frame. Windows 10 does
-    /// not know the first two and leaves the window square.
-    pub(crate) fn style(&self, window: HWND) {
-        let set = |attribute: DWMWINDOWATTRIBUTE, value: i32| {
-            // SAFETY: each of these attributes is four bytes long.
-            let _ = unsafe { DwmSetWindowAttribute(window, attribute, (&raw const value).cast(), 4) };
-        };
-
-        set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0);
-        set(DWMWA_BORDER_COLOR, color_ref(self.border).0 as i32);
-        set(DWMWA_USE_IMMERSIVE_DARK_MODE, self.is_dark.into());
-    }
+    set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0);
+    set(DWMWA_BORDER_COLOR, color_ref(palette.edge).0 as i32);
+    set(DWMWA_USE_IMMERSIVE_DARK_MODE, palette.is_dark.into());
 }
 
 /// Whether the taskbar is light. It has a setting of its own.
@@ -168,30 +87,40 @@ fn personal(name: PCWSTR) -> Option<u32> {
     (read == ERROR_SUCCESS).then_some(value)
 }
 
-/// A palette with its brushes.
+/// A palette, and brushes for what is painted often.
 pub(crate) struct Theme {
     pub(crate) palette: Palette,
     pub(crate) background: Brush,
-    pub(crate) surface: Brush,
-    pub(crate) raised: Brush,
+    pub(crate) foot: Brush,
+    pub(crate) page: Brush,
+    pub(crate) side: Brush,
+    pub(crate) field: Brush,
+    pub(crate) key: Brush,
+    pub(crate) line: Brush,
     pub(crate) selection: Brush,
+    pub(crate) lit: Brush,
     pub(crate) border: Brush,
-    pub(crate) accent: Brush,
-    pub(crate) accent_soft: Brush,
-    pub(crate) thumb: Brush,
+    pub(crate) ink: Brush,
+    pub(crate) on_ink: Brush,
+    pub(crate) placeholder: Brush,
 }
 
 impl Theme {
     pub(crate) fn new(palette: Palette) -> Self {
         Self {
             background: Brush::new(palette.background),
-            surface: Brush::new(palette.surface),
-            raised: Brush::new(palette.raised),
+            foot: Brush::new(palette.foot),
+            page: Brush::new(palette.page),
+            side: Brush::new(palette.side),
+            field: Brush::new(palette.field),
+            key: Brush::new(palette.key),
+            line: Brush::new(palette.line),
             selection: Brush::new(palette.selection),
+            lit: Brush::new(palette.lit),
             border: Brush::new(palette.border),
-            accent: Brush::new(palette.accent),
-            accent_soft: Brush::new(palette.accent_soft),
-            thumb: Brush::new(palette.placeholder),
+            ink: Brush::new(palette.ink),
+            on_ink: Brush::new(palette.on_ink),
+            placeholder: Brush::new(palette.placeholder),
             palette,
         }
     }
@@ -206,15 +135,19 @@ pub(crate) mod glyph {
     pub(crate) const CALCULATOR: &str = "\u{E8EF}";
     pub(crate) const CHECK: &str = "\u{E73E}";
     pub(crate) const DOWN: &str = "\u{E70D}";
+    /// An exclamation mark in a circle.
+    pub(crate) const ERROR: &str = "\u{E783}";
     pub(crate) const CLOSE: &str = "\u{E8BB}";
-    pub(crate) const MINIMIZE: &str = "\u{E921}";
 }
 
 pub(crate) struct Fonts {
     pub(crate) query: Font,
     pub(crate) query_compact: Font,
+    /// The name in a row, and what is bold in it.
     pub(crate) name: Font,
+    pub(crate) name_bold: Font,
     pub(crate) row: Font,
+    pub(crate) row_bold: Font,
     pub(crate) small: Font,
     pub(crate) glyph: Font,
     pub(crate) glyph_large: Font,
@@ -228,12 +161,14 @@ impl Fonts {
         Self {
             query: faces.display(13.0, NORMAL),
             query_compact: faces.text(11.0, NORMAL),
-            name: faces.text(10.5, SEMIBOLD),
+            name: faces.text(10.5, NORMAL),
+            name_bold: faces.text(10.5, SEMIBOLD),
             row: faces.text(9.5, NORMAL),
+            row_bold: faces.text(9.5, SEMIBOLD),
             small: faces.text(8.5, NORMAL),
-            glyph: faces.icons(12.0),
-            glyph_large: faces.icons(15.0),
-            glyph_small: faces.icons(10.0),
+            glyph: faces.icons(12.0, NORMAL),
+            glyph_large: faces.icons(15.0, NORMAL),
+            glyph_small: faces.icons(10.0, NORMAL),
         }
     }
 }
@@ -260,20 +195,19 @@ impl Faces {
     }
 
     pub(crate) fn display(&self, points: f64, weight: i32) -> Font {
-        self.font(0, points, weight)
+        Font::new(self.names[0], self.height(points), weight)
     }
 
     pub(crate) fn text(&self, points: f64, weight: i32) -> Font {
-        self.font(1, points, weight)
+        Font::new(self.names[1], self.height(points), weight)
     }
 
-    pub(crate) fn icons(&self, points: f64) -> Font {
-        self.font(2, points, NORMAL)
+    pub(crate) fn icons(&self, points: f64, weight: i32) -> Font {
+        Font::smooth(self.names[2], self.height(points), weight)
     }
 
-    fn font(&self, family: usize, points: f64, weight: i32) -> Font {
-        let height = (points * f64::from(self.dpi) / 72.0).round_ties_even() as i32;
-        Font::new(self.names[family], height, weight)
+    fn height(&self, points: f64) -> i32 {
+        (points * f64::from(self.dpi) / 72.0).round_ties_even() as i32
     }
 }
 
@@ -290,66 +224,61 @@ fn windows_build() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gdi::tests::{is_grey, pixels};
+    use crate::gdi::{Canvas, Fit};
+    use glide_core::placement::Rect;
+    use windows::Win32::Graphics::Gdi::{SetBkMode, TRANSPARENT};
 
-    /// The contrast of two colors after WCAG, from 1 to 21.
-    fn contrast(one: u32, other: u32) -> f64 {
-        let light = |color: u32| {
-            let part = |shift: u32, share: f64| {
-                let part = f64::from(color >> shift & 0xFF) / 255.0;
-                share * if part <= 0.04045 { part / 12.92 } else { ((part + 0.055) / 1.055).powf(2.4) }
-            };
-            part(16, 0.2126) + part(8, 0.7152) + part(0, 0.0722) + 0.05
-        };
-        let (one, other) = (light(one), light(other));
-        one.max(other) / one.min(other)
-    }
-
+    /// Without the colors of ClearType, a sign is still about as strong as
+    /// with them.
     #[test]
-    fn every_pair_can_be_read() {
-        for is_dark in [true, false] {
-            for chosen in &accent::ALL {
-                let colors = Palette::new(is_dark, chosen);
-                let Palette { background, surface, raised, selection, ink, dim, accent, accent_soft, .. } =
-                    colors;
-                let check = |least: f64, what: &str, color: u32, ground: u32| {
-                    let found = contrast(color, ground);
-                    let name = chosen.name;
-                    assert!(
-                        found >= least,
-                        "{what}, {name}, dark {is_dark}: {color:06X} on {ground:06X} {found:.2}"
-                    );
-                };
-                let text = |what, color, ground| check(4.5, what, color, ground);
-                let line = |what, color, ground| check(3.0, what, color, ground);
+    fn a_sign_has_weight_and_no_color() {
+        const SIZE: i32 = 64;
+        const WHITE: u32 = 0xFFFFFF;
+        let area = Rect::at(0, 0, SIZE, SIZE);
 
-                for ground in [background, surface, raised, selection] {
-                    text("text", ink, ground);
-                    text("faint text", dim, ground);
-                    text("accent", accent, ground);
+        let signs = [
+            (glyph::SEARCH, 15.0),
+            (glyph::SETTINGS, 12.0),
+            (glyph::ERROR, 11.0),
+            (glyph::GLOBE, 10.0),
+            (glyph::COMMAND, 10.0),
+            (glyph::CALCULATOR, 10.0),
+            (glyph::DOWN, 8.0),
+            (glyph::CLOSE, 8.0),
+        ];
+
+        for dpi in [96, 120, 144, 192] {
+            let faces = Faces::new(dpi);
+
+            for (sign, points) in signs {
+                for (color, ground) in
+                    [(0x111111, WHITE), (0x5F5F5F, WHITE), (0x8A8A8A, WHITE), (0xFAFAFA, 0), (0xA8A8A8, 0)]
+                {
+                    let drawn = |draw: &dyn Fn(Canvas)| {
+                        pixels(SIZE, SIZE, |dc| {
+                            // SAFETY: the context is that of the picture.
+                            unsafe { SetBkMode(dc, TRANSPARENT) };
+                            Canvas(dc).fill(area, &Brush::new(ground));
+                            draw(Canvas(dc));
+                        })
+                    };
+                    let weight = |pixels: &[u32]| -> u32 {
+                        let green = |color: u32| color >> 8 & 0xFF;
+                        pixels.iter().map(|&pixel| green(pixel).abs_diff(green(ground))).sum()
+                    };
+
+                    let grey = drawn(&|canvas| canvas.sign(&faces.icons(points, NORMAL), sign, area, color));
+                    let colored = drawn(&|canvas| {
+                        canvas.font(&Font::new(faces.names[2], faces.height(points), NORMAL));
+                        canvas.text(sign, area, Fit::Center, color);
+                    });
+
+                    let what = format!("{sign:?}, {points} points at {dpi}, {color:06X}");
+                    assert!(grey.iter().all(|&pixel| is_grey(pixel)), "{what} has a color");
+                    let (grey, colored) = (weight(&grey), weight(&colored));
+                    assert!(colored > 0 && grey * 4 >= colored * 3, "{what}: {grey} of {colored}");
                 }
-
-                for ground in [background, surface] {
-                    text("an error", colors.warning, ground);
-                }
-
-                for ground in [background, surface, raised] {
-                    line("the line around a field", dim, ground);
-                    line("the focus", accent, ground);
-                }
-
-                for touch in [Touch::Hovered, Touch::Pressed] {
-                    for ground in [background, raised, selection, accent_soft] {
-                        assert_ne!(colors.shaded(ground, touch), ground);
-                        text("text under the pointer", ink, colors.shaded(ground, touch));
-                    }
-
-                    text("the main button", background, colors.shaded(accent, touch));
-                    line("a lit sign", accent, colors.shaded(accent_soft, touch));
-                }
-
-                text("the main button", background, colors.shaded(accent, Touch::None));
-                text("a lit field", accent, accent_soft);
-                line("the mark of a list", colors.placeholder, background);
             }
         }
     }

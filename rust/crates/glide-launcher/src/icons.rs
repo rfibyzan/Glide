@@ -1,4 +1,5 @@
-//! The shell's small icons for the rows on screen.
+//! The shell's icons for the rows on screen: large ones in the launcher, small
+//! ones in the bars.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -11,7 +12,7 @@ use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBU
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 use windows::Win32::UI::Shell::{
-    SHFILEINFOW, SHGFI_ICON, SHGFI_SMALLICON, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
+    SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
 use windows::core::HSTRING;
@@ -27,7 +28,8 @@ const OWN_ICON: [&str; 8] = [".exe", ".lnk", ".ico", ".url", ".appref-ms", ".msc
 
 #[derive(Default)]
 pub(crate) struct Icons {
-    kept: RefCell<HashMap<String, HICON>>,
+    /// By whether they are large, and by what rows with the same one share.
+    kept: RefCell<HashMap<(bool, String), HICON>>,
     /// Ends when the warm-up has its first icon.
     first: Cell<Option<Receiver<()>>>,
 }
@@ -35,19 +37,24 @@ pub(crate) struct Icons {
 impl Icons {
     /// The icons for the rows of one painting. None of them goes away before
     /// the next.
-    pub(crate) fn of<'a>(&self, rows: impl Iterator<Item = (&'a str, bool)> + Clone) -> Vec<HICON> {
+    pub(crate) fn of<'a>(
+        &self,
+        rows: impl Iterator<Item = (&'a str, bool)> + Clone,
+        is_large: bool,
+    ) -> Vec<HICON> {
         if self.kept.borrow().len() + rows.clone().count() > MOST {
             self.clear();
         }
 
-        rows.map(|(path, is_directory)| self.get(path, is_directory)).collect()
+        rows.map(|(path, is_directory)| self.get(path, is_directory, is_large)).collect()
     }
 
     /// A handle that is not valid when the shell has no icon.
-    fn get(&self, path: &str, is_directory: bool) -> HICON {
-        let source = Source::of(path, is_directory);
+    fn get(&self, path: &str, is_directory: bool, is_large: bool) -> HICON {
+        let mut source = Source::of(path, is_directory);
+        let key = (is_large, std::mem::take(&mut source.key));
 
-        if let Some(&icon) = self.kept.borrow().get(&source.key) {
+        if let Some(&icon) = self.kept.borrow().get(&key) {
             return icon;
         }
 
@@ -59,9 +66,9 @@ impl Icons {
 
         // The shell may let other messages in while it looks, so the cache is
         // not held meanwhile.
-        let icon = source.load(is_directory);
+        let icon = source.load(is_directory, is_large);
 
-        if let Some(double) = self.kept.borrow_mut().insert(source.key, icon) {
+        if let Some(double) = self.kept.borrow_mut().insert(key, icon) {
             destroy(double);
         }
 
@@ -75,7 +82,7 @@ impl Icons {
     /// The first icon a process asks for makes the shell load its image lists,
     /// which took most of the first painting. Asking for about one screen of
     /// icons at the start, out of the way, moves that wait to where nobody
-    /// sees it.
+    /// sees it. They are those of the launcher.
     pub(crate) fn warm_up(&self, recent: &[String]) {
         const ROWS: usize = 10;
 
@@ -98,7 +105,7 @@ impl Icons {
                 let source = Source::of(path, is_directory);
 
                 if !seen.contains(&source.key) {
-                    destroy(source.load(is_directory));
+                    destroy(source.load(is_directory, true));
                     seen.insert(source.key);
                 }
             };
@@ -169,10 +176,10 @@ impl Source {
         Self { key, lookup: format!("file{extension}"), from_file: false }
     }
 
-    fn load(&self, is_directory: bool) -> HICON {
+    fn load(&self, is_directory: bool, is_large: bool) -> HICON {
         let mut info = SHFILEINFOW::default();
         let attributes = if is_directory { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_NORMAL };
-        let mut flags = SHGFI_ICON | SHGFI_SMALLICON;
+        let mut flags = SHGFI_ICON | if is_large { SHGFI_LARGEICON } else { SHGFI_SMALLICON };
 
         if !self.from_file {
             flags |= SHGFI_USEFILEATTRIBUTES;
@@ -195,6 +202,9 @@ impl Source {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::Graphics::Gdi::{BITMAP, DeleteObject, GetObjectW};
+    use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+
     use super::*;
 
     #[test]
@@ -217,6 +227,21 @@ mod tests {
         assert_eq!(of("é", false).0, "<file>");
     }
 
+    fn width(icon: HICON) -> i32 {
+        let (mut parts, mut picture) = (ICONINFO::default(), BITMAP::default());
+
+        // SAFETY: the two bitmaps are copies for the caller, who deletes them.
+        unsafe {
+            GetIconInfo(icon, &mut parts).unwrap();
+            let size = size_of::<BITMAP>() as i32;
+            GetObjectW(parts.hbmMask.into(), size, Some((&raw mut picture).cast()));
+            let _ = DeleteObject(parts.hbmMask.into());
+            let _ = DeleteObject(parts.hbmColor.into());
+        }
+
+        picture.bmWidth
+    }
+
     #[test]
     fn icons_are_kept_until_there_are_too_many() {
         // The only test that asks the shell, so that the first icons of this
@@ -226,13 +251,20 @@ mod tests {
         thread::sleep(Duration::from_millis(15));
 
         let rows = [(r"C:\a\x.txt", false), (r"D:\b\y.TXT", false), (r"C:\a", true)];
-        let first = icons.of(rows.into_iter());
+        let first = icons.of(rows.into_iter(), true);
         assert!(first.iter().all(|icon| !icon.is_invalid()), "{first:?}");
         assert_eq!(first[0], first[1]);
         assert_ne!(first[0], first[2]);
 
+        // A bar has small ones of the same files, and the large ones stay.
+        let small = icons.of(rows.into_iter(), false);
+        assert!(width(small[0]) > 0 && width(small[0]) < width(first[0]));
+        assert_eq!(icons.of(rows.into_iter(), true), first);
+        icons.clear();
+        icons.of(rows.into_iter(), true);
+
         let made_up: Vec<String> = (0..MOST).map(|number| format!(r"C:\x.made-up-{number}")).collect();
-        let of = |rows: &[String]| icons.of(rows.iter().map(|path| (&**path, false))).len();
+        let of = |rows: &[String]| icons.of(rows.iter().map(|path| (&**path, false)), true).len();
         assert_eq!(of(&made_up[..MOST - 2]), MOST - 2);
         assert_eq!(icons.kept.borrow().len(), MOST);
         assert_eq!(of(&made_up[MOST - 2..]), 2);

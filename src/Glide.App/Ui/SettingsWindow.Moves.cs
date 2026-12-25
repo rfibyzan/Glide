@@ -84,7 +84,7 @@ internal sealed unsafe partial class SettingsWindow
 
     /// <summary>The line around a control: that of an error while it refuses something.</summary>
     private int LineColor(Control? control, int color) =>
-        RefusalOf(control) is Refusal refusal ? AccentPresets.Mix(_palette.Warning, color, refusal.Color) : color;
+        RefusalOf(control) is Refusal refusal ? Palette.Mix(_palette.Ink, color, refusal.Color) : color;
 
     /// <summary>Draws what moves as it is at this moment, until all of it is at rest.</summary>
     private void GoOnMoving(long now)

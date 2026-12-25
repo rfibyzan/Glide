@@ -22,7 +22,6 @@ const SHIFT: usize = 0x0004;
 #[derive(Default)]
 pub(crate) struct Pointer {
     pub(crate) is_on_gear: Cell<bool>,
-    row: Cell<Option<usize>>,
     /// Windows repeats the last position when the window under it changes. That
     /// is no movement and selects nothing.
     last: Cell<Option<(i32, i32)>>,
@@ -43,7 +42,6 @@ pub(crate) fn is_held(key: VIRTUAL_KEY) -> bool {
 impl Launcher {
     pub(crate) fn on_key(&self, key: u16) {
         self.pointer.last.set(None);
-        self.pointer.row.set(None);
 
         let (control, shift) = (is_held(VK_CONTROL), is_held(VK_SHIFT));
         let key = VIRTUAL_KEY(key);
@@ -105,7 +103,7 @@ impl Launcher {
                 let row = self.scroll.get() + on_screen;
 
                 if on_screen < self.visible_rows().min(NUMBERED) && row < self.rows.borrow().len() {
-                    self.selected.set(row);
+                    self.select(row);
                     self.open_selected();
                 }
             }
@@ -154,10 +152,23 @@ impl Launcher {
         }
 
         let selected = self.selected.get().saturating_add_signed(rows).min(count - 1);
-        self.selected.set(selected);
         self.is_on_row.set(true);
-        self.scroll.set(list::reveal(self.scroll.get(), selected, self.visible_rows()));
-        self.redraw();
+        self.select(selected);
+        let scroll = list::reveal(self.scroll.get(), selected, self.visible_rows());
+
+        if self.scroll.replace(scroll) != scroll {
+            self.redraw();
+        }
+    }
+
+    /// Chooses a row and leaves the list where it is.
+    pub(crate) fn select(&self, row: usize) {
+        let before = self.selected.replace(row);
+
+        if before != row {
+            self.redraw_row(before);
+            self.redraw_row(row);
+        }
     }
 
     pub(crate) fn scroll_by(&self, rows: isize) {
@@ -247,23 +258,22 @@ impl Launcher {
         }
 
         let (is_on_gear, row) = (self.is_gear(at), self.row_at(at));
-        let mut has_changed = self.pointer.is_on_gear.replace(is_on_gear) != is_on_gear;
-        has_changed |= self.pointer.row.replace(row) != row;
 
-        if let Some(row) = row {
-            has_changed |= self.selected.replace(row) != row;
+        if self.pointer.is_on_gear.replace(is_on_gear) != is_on_gear {
+            self.redraw();
         }
 
-        if has_changed {
-            self.redraw();
+        if let Some(row) = row {
+            self.select(row);
         }
     }
 
     pub(crate) fn on_mouse_leave(&self) {
         self.pointer.is_watched.set(false);
-        self.pointer.is_on_gear.set(false);
-        self.pointer.row.set(None);
-        self.redraw();
+
+        if self.pointer.is_on_gear.replace(false) {
+            self.redraw();
+        }
     }
 
     fn stop_selecting(&self) {
@@ -296,8 +306,7 @@ impl Launcher {
             return false;
         };
 
-        self.selected.set(row);
-        self.redraw();
+        self.select(row);
         true
     }
 

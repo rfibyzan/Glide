@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using Glide.App.Win32;
+using Glide.Core.Ui;
 
 namespace Glide.App.Ui;
 
@@ -9,7 +11,7 @@ internal static unsafe class UiNative
     private const int DwmwaWindowCornerPreference = 33;
     private const int DwmwaBorderColor = 34;
     private const int DwmwcpRound = 2;
-    private const int NullPen = 8;
+    private const int DcBrush = 18;
 
     /// <summary>
     /// Windows 11 rounds the window and draws a hairline border in the theme's
@@ -20,44 +22,50 @@ internal static unsafe class UiNative
         int corner = DwmwcpRound;
         DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, &corner, sizeof(int));
 
-        int border = Palette.ToColorRef(palette.Border);
+        int border = Palette.ToColorRef(palette.Edge);
         DwmSetWindowAttribute(hwnd, DwmwaBorderColor, &border, sizeof(int));
 
         int dark = palette.IsDark ? 1 : 0;
         DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, &dark, sizeof(int));
     }
 
-    /// <summary>A filled rounded rectangle with no outline.</summary>
-    public static void FillRounded(IntPtr dc, int left, int top, int right, int bottom, int radius, IntPtr brush)
+    /// <summary>The brush every device context has, in this color. There is nothing to delete.</summary>
+    public static IntPtr Brush(IntPtr dc, int rgb)
+    {
+        _ = SetDCBrushColor(dc, Palette.ToColorRef(rgb));
+        return GetStockObject(DcBrush);
+    }
+
+    public static void Fill(IntPtr dc, int left, int top, int right, int bottom, int rgb)
+    {
+        var area = new NativeMethods.Rect { Left = left, Top = top, Right = right, Bottom = bottom };
+        NativeMethods.FillRect(dc, ref area, Brush(dc, rgb));
+    }
+
+    /// <summary>A filled rectangle with round corners and no outline.</summary>
+    public static void FillRounded(IntPtr dc, int left, int top, int right, int bottom, int radius, int rgb)
     {
         if (right <= left || bottom <= top)
         {
             return;
         }
 
-        IntPtr oldPen = SelectObject(dc, GetStockObject(NullPen));
-        IntPtr oldBrush = SelectObject(dc, brush);
-
-        // RoundRect excludes the right and bottom edge when no pen is drawn.
-        RoundRect(dc, left, top, right + 1, bottom + 1, radius * 2, radius * 2);
-
-        SelectObject(dc, oldBrush);
-        SelectObject(dc, oldPen);
+        radius = Disc.Fitted(radius, right - left, bottom - top);
+        Fill(dc, left + radius, top, right - radius, bottom, rgb);
+        Fill(dc, left, top + radius, left + radius, bottom - radius, rgb);
+        Fill(dc, right - radius, top + radius, right, bottom - radius, rgb);
+        Disc.DrawCorners(dc, left, top, right, bottom, radius, radius, rgb);
     }
 
-    /// <summary>Only the line around a rounded rectangle, inside its area.</summary>
-    public static void DrawRing(IntPtr dc, Glide.App.Win32.NativeMethods.Rect area, int radius, int width, int color)
+    /// <summary>Only the line around a rectangle with round corners, inside its area.</summary>
+    public static void DrawRing(IntPtr dc, NativeMethods.Rect area, int radius, int width, int rgb)
     {
-        const int InsideFrame = 6;
-        const int HollowBrush = 5;
-
-        IntPtr pen = CreatePen(InsideFrame, width, Palette.ToColorRef(color));
-        IntPtr oldPen = SelectObject(dc, pen);
-        IntPtr oldBrush = SelectObject(dc, GetStockObject(HollowBrush));
-        RoundRect(dc, area.Left, area.Top, area.Right, area.Bottom, radius * 2, radius * 2);
-        SelectObject(dc, oldBrush);
-        SelectObject(dc, oldPen);
-        Glide.App.Win32.NativeMethods.DeleteObject(pen);
+        radius = Disc.Fitted(Math.Max(radius, width), area.Width, area.Height);
+        Fill(dc, area.Left + radius, area.Top, area.Right - radius, area.Top + width, rgb);
+        Fill(dc, area.Left + radius, area.Bottom - width, area.Right - radius, area.Bottom, rgb);
+        Fill(dc, area.Left, area.Top + radius, area.Left + width, area.Bottom - radius, rgb);
+        Fill(dc, area.Right - width, area.Top + radius, area.Right, area.Bottom - radius, rgb);
+        Disc.DrawCorners(dc, area.Left, area.Top, area.Right, area.Bottom, radius, width, rgb);
     }
 
     /// <summary>
@@ -67,17 +75,40 @@ internal static unsafe class UiNative
     public static string IconFontFace =>
         Environment.OSVersion.Version.Build >= 22000 ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
 
+    /// <summary>Signs have edges in grey: ClearType would give small ones a color.</summary>
+    public static uint QualityOf(string face) =>
+        face == IconFontFace ? NativeMethods.AntialiasedQuality : NativeMethods.ClearTypeQuality;
+
     /// <summary>Segoe UI Variable on Windows 11, plain Segoe UI elsewhere.</summary>
     public static string TextFontFace(bool display) =>
         Environment.OSVersion.Version.Build >= 22000
             ? (display ? "Segoe UI Variable Display" : "Segoe UI Variable Text")
             : "Segoe UI";
 
+    /// <summary>An exclamation mark in a circle.</summary>
+    public const string GlyphError = "\uE783";
     public const string GlyphSearch = "";
     public const string GlyphSettings = "";
     public const string GlyphGlobe = "";
     public const string GlyphCommand = "";
     public const string GlyphCalculator = "";
+
+    /// <summary>
+    /// A sign of the icon font in the middle of the area. GDI draws dark ones
+    /// with grey edges too pale: a second time gives them their weight back.
+    /// </summary>
+    public static void DrawSign(IntPtr dc, IntPtr font, string sign, int left, int top, int right, int bottom, int rgb)
+    {
+        const int Light = 0x90;
+
+        NativeMethods.SelectObject(dc, font);
+        NativeMethods.SetTextColor(dc, Palette.ToColorRef(rgb));
+        for (int times = (rgb & 0xFF) < Light ? 2 : 1; times > 0; times--)
+        {
+            var area = new NativeMethods.Rect { Left = left, Top = top, Right = right, Bottom = bottom };
+            NativeMethods.DrawTextW(dc, sign, sign.Length, ref area, NativeMethods.DtCenter | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
+        }
+    }
 
     /// <summary>
     /// The logo embedded as the exe's icon (<c>ApplicationIcon</c>; the C#
@@ -88,7 +119,7 @@ internal static unsafe class UiNative
     {
         const int IconResourceId = 32512;
         const uint ImageIcon = 1;
-        return LoadImageW(Glide.App.Win32.NativeMethods.GetModuleHandleW(null), IconResourceId, ImageIcon, size, size, 0);
+        return LoadImageW(NativeMethods.GetModuleHandleW(null), IconResourceId, ImageIcon, size, size, 0);
     }
 
     [DllImport("user32.dll")]
@@ -110,16 +141,10 @@ internal static unsafe class UiNative
     }
 
     [DllImport("gdi32.dll")]
-    private static extern bool RoundRect(IntPtr dc, int left, int top, int right, int bottom, int width, int height);
-
-    [DllImport("gdi32.dll")]
     private static extern IntPtr GetStockObject(int index);
 
     [DllImport("gdi32.dll")]
-    private static extern IntPtr CreatePen(int style, int width, int color);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+    private static extern int SetDCBrushColor(IntPtr dc, int color);
 
     [DllImport("user32.dll")]
     public static extern bool DrawIconEx(IntPtr dc, int x, int y, IntPtr icon, int width, int height, uint step, IntPtr flickerBrush, uint flags);
@@ -128,5 +153,5 @@ internal static unsafe class UiNative
     public static extern bool DestroyIcon(IntPtr icon);
 
     [DllImport("user32.dll")]
-    public static extern bool GetWindowRect(IntPtr hwnd, out Glide.App.Win32.NativeMethods.Rect rect);
+    public static extern bool GetWindowRect(IntPtr hwnd, out NativeMethods.Rect rect);
 }

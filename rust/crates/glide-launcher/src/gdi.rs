@@ -1,29 +1,30 @@
 //! Drawing with GDI: brushes, fonts, text and the picture a window is painted
 //! into before it goes on screen.
 
+use std::cell::RefCell;
+
 use glide_core::placement::Rect;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
-    CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_GUI_FONT, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER,
-    DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_PATH_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER,
-    DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, FONT_QUALITY, FillRect, GetDC, GetStockObject,
-    GetTextExtentExPointW, GetTextExtentPoint32W, HBITMAP, HBRUSH, HDC, HFONT, HOLLOW_BRUSH,
-    IntersectClipRect, NULL_PEN, OUT_DEFAULT_PRECIS, PS_INSIDEFRAME, ReleaseDC, RestoreDC, RoundRect,
-    SRCCOPY, SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
+    BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC,
+    CreateDIBSection, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_GUI_FONT, DIB_RGB_COLORS,
+    DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_PATH_ELLIPSIS,
+    DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, FONT_QUALITY,
+    FillRect, GdiAlphaBlend, GdiFlush, GetDC, GetStockObject, GetTextExtentExPointW, GetTextExtentPoint32W,
+    HBITMAP, HBRUSH, HDC, HFONT, IntersectClipRect, OUT_DEFAULT_PRECIS, ReleaseDC, RestoreDC, SRCCOPY,
+    SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx, HICON};
 use windows::core::{HSTRING, PCWSTR};
 
-const CLEARTYPE: FONT_QUALITY = FONT_QUALITY(5);
-
-pub(crate) struct Brush(pub(crate) HBRUSH);
+/// A brush, and its color as 0xRRGGBB.
+pub(crate) struct Brush(pub(crate) HBRUSH, u32);
 
 impl Brush {
-    /// `color` is 0xRRGGBB.
     pub(crate) fn new(color: u32) -> Self {
         // SAFETY: it only takes a number.
-        Self(unsafe { CreateSolidBrush(color_ref(color)) })
+        Self(unsafe { CreateSolidBrush(color_ref(color)) }, color)
     }
 }
 
@@ -37,7 +38,23 @@ impl Drop for Brush {
 pub(crate) struct Font(pub(crate) HFONT);
 
 impl Font {
+    /// Letters with the edges of ClearType: without them, thin dark ones on
+    /// white turn pale.
     pub(crate) fn new(face: &str, height: i32, weight: i32) -> Self {
+        #[cfg(test)]
+        if tests::IS_GREY.get() {
+            return Self::smooth(face, height, weight);
+        }
+
+        Self::with(face, height, weight, CLEARTYPE_QUALITY)
+    }
+
+    /// With edges in grey, for signs: ClearType would give small ones a color.
+    pub(crate) fn smooth(face: &str, height: i32, weight: i32) -> Self {
+        Self::with(face, height, weight, ANTIALIASED_QUALITY)
+    }
+
+    fn with(face: &str, height: i32, weight: i32, quality: FONT_QUALITY) -> Self {
         // SAFETY: the name outlives the call.
         Self(unsafe {
             CreateFontW(
@@ -52,7 +69,7 @@ impl Font {
                 DEFAULT_CHARSET,
                 OUT_DEFAULT_PRECIS,
                 CLIP_DEFAULT_PRECIS,
-                CLEARTYPE,
+                quality,
                 0,
                 &HSTRING::from(face),
             )
@@ -137,35 +154,50 @@ impl Canvas {
             return;
         }
 
-        unsafe {
-            let pen = SelectObject(self.0, GetStockObject(NULL_PEN));
-            let old = SelectObject(self.0, brush.0.into());
-            // Without a pen, the right and bottom edge are left out.
-            let _ = RoundRect(
-                self.0,
-                area.left,
-                area.top,
-                area.right + 1,
-                area.bottom + 1,
-                radius * 2,
-                radius * 2,
-            );
-            SelectObject(self.0, old);
-            SelectObject(self.0, pen);
-        }
+        let radius = fitted(radius, area);
+        let (top, bottom) = (area.top + radius, area.bottom - radius);
+        self.fill(Rect { left: area.left + radius, right: area.right - radius, ..area }, brush);
+        self.fill(Rect { right: area.left + radius, top, bottom, ..area }, brush);
+        self.fill(Rect { left: area.right - radius, top, bottom, ..area }, brush);
+        self.corners(area, (radius, radius, brush.1));
     }
 
     /// Only the line around a rectangle with round corners, inside its area.
     pub(crate) fn ring(self, area: Rect, radius: i32, width: i32, color: u32) {
-        unsafe {
-            let pen = CreatePen(PS_INSIDEFRAME, width, color_ref(color));
-            let old_pen = SelectObject(self.0, pen.into());
-            let old_brush = SelectObject(self.0, GetStockObject(HOLLOW_BRUSH));
-            let _ = RoundRect(self.0, area.left, area.top, area.right, area.bottom, radius * 2, radius * 2);
-            SelectObject(self.0, old_brush);
-            SelectObject(self.0, old_pen);
-            let _ = DeleteObject(pen.into());
+        let (brush, radius) = (Brush::new(color), fitted(radius.max(width), area));
+        let (left, right) = (area.left + radius, area.right - radius);
+        let (top, bottom) = (area.top + radius, area.bottom - radius);
+        self.fill(Rect { left, right, bottom: area.top + width, ..area }, &brush);
+        self.fill(Rect { left, right, top: area.bottom - width, ..area }, &brush);
+        self.fill(Rect { top, bottom, right: area.left + width, ..area }, &brush);
+        self.fill(Rect { top, bottom, left: area.right - width, ..area }, &brush);
+        self.corners(area, (radius, width, color));
+    }
+
+    /// Lays the quarters of a disc into the corners of an area.
+    fn corners(self, area: Rect, disc @ (radius, ..): (i32, i32, u32)) {
+        if radius <= 0 {
+            return;
         }
+
+        DISC.with_borrow_mut(|kept| {
+            let from = kept.get_or_insert_with(Disc::new);
+            from.draw(disc);
+
+            for (x, y) in [(0, 0), (radius, 0), (0, radius), (radius, radius)] {
+                let left = if x == 0 { area.left } else { area.right - radius };
+                let top = if y == 0 { area.top } else { area.bottom - radius };
+                let how = BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                    ..Default::default()
+                };
+                let _ = unsafe {
+                    GdiAlphaBlend(self.0, left, top, radius, radius, from.dc, x, y, radius, radius, how)
+                };
+            }
+        });
     }
 
     /// The font of what is drawn and measured from now on.
@@ -188,6 +220,17 @@ impl Canvas {
         unsafe {
             SetTextColor(self.0, color_ref(color));
             DrawTextW(self.0, text, &mut to_win(area), fit.flags());
+        }
+    }
+
+    /// A sign of the icon font in the middle of the area. GDI draws dark ones
+    /// with grey edges too pale: a second time gives them their weight back.
+    pub(crate) fn sign(self, font: &Font, sign: &str, area: Rect, color: u32) {
+        const LIGHT: u32 = 0x90;
+
+        self.font(font);
+        for _ in 0..if color & 0xFF < LIGHT { 2 } else { 1 } {
+            self.text(sign, area, Fit::Center, color);
         }
     }
 
@@ -265,6 +308,90 @@ impl Canvas {
     }
 }
 
+/// The radius of the corners an area has room for.
+fn fitted(radius: i32, area: Rect) -> i32 {
+    radius.min(area.width() / 2).min(area.height() / 2).clamp(0, Disc::MOST)
+}
+
+/// A disc or a ring with a smooth edge, which GDI cannot draw, as a picture to
+/// blend the quarters of into corners. The last one is kept: most corners that
+/// follow each other are alike.
+struct Disc {
+    dc: HDC,
+    bitmap: HBITMAP,
+    pixels: *mut u32,
+    /// The radius, how much of it from the edge inwards is filled, and the color.
+    drawn: (i32, i32, u32),
+}
+
+thread_local! {
+    static DISC: RefCell<Option<Disc>> = const { RefCell::new(None) };
+}
+
+impl Disc {
+    /// The largest radius: 26 pixels at a scaling of 300%.
+    const MOST: i32 = 80;
+    const SIDE: i32 = 2 * Self::MOST;
+
+    fn new() -> Self {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: Self::SIDE,
+                biHeight: -Self::SIDE,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut pixels = std::ptr::null_mut();
+
+        // SAFETY: the bitmap is in the context for as long as there is a disc.
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let bitmap =
+                CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut pixels, None, 0).unwrap_or_default();
+            SelectObject(dc, bitmap.into());
+            Self { dc, bitmap, pixels: pixels.cast(), drawn: (0, 0, 0) }
+        }
+    }
+
+    fn draw(&mut self, disc @ (radius, width, color): (i32, i32, u32)) {
+        if self.drawn == disc || self.pixels.is_null() {
+            return;
+        }
+
+        self.drawn = disc;
+        // SAFETY: GDI is done with the pixels then.
+        let _ = unsafe { GdiFlush() };
+        let middle = f64::from(radius);
+
+        for (y, x) in (0..2 * radius).flat_map(|y| (0..2 * radius).map(move |x| (y, x))) {
+            let far = (f64::from(x) + 0.5 - middle).hypot(f64::from(y) + 0.5 - middle);
+            let covered = |radius: f64| (radius - far + 0.5).clamp(0.0, 1.0);
+            let hole = if width < radius { covered(f64::from(radius - width)) } else { 0.0 };
+            let share = covered(middle) - hole;
+            // Windows wants the colors as strong as they are to show.
+            let part = |shift: u32| ((f64::from(color >> shift & 0xFF) * share).round() as u32) << shift;
+            let pixel = ((255.0 * share).round() as u32) << 24 | part(16) | part(8) | part(0);
+            // SAFETY: both are below `SIDE`, as `fitted` sees to.
+            unsafe { *self.pixels.add((y * Self::SIDE + x) as usize) = pixel };
+        }
+    }
+}
+
+impl Drop for Disc {
+    fn drop(&mut self) {
+        // SAFETY: a deleted context lets go of its bitmap, which nothing else uses.
+        unsafe {
+            let _ = DeleteDC(self.dc);
+            let _ = DeleteObject(self.bitmap.into());
+        }
+    }
+}
+
 /// Measures text as it will be in this window.
 pub(crate) fn measure<T>(window: HWND, read: impl FnOnce(Canvas) -> T) -> T {
     // SAFETY: the context is only used until it is given back.
@@ -288,8 +415,15 @@ pub(crate) struct Picture {
 }
 
 impl Picture {
-    /// Draws at the given size and copies the result to `target`.
-    pub(crate) fn paint(&mut self, target: HDC, width: i32, height: i32, draw: impl FnOnce(Canvas)) {
+    /// Draws at the given size and copies the result to `target`. Only what
+    /// is in `part` is drawn anew; all of it when the size is another one.
+    pub(crate) fn paint(
+        &mut self,
+        target: HDC,
+        (width, height): (i32, i32),
+        mut part: Rect,
+        draw: impl FnOnce(Canvas, Rect),
+    ) {
         if width <= 0 || height <= 0 {
             return;
         }
@@ -313,9 +447,11 @@ impl Picture {
 
                 self.bitmap = bitmap;
                 self.size = (width, height);
+                part = Rect::at(0, 0, width, height);
             }
 
-            draw(Canvas(self.dc));
+            let canvas = Canvas(self.dc);
+            canvas.clipped(part, || draw(canvas, part));
             SelectObject(self.dc, GetStockObject(DEFAULT_GUI_FONT));
             let _ = BitBlt(target, 0, 0, width, height, Some(self.dc), 0, 0, SRCCOPY);
         }
@@ -336,7 +472,7 @@ impl Drop for Picture {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::cell::RefCell;
+    use std::cell::Cell;
 
     use windows::Win32::Graphics::Gdi::{DT_MODIFYSTRING, GetCurrentObject, HGDIOBJ, OBJ_FONT};
 
@@ -366,6 +502,8 @@ pub(crate) mod tests {
     }
 
     thread_local! {
+        /// Whether letters have grey edges, so that a test can look for colors.
+        pub(crate) static IS_GREY: Cell<bool> = const { Cell::new(false) };
         static NOTES: RefCell<Option<Vec<Drawn>>> = const { RefCell::new(None) };
     }
 
@@ -401,6 +539,123 @@ pub(crate) mod tests {
                 is_whole: matches!(fit, Fit::LeftWhole),
             });
         });
+    }
+
+    /// What is drawn on black, row after row as 0xRRGGBB.
+    pub(crate) fn pixels(width: i32, height: i32, draw: impl FnOnce(HDC)) -> Vec<u32> {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        // SAFETY: the pixels are read before their bitmap goes.
+        unsafe {
+            let mut pixels = std::ptr::null_mut();
+            let dc = CreateCompatibleDC(None);
+            let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut pixels, None, 0).unwrap();
+            SelectObject(dc, bitmap.into());
+            draw(dc);
+            let _ = GdiFlush();
+            let pixels = std::slice::from_raw_parts(pixels.cast::<u32>(), (width * height) as usize);
+            // The highest byte says nothing here.
+            let answer = pixels.iter().map(|pixel| pixel & 0xFFFFFF).collect();
+            let _ = DeleteDC(dc);
+            let _ = DeleteObject(bitmap.into());
+            answer
+        }
+    }
+
+    pub(crate) fn is_grey(pixel: u32) -> bool {
+        pixel == (pixel & 0xFF) * 0x010101
+    }
+
+    /// The pixels of a shape on black, as rows of how light each is.
+    fn shape(width: i32, height: i32, draw: impl FnOnce(Canvas)) -> Vec<Vec<u32>> {
+        let pixels = pixels(width, height, |dc| draw(Canvas(dc)));
+        pixels.chunks(width as usize).map(|row| row.iter().map(|pixel| pixel & 0xFF).collect()).collect()
+    }
+
+    /// The same shape seen in a mirror at its side, and in one below it.
+    fn assert_even(rows: &[Vec<u32>]) {
+        assert!(rows.iter().eq(rows.iter().rev()), "{rows:?}");
+        assert!(rows.iter().all(|row| row.iter().eq(row.iter().rev())), "{rows:?}");
+    }
+
+    #[test]
+    fn round_corners_are_smooth_and_alike() {
+        let (area, white) = (Rect::at(10, 10, 40, 24), Brush::new(0xFFFFFF));
+        let rows = shape(60, 44, |canvas| canvas.rounded(area, 8, &white));
+        assert_even(&rows);
+
+        for (y, row) in rows.iter().enumerate() {
+            for (x, &light) in row.iter().enumerate() {
+                let (is_in, is_across, is_down) = (
+                    (10..50).contains(&x) && (10..34).contains(&y),
+                    (18..42).contains(&x),
+                    (18..26).contains(&y),
+                );
+
+                if !is_in {
+                    assert_eq!(light, 0, "outside, at {x}, {y}");
+                } else if is_across || is_down {
+                    assert_eq!(light, 255, "inside, at {x}, {y}");
+                }
+            }
+        }
+
+        let corner: Vec<u32> = (10..18).flat_map(|y| rows[y][10..18].to_vec()).collect();
+        assert_eq!((corner[0], corner[63]), (0, 255));
+        assert!(corner.iter().filter(|&&light| light > 0 && light < 255).count() >= 8, "{corner:?}");
+    }
+
+    /// The mark of a chosen row is 3 pixels wide at 100%.
+    #[test]
+    fn a_shape_smaller_than_its_corners_stays_in_its_area() {
+        let white = Brush::new(0xFFFFFF);
+
+        for (width, height) in [(3, 18), (3, 12), (1, 1), (2, 9), (40, 3), (0, 5), (5, -1)] {
+            let rows = shape(60, 40, |canvas| canvas.rounded(Rect::at(10, 10, width, height), 8, &white));
+            let lit = |x: usize, y: usize| rows[y][x] > 0;
+
+            for (x, y) in (0..60).flat_map(|x| (0..40).map(move |y| (x, y))) {
+                let is_in = (10..10 + width).contains(&(x as i32)) && (10..10 + height).contains(&(y as i32));
+                assert!(is_in || !lit(x, y), "{width} x {height}, at {x}, {y}");
+            }
+
+            if width > 0 && height > 0 {
+                assert_eq!(
+                    rows[10 + height as usize / 2][10 + width as usize / 2],
+                    255,
+                    "{width} x {height}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_ring_leaves_its_inside_alone() {
+        for (radius, width) in [(8, 2), (5, 1), (20, 3)] {
+            let rows = shape(60, 44, |canvas| {
+                canvas.fill(Rect::at(0, 0, 60, 44), &Brush::new(0x404040));
+                canvas.ring(Rect::at(10, 10, 40, 24), radius, width, 0xFFFFFF);
+            });
+            assert_even(&rows);
+            assert_eq!((rows[9][30], rows[10][30], rows[22][9]), (0x40, 255, 0x40));
+            // There is only a straight edge where the corners leave room for it.
+            assert!(rows[22][10] == 255 || radius > 12);
+            let edge = 10 + width as usize;
+            assert_eq!((rows[edge - 1][30], rows[edge][30], rows[22][30]), (255, 0x40, 0x40));
+            assert_eq!(rows[10][10], 0x40);
+            assert!(rows.iter().flatten().any(|&light| light > 0x40 && light < 255));
+        }
     }
 
     #[test]

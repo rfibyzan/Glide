@@ -117,6 +117,32 @@ branch `ui/stage-2`, 2026-12-25. No release has been made with it yet.
   because the message loop takes them before the window sees them; and a question that came
   before the first page was ready ended the program.
 
+### The interface in black, white and grey
+
+Design: `docs/superpowers/specs/2026-12-25-monochrome-theme-design.md`. Done in both versions on
+branch `ui/monochrome`, 2026-12-25. No release has been made with it yet.
+
+- Both themes have greys only, from one palette that the parity file compares. Icons of files,
+  folders and programs keep the colors Windows gives them.
+- The accent color of 2026-11-29 is gone from Options and from `settings.json`. A file that still
+  has one loads as before, and the next save leaves it out. The older notes below and above that
+  speak of an accent or of teal describe what there was then.
+- What a color said before is said by weight or shape now: matching letters are semibold, an error
+  has a sign beside it, a chosen row has a mark at its left.
+- Corners are smooth. The search window shows file icons at 32 pixels.
+- Signs such as the gear are smoothed in grey, as ClearType gave small ones an orange and a blue
+  edge. Dark ones are drawn twice, or GDI makes them pale. Letters keep ClearType, so their edges
+  have a color when enlarged.
+- Moving through the list paints only the two rows that change. A test paints the whole window
+  after every step and compares; for C# the same was done with a renamed copy.
+- Both versions were compared pixel by pixel in both themes: 20 pictures of the search window and
+  Options, 16 of the bar at a file dialog, 73 at scalings from 100% to 300%, and thousands of
+  states such as hover, pressed and focus. They differ in the About page, which names the version,
+  in a window that stands half outside the screen, and once in an icon from Windows, by one step
+  of 255. A few pictures were taken while a text box of Windows was painting itself.
+- **Not tried by hand:** the Explorer bar in the new look, which shares the code of the dialog bar,
+  and a high contrast theme.
+
 ---
 
 ## 1. What is done

@@ -138,7 +138,7 @@ internal sealed partial class SearchWindow
 
         if (FooterHeight > 0)
         {
-            string keys = string.Join(", ", FooterHints.Split("        ").Select(key => key.Replace("  ", " ")));
+            string keys = string.Join(", ", FooterKeys.Select(key => $"{key.Key} {key.What}"));
             AddText(FooterId, keys, Box.At(0, client.Height - FooterHeight, client.Width, FooterHeight));
         }
 
@@ -204,8 +204,7 @@ internal sealed partial class SearchWindow
         {
             case Act.Press:
                 // As with a click on it.
-                _selected = id.Piece;
-                NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+                Select(id.Piece);
                 OpenSelected();
                 return true;
 

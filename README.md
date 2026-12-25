@@ -81,11 +81,11 @@ All of the Options window works without a mouse:
 
 | Key in Options | Action |
 |---|---|
-| `Tab` / `Shift+Tab` | next or previous control; a line in the accent color shows where you are |
+| `Tab` / `Shift+Tab` | next or previous control; a line around it shows where you are |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | next or previous page |
 | `Up` / `Down` on the pages | another page; `Enter`, `Space` or `Right` goes into it |
 | `Space` | press a button, switch a check box, open a choice, record a shortcut |
-| arrow keys | another theme, accent, tab, choice or row; on the picture they move the window, with `Shift` they size it |
+| arrow keys | another theme, tab, choice or row; on the picture they move the window, with `Shift` they size it |
 | `Enter` | OK, except on a button, a choice or a shortcut, which it presses, and in a box of several lines, where it starts a new line |
 | `Escape` | stop recording a shortcut, otherwise Cancel |
 
@@ -263,7 +263,8 @@ newer, the first SDK whose compiler has the fix for GHSA-p3jp-9v83-76w9.
 
 - Single 64-bit process. No WPF, no WebView2, no gRPC, no telemetry.
 - One popup window custom-drawn with Win32 and GDI, one UI thread, no child controls.
-  Dark and light are two color sets over the same paint code; no control restyle.
+  Dark and light are two sets of greys over the same paint code; no control restyle. Only the
+  icons of files, folders and programs, which come from Windows, have colors.
 - One global hotkey, `Ctrl+Shift+Alt+/` by default, registered with
   `RegisterHotKey`. It is read from `settings.json` and can be overridden per run
   with `--hotkey`. Typing in Explorer and file dialogs is noticed by a low-level keyboard hook on its own

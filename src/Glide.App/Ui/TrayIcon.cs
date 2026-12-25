@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Glide.App.Win32;
+using Glide.Core.Ui;
 
 namespace Glide.App.Ui;
 
@@ -7,7 +8,7 @@ namespace Glide.App.Ui;
 /// Glide's notification-area icon: the monochrome G lens, dark on a light
 /// taskbar and white on a dark one, the way Windows' own tray icons are. The
 /// glyphs are small PNGs embedded in the binary; if one cannot be loaded, an
-/// accent square with the search glyph is drawn instead. Clicks arrive at
+/// square with the search glyph is drawn instead. Clicks arrive at
 /// the owner window as <see cref="CallbackMessage"/>, with the mouse message
 /// in lParam.
 /// </summary>
@@ -28,13 +29,13 @@ internal sealed unsafe class TrayIcon : IDisposable
     private IntPtr _icon;
     private bool _added;
 
-    public TrayIcon(IntPtr owner, uint callbackMessage, string tip, int accentRgb)
+    public TrayIcon(IntPtr owner, uint callbackMessage, string tip)
     {
         _owner = owner;
         _callbackMessage = callbackMessage;
         _tip = tip;
         IntPtr glyph = LoadThemedGlyph();
-        _icon = glyph != IntPtr.Zero ? glyph : CreateGlyphIcon(accentRgb);
+        _icon = glyph != IntPtr.Zero ? glyph : CreateGlyphIcon();
     }
 
     /// <summary>
@@ -166,18 +167,19 @@ internal sealed unsafe class TrayIcon : IDisposable
     }
 
     /// <summary>
-    /// Draws a rounded accent square with the search glyph into a 32-bit
+    /// Draws a rounded square with the search glyph into a 32-bit
     /// bitmap and turns it into an icon. GDI text leaves alpha at zero, so
     /// alpha is written afterwards from the rounded shape.
     /// </summary>
-    private static IntPtr CreateGlyphIcon(int accentRgb)
+    private static IntPtr CreateGlyphIcon()
     {
+        Palette colors = Palette.Of(dark: !TaskbarIsLight());
         int size = Math.Max(16, GetSystemMetrics(SmCxSmIcon));
         int radius = Math.Max(3, size / 5);
 
-        var header = new BitmapInfoHeader
+        var header = new Disc.BitmapInfoHeader
         {
-            Size = (uint)sizeof(BitmapInfoHeader),
+            Size = (uint)sizeof(Disc.BitmapInfoHeader),
             Width = size,
             Height = -size,
             Planes = 1,
@@ -189,27 +191,23 @@ internal sealed unsafe class TrayIcon : IDisposable
         ReleaseDC(IntPtr.Zero, screen);
 
         IntPtr bits;
-        IntPtr color = CreateDIBSection(dc, &header, 0, &bits, IntPtr.Zero, 0);
+        IntPtr color = Disc.CreateDIBSection(dc, &header, 0, &bits, IntPtr.Zero, 0);
         IntPtr mask = CreateBitmap(size, size, 1, 1, IntPtr.Zero);
         IntPtr oldBitmap = SelectObject(dc, color);
 
-        IntPtr accent = NativeMethods.CreateSolidBrush(Palette.ToColorRef(accentRgb));
         var full = new NativeMethods.Rect { Left = 0, Top = 0, Right = size, Bottom = size };
-        NativeMethods.FillRect(dc, ref full, accent);
-        NativeMethods.DeleteObject(accent);
+        UiNative.Fill(dc, 0, 0, size, size, colors.Ink);
 
-        IntPtr font = NativeMethods.CreateFontW(-(size * 5 / 8), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, UiNative.IconFontFace);
+        IntPtr font = NativeMethods.CreateFontW(-(size * 5 / 8), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, NativeMethods.AntialiasedQuality, 0, UiNative.IconFontFace);
         IntPtr oldFont = SelectObject(dc, font);
         NativeMethods.SetBkMode(dc, NativeMethods.Transparent);
-        // Whichever of near-black and white reads better on this accent.
-        int glyphColor = Glide.Core.Settings.AccentPresets.Contrast(0x0C0C0E, accentRgb) >= Glide.Core.Settings.AccentPresets.Contrast(0xFFFFFF, accentRgb) ? 0x0C0C0E : 0xFFFFFF;
-        NativeMethods.SetTextColor(dc, Palette.ToColorRef(glyphColor));
+        NativeMethods.SetTextColor(dc, Palette.ToColorRef(colors.OnInk));
         string glyph = UiNative.GlyphSearch;
         NativeMethods.DrawTextW(dc, glyph, glyph.Length, ref full, NativeMethods.DtCenter | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
         SelectObject(dc, oldFont);
         NativeMethods.DeleteObject(font);
 
-        GdiFlush();
+        Disc.GdiFlush();
 
         // Opaque inside the rounded square, transparent in the corners.
         uint* pixels = (uint*)bits;
@@ -268,22 +266,6 @@ internal sealed unsafe class TrayIcon : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct BitmapInfoHeader
-    {
-        public uint Size;
-        public int Width;
-        public int Height;
-        public ushort Planes;
-        public ushort BitCount;
-        public uint Compression;
-        public uint SizeImage;
-        public int XPelsPerMeter;
-        public int YPelsPerMeter;
-        public uint ClrUsed;
-        public uint ClrImportant;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     private struct IconInfo
     {
         public int IsIcon;
@@ -318,14 +300,8 @@ internal sealed unsafe class TrayIcon : IDisposable
     private static extern IntPtr CreateCompatibleDC(IntPtr dc);
 
     [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateDIBSection(IntPtr dc, BitmapInfoHeader* info, uint usage, IntPtr* bits, IntPtr section, uint offset);
-
-    [DllImport("gdi32.dll")]
     private static extern IntPtr CreateBitmap(int width, int height, uint planes, uint bitCount, IntPtr bits);
 
     [DllImport("gdi32.dll")]
     private static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
-
-    [DllImport("gdi32.dll")]
-    private static extern bool GdiFlush();
 }

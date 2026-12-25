@@ -123,6 +123,13 @@ public static class NativeMethods
 
     public const int FwNormal = 400;
     public const int FwSemiBold = 600;
+    public const int FwBold = 700;
+
+    /// <summary>Letters with edges in grey.</summary>
+    public const uint AntialiasedQuality = 4;
+
+    /// <summary>Without it, thin dark letters on white turn pale.</summary>
+    public const uint ClearTypeQuality = 5;
 
     public const int SwpNoSize = 0x0001;
     public const int SwpNoMove = 0x0002;
@@ -473,9 +480,6 @@ public static class NativeMethods
 
     [DllImport("kernel32.dll")]
     public static extern bool GlobalUnlock(IntPtr handle);
-
-    [DllImport("gdi32.dll")]
-    public static extern IntPtr CreateSolidBrush(int color);
 
     [DllImport("gdi32.dll")]
     public static extern bool DeleteObject(IntPtr handle);
