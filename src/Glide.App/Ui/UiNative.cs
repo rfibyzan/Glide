@@ -75,6 +75,10 @@ internal static unsafe class UiNative
     public static string IconFontFace =>
         Environment.OSVersion.Version.Build >= 22000 ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
 
+    /// <summary>Signs have edges in grey: ClearType would give small ones a color.</summary>
+    public static uint QualityOf(string face) =>
+        face == IconFontFace ? NativeMethods.AntialiasedQuality : NativeMethods.ClearTypeQuality;
+
     /// <summary>Segoe UI Variable on Windows 11, plain Segoe UI elsewhere.</summary>
     public static string TextFontFace(bool display) =>
         Environment.OSVersion.Version.Build >= 22000
@@ -88,6 +92,23 @@ internal static unsafe class UiNative
     public const string GlyphGlobe = "";
     public const string GlyphCommand = "";
     public const string GlyphCalculator = "";
+
+    /// <summary>
+    /// A sign of the icon font in the middle of the area. GDI draws dark ones
+    /// with grey edges too pale: a second time gives them their weight back.
+    /// </summary>
+    public static void DrawSign(IntPtr dc, IntPtr font, string sign, int left, int top, int right, int bottom, int rgb)
+    {
+        const int Light = 0x90;
+
+        NativeMethods.SelectObject(dc, font);
+        NativeMethods.SetTextColor(dc, Palette.ToColorRef(rgb));
+        for (int times = (rgb & 0xFF) < Light ? 2 : 1; times > 0; times--)
+        {
+            var area = new NativeMethods.Rect { Left = left, Top = top, Right = right, Bottom = bottom };
+            NativeMethods.DrawTextW(dc, sign, sign.Length, ref area, NativeMethods.DtCenter | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
+        }
+    }
 
     /// <summary>
     /// The logo embedded as the exe's icon (<c>ApplicationIcon</c>; the C#

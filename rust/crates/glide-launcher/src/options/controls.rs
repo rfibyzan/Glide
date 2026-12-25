@@ -153,7 +153,7 @@ impl Painter<'_> {
                 let mark = self.mark(area, it.scale(4), is_on, touch);
 
                 if is_on {
-                    self.text(&fonts.check, glyph::CHECK, mark, Fit::Center, colors.on_ink);
+                    canvas.sign(&fonts.check, glyph::CHECK, mark, colors.on_ink);
                 }
 
                 self.mark_text(text, area, mark);
@@ -199,7 +199,7 @@ impl Painter<'_> {
                 };
                 self.text(&fonts.body, choices[chosen], text, Fit::Left, colors.ink);
                 let sign = Rect { left: text.right, right: field.right - it.scale(6), ..text };
-                self.text(&fonts.glyph_small, glyph::DOWN, sign, Fit::Center, colors.dim);
+                canvas.sign(&fonts.glyph_small, glyph::DOWN, sign, colors.dim);
             }
             Kind::Shortcut { label, name, .. } => {
                 let field = self.field(number, label, control);

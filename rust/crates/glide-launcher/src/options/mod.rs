@@ -120,9 +120,9 @@ impl Fonts {
             body: faces.text(10.0, NORMAL),
             small: faces.text(9.0, NORMAL),
             small_bold: faces.text(9.0, SEMIBOLD),
-            glyph: faces.icons(11.0),
-            glyph_small: faces.icons(8.0),
-            check: faces.smooth_icons(9.0, BOLD),
+            glyph: faces.icons(11.0, NORMAL),
+            glyph_small: faces.icons(8.0, NORMAL),
+            check: faces.icons(9.0, BOLD),
         }
     }
 }
@@ -999,8 +999,7 @@ impl Options {
             if *is_error {
                 let size = self.scale(16);
                 let sign = Rect::at(area.left - self.scale(6) - size, area.top, size, size);
-                canvas.font(&fonts.glyph);
-                canvas.text(glyph::ERROR, sign, Fit::Center, colors.ink);
+                canvas.sign(&fonts.glyph, glyph::ERROR, sign, colors.ink);
             }
 
             canvas.font(if *is_error { &fonts.small_bold } else { &fonts.small });
@@ -1018,11 +1017,8 @@ impl Options {
         canvas.text("Glide Options", title, Fit::Left, theme.palette.ink);
 
         let button = self.scale(TITLE_BUTTON);
-        canvas.font(&fonts.glyph_small);
 
-        for (place, target, sign) in
-            [(1, Target::Close, glyph::CLOSE), (2, Target::Minimize, glyph::MINIMIZE)]
-        {
+        for (place, target) in [(1, Target::Close), (2, Target::Minimize)] {
             let area = Rect::at(width - place * button, 0, button, height);
             let colors = &theme.palette;
 
@@ -1032,7 +1028,16 @@ impl Options {
                 (_, touch) => (colors.shaded(colors.side, touch), colors.ink),
             };
             canvas.fill(area, &Brush::new(ground));
-            canvas.text(sign, area, Fit::Center, color);
+
+            if target == Target::Close {
+                canvas.sign(&fonts.glyph_small, glyph::CLOSE, area, color);
+            } else {
+                // The sign of the font lies between two pixels, where it is pale.
+                let (length, thickness) = (self.scale(10), self.scale(1));
+                let line =
+                    Rect::at(area.left + (button - length) / 2, (height - thickness) / 2, length, thickness);
+                canvas.fill(line, &Brush::new(color));
+            }
         }
     }
 
@@ -1073,8 +1078,7 @@ impl Options {
             let share = motion::cover(marker.top, row.top, row.height());
 
             let sign_area = Rect { left: row.left + self.scale(10), right: row.left + self.scale(32), ..row };
-            canvas.font(&fonts.glyph);
-            canvas.text(sign, sign_area, Fit::Center, mix(colors.ink, colors.dim, share));
+            canvas.sign(&fonts.glyph, sign, sign_area, mix(colors.ink, colors.dim, share));
             canvas.font(&fonts.body);
             let label_area = Rect { left: row.left + self.scale(42), ..row };
             let share = if touched == Some(number) { 1.0 } else { share };

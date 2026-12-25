@@ -125,7 +125,7 @@ public static class NativeMethods
     public const int FwSemiBold = 600;
     public const int FwBold = 700;
 
-    /// <summary>Letters with edges in grey, for signs on a solid fill.</summary>
+    /// <summary>Letters with edges in grey.</summary>
     public const uint AntialiasedQuality = 4;
 
     /// <summary>Without it, thin dark letters on white turn pale.</summary>

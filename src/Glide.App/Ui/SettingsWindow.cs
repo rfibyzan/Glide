@@ -302,7 +302,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
         _fontSmallBold = CreateFont(9, NativeMethods.FwSemiBold, text);
         _fontGlyph = CreateFont(11, NativeMethods.FwNormal, UiNative.IconFontFace);
         _fontGlyphSmall = CreateFont(8, NativeMethods.FwNormal, UiNative.IconFontFace);
-        _fontCheck = CreateFont(9, NativeMethods.FwBold, UiNative.IconFontFace, NativeMethods.AntialiasedQuality);
+        _fontCheck = CreateFont(9, NativeMethods.FwBold, UiNative.IconFontFace);
 
         DestroyLogo();
         _logo = UiNative.LoadAppIcon(Scale(16));
@@ -1321,8 +1321,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             {
                 int size = Scale(16);
                 int left = rect.Left - Scale(6) - size;
-                NativeMethods.SelectObject(dc, _fontGlyph);
-                DrawCentered(dc, UiNative.GlyphError, left, rect.Top, left + size, rect.Top + size);
+                UiNative.DrawSign(dc, _fontGlyph, UiNative.GlyphError, left, rect.Top, left + size, rect.Top + size, _palette.Ink);
             }
 
             NativeMethods.SelectObject(dc, _statusIsError ? _fontSmallBold : _fontSmall);
@@ -1349,11 +1348,11 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
         DrawText(dc, "Glide Options", Scale(40), 0, width / 2, height);
 
         int buttonWidth = Scale(46);
-        PaintTitleButton(dc, width - buttonWidth, buttonWidth, height, "", TitleButton.Close);
-        PaintTitleButton(dc, width - (2 * buttonWidth), buttonWidth, height, "", TitleButton.Minimize);
+        PaintTitleButton(dc, width - buttonWidth, buttonWidth, height, TitleButton.Close);
+        PaintTitleButton(dc, width - (2 * buttonWidth), buttonWidth, height, TitleButton.Minimize);
     }
 
-    private void PaintTitleButton(IntPtr dc, int left, int width, int height, string glyph, TitleButton button)
+    private void PaintTitleButton(IntPtr dc, int left, int width, int height, TitleButton button)
     {
         (int ground, int color) = (button, TouchOf(Target.Of(button))) switch
         {
@@ -1363,9 +1362,20 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
         };
 
         UiNative.Fill(dc, left, 0, left + width, height, ground);
-        NativeMethods.SelectObject(dc, _fontGlyphSmall);
-        SetColor(dc, color);
-        DrawCentered(dc, glyph, left, 0, left + width, height);
+
+        if (button == TitleButton.Close)
+        {
+            UiNative.DrawSign(dc, _fontGlyphSmall, "", left, 0, left + width, height, color);
+        }
+        else
+        {
+            // The sign of the font lies between two pixels, where it is pale.
+            int length = Scale(10);
+            int thickness = Scale(1);
+            int lineLeft = left + ((width - length) / 2);
+            int lineTop = (height - thickness) / 2;
+            UiNative.Fill(dc, lineLeft, lineTop, lineLeft + length, lineTop + thickness, color);
+        }
     }
 
     /// <summary>A page in the list on the left.</summary>
@@ -1401,9 +1411,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             NativeMethods.Rect row = PageArea(i);
             double share = Motion.Cover(marker.Top, row.Top, row.Height);
 
-            NativeMethods.SelectObject(dc, _fontGlyph);
-            SetColor(dc, Palette.Mix(_palette.Ink, _palette.Dim, share));
-            DrawCentered(dc, Pages[i].Glyph, row.Left + Scale(10), row.Top, row.Left + Scale(32), row.Bottom);
+            UiNative.DrawSign(dc, _fontGlyph, Pages[i].Glyph, row.Left + Scale(10), row.Top, row.Left + Scale(32), row.Bottom, Palette.Mix(_palette.Ink, _palette.Dim, share));
 
             NativeMethods.SelectObject(dc, _fontBody);
             SetColor(dc, Palette.Mix(_palette.Ink, _palette.Dim, i == touched ? 1 : share));
@@ -1460,8 +1468,8 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
     private static NativeMethods.Rect Rect(int left, int top, int right, int bottom) =>
         new() { Left = left, Top = top, Right = right, Bottom = bottom };
 
-    private IntPtr CreateFont(double points, int weight, string face, uint quality = NativeMethods.ClearTypeQuality) =>
-        NativeMethods.CreateFontW(-(int)Math.Round(points * _dpi / 72.0), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, quality, 0, face);
+    private IntPtr CreateFont(double points, int weight, string face) =>
+        NativeMethods.CreateFontW(-(int)Math.Round(points * _dpi / 72.0), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, UiNative.QualityOf(face), 0, face);
 
     private int Scale(int value) => (int)Math.Round(value * _dpi / 96.0);
 
@@ -1682,9 +1690,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
                 }
                 else
                 {
-                    NativeMethods.SelectObject(dc, Owner._fontCheck);
-                    SetColor(dc, colors.OnInk);
-                    DrawCentered(dc, "", Bounds.Left, top, Bounds.Left + size, top + size);
+                    UiNative.DrawSign(dc, Owner._fontCheck, "", Bounds.Left, top, Bounds.Left + size, top + size, colors.OnInk);
                 }
             }
             else
@@ -1771,9 +1777,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             int index = Math.Clamp(get(), 0, options.Length - 1);
             DrawText(dc, options[index], boxLeft + Owner.Scale(12), Bounds.Top, right - Owner.Scale(30), Bounds.Bottom);
 
-            NativeMethods.SelectObject(dc, Owner._fontGlyphSmall);
-            SetColor(dc, Owner._palette.Dim);
-            DrawCentered(dc, "", right - Owner.Scale(30), Bounds.Top, right - Owner.Scale(6), Bounds.Bottom);
+            UiNative.DrawSign(dc, Owner._fontGlyphSmall, "", right - Owner.Scale(30), Bounds.Top, right - Owner.Scale(6), Bounds.Bottom, Owner._palette.Dim);
         }
 
         public override void Click(int part)

@@ -49,7 +49,7 @@ impl Font {
         Self::with(face, height, weight, CLEARTYPE_QUALITY)
     }
 
-    /// With edges in grey, for signs on a solid fill.
+    /// With edges in grey, for signs: ClearType would give small ones a color.
     pub(crate) fn smooth(face: &str, height: i32, weight: i32) -> Self {
         Self::with(face, height, weight, ANTIALIASED_QUALITY)
     }
@@ -220,6 +220,17 @@ impl Canvas {
         unsafe {
             SetTextColor(self.0, color_ref(color));
             DrawTextW(self.0, text, &mut to_win(area), fit.flags());
+        }
+    }
+
+    /// A sign of the icon font in the middle of the area. GDI draws dark ones
+    /// with grey edges too pale: a second time gives them their weight back.
+    pub(crate) fn sign(self, font: &Font, sign: &str, area: Rect, color: u32) {
+        const LIGHT: u32 = 0x90;
+
+        self.font(font);
+        for _ in 0..if color & 0xFF < LIGHT { 2 } else { 1 } {
+            self.text(sign, area, Fit::Center, color);
         }
     }
 

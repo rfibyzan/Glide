@@ -138,7 +138,6 @@ pub(crate) mod glyph {
     /// An exclamation mark in a circle.
     pub(crate) const ERROR: &str = "\u{E783}";
     pub(crate) const CLOSE: &str = "\u{E8BB}";
-    pub(crate) const MINIMIZE: &str = "\u{E921}";
 }
 
 pub(crate) struct Fonts {
@@ -153,8 +152,6 @@ pub(crate) struct Fonts {
     pub(crate) glyph: Font,
     pub(crate) glyph_large: Font,
     pub(crate) glyph_small: Font,
-    /// A sign on a solid tile.
-    pub(crate) sign: Font,
 }
 
 impl Fonts {
@@ -169,10 +166,9 @@ impl Fonts {
             row: faces.text(9.5, NORMAL),
             row_bold: faces.text(9.5, SEMIBOLD),
             small: faces.text(8.5, NORMAL),
-            glyph: faces.icons(12.0),
-            glyph_large: faces.icons(15.0),
-            glyph_small: faces.icons(10.0),
-            sign: faces.smooth_icons(12.0, NORMAL),
+            glyph: faces.icons(12.0, NORMAL),
+            glyph_large: faces.icons(15.0, NORMAL),
+            glyph_small: faces.icons(10.0, NORMAL),
         }
     }
 }
@@ -199,24 +195,15 @@ impl Faces {
     }
 
     pub(crate) fn display(&self, points: f64, weight: i32) -> Font {
-        self.font(0, points, weight)
+        Font::new(self.names[0], self.height(points), weight)
     }
 
     pub(crate) fn text(&self, points: f64, weight: i32) -> Font {
-        self.font(1, points, weight)
+        Font::new(self.names[1], self.height(points), weight)
     }
 
-    pub(crate) fn icons(&self, points: f64) -> Font {
-        self.font(2, points, NORMAL)
-    }
-
-    /// For signs on a solid fill.
-    pub(crate) fn smooth_icons(&self, points: f64, weight: i32) -> Font {
+    pub(crate) fn icons(&self, points: f64, weight: i32) -> Font {
         Font::smooth(self.names[2], self.height(points), weight)
-    }
-
-    fn font(&self, family: usize, points: f64, weight: i32) -> Font {
-        Font::new(self.names[family], self.height(points), weight)
     }
 
     fn height(&self, points: f64) -> i32 {
@@ -232,4 +219,67 @@ fn windows_build() -> u32 {
     // SAFETY: the structure says how big it is.
     let _ = unsafe { RtlGetVersion(&mut version) };
     version.dwBuildNumber
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gdi::tests::{is_grey, pixels};
+    use crate::gdi::{Canvas, Fit};
+    use glide_core::placement::Rect;
+    use windows::Win32::Graphics::Gdi::{SetBkMode, TRANSPARENT};
+
+    /// Without the colors of ClearType, a sign is still about as strong as
+    /// with them.
+    #[test]
+    fn a_sign_has_weight_and_no_color() {
+        const SIZE: i32 = 64;
+        const WHITE: u32 = 0xFFFFFF;
+        let area = Rect::at(0, 0, SIZE, SIZE);
+
+        let signs = [
+            (glyph::SEARCH, 15.0),
+            (glyph::SETTINGS, 12.0),
+            (glyph::ERROR, 11.0),
+            (glyph::GLOBE, 10.0),
+            (glyph::COMMAND, 10.0),
+            (glyph::CALCULATOR, 10.0),
+            (glyph::DOWN, 8.0),
+            (glyph::CLOSE, 8.0),
+        ];
+
+        for dpi in [96, 120, 144, 192] {
+            let faces = Faces::new(dpi);
+
+            for (sign, points) in signs {
+                for (color, ground) in
+                    [(0x111111, WHITE), (0x5F5F5F, WHITE), (0x8A8A8A, WHITE), (0xFAFAFA, 0), (0xA8A8A8, 0)]
+                {
+                    let drawn = |draw: &dyn Fn(Canvas)| {
+                        pixels(SIZE, SIZE, |dc| {
+                            // SAFETY: the context is that of the picture.
+                            unsafe { SetBkMode(dc, TRANSPARENT) };
+                            Canvas(dc).fill(area, &Brush::new(ground));
+                            draw(Canvas(dc));
+                        })
+                    };
+                    let weight = |pixels: &[u32]| -> u32 {
+                        let green = |color: u32| color >> 8 & 0xFF;
+                        pixels.iter().map(|&pixel| green(pixel).abs_diff(green(ground))).sum()
+                    };
+
+                    let grey = drawn(&|canvas| canvas.sign(&faces.icons(points, NORMAL), sign, area, color));
+                    let colored = drawn(&|canvas| {
+                        canvas.font(&Font::new(faces.names[2], faces.height(points), NORMAL));
+                        canvas.text(sign, area, Fit::Center, color);
+                    });
+
+                    let what = format!("{sign:?}, {points} points at {dpi}, {color:06X}");
+                    assert!(grey.iter().all(|&pixel| is_grey(pixel)), "{what} has a color");
+                    let (grey, colored) = (weight(&grey), weight(&colored));
+                    assert!(colored > 0 && grey * 4 >= colored * 3, "{what}: {grey} of {colored}");
+                }
+            }
+        }
+    }
 }

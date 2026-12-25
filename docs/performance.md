@@ -169,6 +169,9 @@ private memory after use and with Options open, whichever copy it was, so those 
 and rest on one run for C# after and Rust before. And the C# letter took 277 and 283 ms in one run
 and 177 and 179 ms in the other: it depends on how many changes wait for the next index, see above.
 
+Measured once more after the signs were smoothed in grey: a step took 1.14 ms in C# and 1.10 ms in
+Rust, and the rest did not change either.
+
 ## The C# engine
 
 The numbers below come from the published native-AOT binary on this machine,

@@ -188,9 +188,9 @@ impl Painter<'_> {
         let (pad, height, bottom) = (it.side_padding(), it.header_height(), top + it.header_height());
 
         let lens = it.sized(16, 22);
-        canvas.font(if it.is_compact() { &self.fonts.glyph } else { &self.fonts.glyph_large });
+        let font = if it.is_compact() { &self.fonts.glyph } else { &self.fonts.glyph_large };
         let color = if is_empty { colors.placeholder } else { colors.ink };
-        canvas.text(glyph::SEARCH, Rect::at(pad, top, lens, height), Fit::Center, color);
+        canvas.sign(font, glyph::SEARCH, Rect::at(pad, top, lens, height), color);
 
         // The bars have no gear.
         let mut right = self.width - pad;
@@ -198,9 +198,8 @@ impl Painter<'_> {
         if !it.is_compact() {
             let gear = it.scale(22);
             right -= gear;
-            canvas.font(&self.fonts.glyph);
             let color = if it.pointer.is_on_gear.get() { colors.ink } else { colors.dim };
-            canvas.text(glyph::SETTINGS, Rect::at(right, top, gear, height), Fit::Center, color);
+            canvas.sign(&self.fonts.glyph, glyph::SETTINGS, Rect::at(right, top, gear, height), color);
         }
 
         let left = pad + lens + it.sized(8, 12);
@@ -472,12 +471,10 @@ impl Painter<'_> {
         let (canvas, tile, colors) = (self.canvas, self.tile(top), &self.theme.palette);
 
         if self.it.is_compact() {
-            canvas.font(&self.fonts.glyph_small);
-            canvas.text(sign, tile, Fit::Center, colors.ink);
+            canvas.sign(&self.fonts.glyph_small, sign, tile, colors.ink);
         } else {
             canvas.rounded(tile, self.it.scale(8), &self.theme.ink);
-            canvas.font(&self.fonts.sign);
-            canvas.text(sign, tile, Fit::Center, colors.on_ink);
+            canvas.sign(&self.fonts.glyph, sign, tile, colors.on_ink);
         }
     }
 

@@ -71,7 +71,7 @@ Under the pointer a color gets 5% ink, pressed 10%. A solid fill gets 10% and 20
 - File icons at 32 px without a tile in the search window; the bars keep 16 px.
 - The strip shows keys as key caps, as the chosen row does.
 - White cards on a light grey page. Buttons with a thin line, fields with a stronger one at the foot.
-- Letters keep ClearType, without which they turn pale in light mode. Signs on a solid fill are smoothed in grey.
+- Letters keep ClearType, without which they turn pale in light mode. Signs are smoothed in grey: ClearType gives small ones a color that can be seen. Dark ones are drawn twice, or they would be pale.
 
 ## Settings
 

@@ -756,7 +756,6 @@ internal sealed partial class SearchWindow : IDescribed
         _fontQueryCompact = CreateFont(11, NativeMethods.FwNormal, UiNative.TextFontFace(display: false));
         _fontRow = CreateFont(9.5, NativeMethods.FwNormal, UiNative.TextFontFace(display: false));
         _fontRowBold = CreateFont(9.5, NativeMethods.FwSemiBold, UiNative.TextFontFace(display: false));
-        _fontSign = CreateFont(12, NativeMethods.FwNormal, UiNative.IconFontFace, NativeMethods.AntialiasedQuality);
     }
 
     /// <summary>Takes over the scaling of a screen, in dots per inch.</summary>
@@ -782,11 +781,9 @@ internal sealed partial class SearchWindow : IDescribed
     private IntPtr _fontNameBold;
     private IntPtr _fontRowBold;
 
-    /// <summary>A sign on a solid tile.</summary>
-    private IntPtr _fontSign;
     private readonly IconCache _icons = new();
 
-    private IntPtr CreateFont(double points, int weight, string face, uint quality = NativeMethods.ClearTypeQuality)
+    private IntPtr CreateFont(double points, int weight, string face)
     {
         int height = -(int)Math.Round(points * _dpi / 72.0);
         return NativeMethods.CreateFontW(
@@ -801,7 +798,7 @@ internal sealed partial class SearchWindow : IDescribed
             1,
             0,
             0,
-            quality,
+            UiNative.QualityOf(face),
             0,
             face);
     }
@@ -3624,7 +3621,7 @@ internal sealed partial class SearchWindow : IDescribed
             }
 
             PaintKeyCap(dc, left, capTop, capRight, capTop + capHeight);
-            DrawGlyph(dc, key, left, capTop, capRight, capTop + capHeight);
+            DrawCentered(dc, key, left, capTop, capRight, capTop + capHeight);
             DrawText(dc, what, wordLeft, top, wordRight, bottom);
             left = wordRight + Scale(18);
         }
@@ -3649,18 +3646,14 @@ internal sealed partial class SearchWindow : IDescribed
         // Search glyph on the left; the settings glyph only on the launcher,
         // the bars keep their search line bare.
         int glyphWidth = IsCompact ? Scale(16) : Scale(22);
-        NativeMethods.SelectObject(dc, IsCompact ? _fontGlyph : _fontGlyphLarge);
-        SetColor(dc, _query.Length > 0 ? _palette.Ink : _palette.Placeholder);
-        DrawGlyph(dc, UiNative.GlyphSearch, pad, top, pad + glyphWidth, bottom);
+        UiNative.DrawSign(dc, IsCompact ? _fontGlyph : _fontGlyphLarge, UiNative.GlyphSearch, pad, top, pad + glyphWidth, bottom, _query.Length > 0 ? _palette.Ink : _palette.Placeholder);
 
         int gearLeft = width - pad;
         if (!IsCompact)
         {
             int gearRight = width - pad;
             gearLeft = gearRight - Scale(22);
-            NativeMethods.SelectObject(dc, _fontGlyph);
-            SetColor(dc, _hoveredSettings ? _palette.Ink : _palette.Dim);
-            DrawGlyph(dc, UiNative.GlyphSettings, gearLeft, top, gearRight, bottom);
+            UiNative.DrawSign(dc, _fontGlyph, UiNative.GlyphSettings, gearLeft, top, gearRight, bottom, _hoveredSettings ? _palette.Ink : _palette.Dim);
         }
 
         int textLeft = pad + glyphWidth + (IsCompact ? Scale(8) : Scale(12));
@@ -4040,9 +4033,7 @@ internal sealed partial class SearchWindow : IDescribed
             UiNative.FillRounded(dc, IconLeft, iconTop, IconLeft + size, iconTop + size, Scale(8), _palette.Ink);
         }
 
-        NativeMethods.SelectObject(dc, IsCompact ? _fontGlyphSmall : _fontSign);
-        SetColor(dc, IsCompact ? _palette.Ink : _palette.OnInk);
-        DrawGlyph(dc, glyph, IconLeft, iconTop, IconLeft + size, iconTop + size);
+        UiNative.DrawSign(dc, IsCompact ? _fontGlyphSmall : _fontGlyph, glyph, IconLeft, iconTop, IconLeft + size, iconTop + size, IsCompact ? _palette.Ink : _palette.OnInk);
     }
 
     /// <summary>Name on the first line, location on the second, shortcut hint on the right.</summary>
@@ -4146,10 +4137,10 @@ internal sealed partial class SearchWindow : IDescribed
         return runs;
     }
 
-    private static void DrawGlyph(IntPtr dc, string glyph, int left, int top, int right, int bottom)
+    private static void DrawCentered(IntPtr dc, string text, int left, int top, int right, int bottom)
     {
         var rect = new NativeMethods.Rect { Left = left, Top = top, Right = right, Bottom = bottom };
-        NativeMethods.DrawTextW(dc, glyph, glyph.Length, ref rect, NativeMethods.DtCenter | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
+        NativeMethods.DrawTextW(dc, text, text.Length, ref rect, NativeMethods.DtCenter | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix);
     }
 
     private static void DrawText(IntPtr dc, string text, int left, int top, int right, int bottom, uint ellipsis = NativeMethods.DtEndEllipsis)
@@ -4220,7 +4211,7 @@ internal sealed partial class SearchWindow : IDescribed
 
     private void DeleteFonts()
     {
-        foreach (IntPtr font in new[] { _fontQuery, _fontName, _fontPath, _fontGlyph, _fontGlyphLarge, _fontGlyphSmall, _fontQueryCompact, _fontRow, _fontNameBold, _fontRowBold, _fontSign })
+        foreach (IntPtr font in new[] { _fontQuery, _fontName, _fontPath, _fontGlyph, _fontGlyphLarge, _fontGlyphSmall, _fontQueryCompact, _fontRow, _fontNameBold, _fontRowBold })
         {
             if (font != IntPtr.Zero)
             {

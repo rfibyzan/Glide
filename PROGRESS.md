@@ -130,6 +130,9 @@ branch `ui/monochrome`, 2026-12-25. No release has been made with it yet.
 - What a color said before is said by weight or shape now: matching letters are semibold, an error
   has a sign beside it, a chosen row has a mark at its left.
 - Corners are smooth. The search window shows file icons at 32 pixels.
+- Signs such as the gear are smoothed in grey, as ClearType gave small ones an orange and a blue
+  edge. Dark ones are drawn twice, or GDI makes them pale. Letters keep ClearType, so their edges
+  have a color when enlarged.
 - Moving through the list paints only the two rows that change. A test paints the whole window
   after every step and compares; for C# the same was done with a renamed copy.
 - Both versions were compared pixel by pixel in both themes: 20 pictures of the search window and
