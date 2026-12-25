@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
 
 use glide_core::editor::LineEditor;
-use glide_core::motion::{self, Refusal, Swap};
+use glide_core::motion::{self, Refusal, Swap, Tick};
 use glide_core::palette::{Palette, Touch, mix};
 use glide_core::path_list::PathList;
 use glide_core::placement::{self, Rect};
@@ -38,6 +38,8 @@ struct Cases {
     scrolls: Vec<Scroll>,
     scalings: Vec<Scaling>,
     readings: Vec<Reading>,
+    follows: Vec<Slide>,
+    checks: Vec<Check>,
     store: Vec<Found>,
 }
 
@@ -137,6 +139,18 @@ struct Cover {
     place: i32,
     size: i32,
     share: i32,
+}
+
+/// How much of a box is filled, and of its mark drawn.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Check {
+    elapsed: u32,
+    on: (i32, i32),
+    off: (i32, i32),
+    on_again: (i32, i32),
+    off_again: (i32, i32),
+    times: (u32, u32),
 }
 
 /// What is on screen after a while, with movement and without.
@@ -428,6 +442,24 @@ fn movements_look_the_same() {
     for case in &CASES.slides {
         assert_eq!(motion::slide(-20, 1980, case.elapsed), case.right, "{} ms", case.elapsed);
         assert_eq!(motion::slide(342, 38, case.elapsed), case.up, "{} ms", case.elapsed);
+    }
+
+    for case in &CASES.follows {
+        assert_eq!(motion::follow(-20, 1980, case.elapsed), case.right, "{} ms", case.elapsed);
+        assert_eq!(motion::follow(342, 38, case.elapsed), case.up, "{} ms", case.elapsed);
+    }
+
+    for case in &CASES.checks {
+        let show = |from, is_on| {
+            let Tick { fill, mark } = motion::check(from, is_on, case.elapsed);
+            (thousandths(fill), thousandths(mark))
+        };
+        let between = Tick { fill: 0.7, mark: 0.3 };
+        assert_eq!(show(Tick::at_rest(false), true), case.on, "{} ms", case.elapsed);
+        assert_eq!(show(Tick::at_rest(true), false), case.off, "{} ms", case.elapsed);
+        assert_eq!(show(between, true), case.on_again, "{} ms", case.elapsed);
+        assert_eq!(show(between, false), case.off_again, "{} ms", case.elapsed);
+        assert_eq!((motion::check_ms(true), motion::check_ms(false)), case.times);
     }
 
     for &Cover { marker, place, size, share } in &CASES.covers {

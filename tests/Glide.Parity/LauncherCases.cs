@@ -114,6 +114,8 @@ internal static class LauncherCases
             Section(text, "scalings", Enumerable.Range(0, 60), _ => Scaling(other));
             var readings = new Random(20261225);
             Section(text, "readings", Enumerable.Range(0, 300), _ => Read(readings));
+            Section(text, "follows", Enumerable.Range(0, 18), i => Follow(i * 10));
+            Section(text, "checks", Enumerable.Range(0, 38), i => Check(i * 10));
             Section(text, "store", StoreQueries, query => Found(lines, query.Query, query.Limit), last: true);
             text.WriteLine("}");
         }
@@ -192,6 +194,30 @@ internal static class LauncherCases
 
     private static object Slide(int elapsed) =>
         new { elapsed, right = Motion.Slide(-20, 1980, elapsed), up = Motion.Slide(342, 38, elapsed) };
+
+    private static object Follow(int elapsed) =>
+        new { elapsed, right = Motion.Follow(-20, 1980, elapsed), up = Motion.Follow(342, 38, elapsed) };
+
+    /// <summary>In thousandths: from rest, and from somewhere on the way.</summary>
+    private static object Check(int elapsed)
+    {
+        int[] Show(Tick from, bool isOn)
+        {
+            Tick tick = Motion.Check(from, isOn, elapsed);
+            return [Thousandths(tick.Fill), Thousandths(tick.Mark)];
+        }
+
+        var between = new Tick(0.7, 0.3);
+        return new
+        {
+            elapsed,
+            on = Show(Tick.AtRest(false), true),
+            off = Show(Tick.AtRest(true), false),
+            onAgain = Show(between, true),
+            offAgain = Show(between, false),
+            times = new[] { Motion.CheckMs(true), Motion.CheckMs(false) },
+        };
+    }
 
     private static object Cover(Random random)
     {
