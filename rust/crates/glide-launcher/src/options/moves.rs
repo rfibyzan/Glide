@@ -187,17 +187,13 @@ mod tests {
     use glide_core::motion::{refusal, slide};
     use glide_core::settings::Settings;
     use windows::Win32::Foundation::{LPARAM, WPARAM};
-    use windows::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
-        DeleteObject, GdiFlush, SelectObject,
-    };
     use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_A, VK_CONTROL, VK_RETURN, VK_TAB};
     use windows::Win32::UI::WindowsAndMessaging::{KillTimer, MSG, WM_KEYDOWN};
 
     use super::super::controls::Kind;
     use super::super::keyboard::takes;
     use super::super::pages::{PAGES, Page};
-    use super::super::tests::{draw, draw_page, larger, open, rescale};
+    use super::super::tests::{draw, draw_page, larger, open, pixels, rescale};
     use super::*;
     use crate::theme::MAY_MOVE;
 
@@ -322,41 +318,6 @@ mod tests {
         rescale(&options, larger(), None);
         assert_eq!(options.page_marker(), options.page_area(4));
         options.close();
-    }
-
-    /// The window after these parts of it were drawn anew.
-    fn pixels(options: &Options, parts: &[Rect]) -> Vec<u32> {
-        let (width, height) = options.size();
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: -height,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-
-        // SAFETY: the pixels are read before their bitmap goes.
-        unsafe {
-            let mut pixels = std::ptr::null_mut();
-            let dc = CreateCompatibleDC(None);
-            let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut pixels, None, 0).unwrap();
-            SelectObject(dc, bitmap.into());
-
-            for &part in parts {
-                options.draw_part(dc, part);
-            }
-
-            let _ = GdiFlush();
-            let answer = std::slice::from_raw_parts(pixels.cast::<u32>(), (width * height) as usize).to_vec();
-            let _ = DeleteDC(dc);
-            let _ = DeleteObject(bitmap.into());
-            answer
-        }
     }
 
     /// It looks as if all of the window were drawn for every picture.

@@ -411,7 +411,7 @@ internal sealed partial class SearchWindow : IDescribed
                     !NativeMethods.RegisterHotKey(_hwnd, HotkeyId, _hotkeyMods, _hotkeyKey))
                 {
                     _hotkeyRegistered = false;
-                    error = $"{wanted} and the previous shortcut are both used by other applications.";
+                    error = $"{wanted} and the previous shortcut are both taken.";
                 }
 
                 settings.Hotkey = _settings.Hotkey;

@@ -1232,7 +1232,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             checkMods != mods || checkVk != vk)
         {
             Refuse(field);
-            SetStatus("That combination cannot be a shortcut. Hold Ctrl, Alt, Shift or Win with a letter, digit, F-key, Space or /.", isError: true);
+            SetStatus("That cannot be a shortcut. Hold Ctrl, Alt, Shift or Win with a letter, digit, F-key, Space or /.", isError: true);
             return;
         }
 

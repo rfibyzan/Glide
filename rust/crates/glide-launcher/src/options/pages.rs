@@ -332,9 +332,6 @@ fn appearance(form: &mut Form) {
     form.theme("Use the Windows setting", Theme::System);
     form.theme("Light", Theme::Light);
     form.theme("Dark", Theme::Dark);
-
-    form.section("Accent color");
-    form.accents();
     form.note("The size and place of the search window and the bars are on the Window page.");
 }
 

@@ -4,8 +4,8 @@
 use std::iter::once;
 use std::ops::Range;
 
+use glide_core::list;
 use glide_core::placement::Rect;
-use glide_core::{accent, list};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Controls::{EM_GETSEL, EM_SCROLLCARET, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -121,7 +121,7 @@ impl Options {
         .filter(|&number| number < count)
     }
 
-    fn focus_of(&self, number: usize) -> Focus {
+    pub(super) fn focus_of(&self, number: usize) -> Focus {
         let on_page = self.controls.borrow().len() - FOOTER_BUTTONS;
         if number < on_page { Focus::Control(number) } else { Focus::Footer(number - on_page) }
     }
@@ -347,14 +347,6 @@ impl Options {
                     self.click(to, &controls[to], None);
                 }
             }
-            Kind::Accents => {
-                let chosen = accent::find(&self.draft.borrow().settings.accent);
-                let here = accent::ALL.iter().position(|accent| accent == chosen).unwrap_or_default();
-                let Some(to) = led(key, here, accent::ALL.len(), 0) else {
-                    return false;
-                };
-                self.click(number, control, Some(to));
-            }
             Kind::Tabs => {
                 let tab = self.draft.borrow().tab;
                 let here = TABS.iter().position(|(_, mode)| *mode == tab).unwrap_or_default();
@@ -432,7 +424,6 @@ impl Options {
                 };
                 (area, scale(6))
             }
-            Kind::Accents => self.accents_line(*area),
             Kind::Choice { .. } | Kind::Shortcut { .. } => (self.field_area(number, control), scale(5)),
             Kind::Table(_) => (*area, scale(6)),
             Kind::Tabs | Kind::Preview(_) => (*area, scale(8)),
@@ -446,7 +437,6 @@ impl Options {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use glide_core::accent;
     use glide_core::placement::Rect;
     use glide_core::settings::{Settings, Theme};
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -496,7 +486,6 @@ pub(super) mod tests {
                 (*label).to_owned()
             }
             Kind::Align(side, _) => format!("{side:?}"),
-            Kind::Accents => "accents".to_owned(),
             Kind::Table(_) => "list".to_owned(),
             Kind::Tabs => "tabs".to_owned(),
             Kind::Preview(_) => "picture".to_owned(),
@@ -534,7 +523,7 @@ pub(super) mod tests {
                     "Arguments",
                 ],
             ),
-            (Page::Appearance, &["Use the Windows setting", "accents"]),
+            (Page::Appearance, &["Use the Windows setting"]),
             (Page::Window, &["tabs", "picture", "Left", "Reset"]),
             (
                 Page::Hotkey,
@@ -708,7 +697,6 @@ pub(super) mod tests {
             (Page::General, "Show Glide in the notification area"),
             (Page::General, "Program"),
             (Page::Appearance, "Use the Windows setting"),
-            (Page::Appearance, "accents"),
             (Page::Window, "tabs"),
             (Page::Window, "picture"),
             (Page::FileSearch, "list"),
@@ -758,19 +746,9 @@ pub(super) mod tests {
 
         // The group is one stop, wherever it was left.
         press(&options, VK_TAB, PLAIN);
-        assert_eq!(name(&options), "accents");
+        assert_eq!(name(&options), "OK");
         press(&options, VK_TAB, SHIFT);
         assert_eq!(name(&options), "Light");
-        press(&options, VK_TAB, PLAIN);
-
-        let accent = || accent::find(&options.draft.borrow().settings.accent).name;
-        let first = accent::ALL[0].name;
-        press(&options, VK_HOME, PLAIN);
-        assert_eq!(accent(), first);
-        press(&options, VK_LEFT, PLAIN);
-        assert_eq!(accent(), first);
-        press(&options, VK_RIGHT, PLAIN);
-        assert_eq!((accent(), name(&options).as_str()), (accent::ALL[1].name, "accents"));
 
         go(&options, Page::Window, "tabs");
         for (key, expected) in [

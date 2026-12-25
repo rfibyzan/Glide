@@ -121,7 +121,7 @@ impl Launcher {
         let footer = self.footer_height();
 
         if footer > 0 {
-            let keys: Vec<String> = KEYS.split("        ").map(|key| key.replace("  ", " ")).collect();
+            let keys = KEYS.map(|(key, what)| format!("{key} {what}"));
             let area = Rect::at(0, height - footer, width, footer);
             parts.push(Part::new(FOOTER, WINDOW, Role::Text, keys.join(", "), area));
         }
@@ -201,8 +201,7 @@ impl Described for Launcher {
                 match act {
                     // As with a click on it.
                     Act::Press => {
-                        self.selected.set(row);
-                        self.redraw();
+                        self.select(row);
                         self.open_selected();
                     }
                     Act::Choose | Act::Focus if self.sum().is_none() => {

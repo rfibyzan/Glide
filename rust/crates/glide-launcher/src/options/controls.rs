@@ -1,8 +1,9 @@
 //! What a page is made of. Each control draws itself and answers a click.
 
+use glide_core::palette::{Touch, mix};
 use glide_core::placement::Rect;
 use glide_core::settings::Theme as Choice;
-use glide_core::{accent, list, motion, shortcut::Shortcut};
+use glide_core::{list, motion, shortcut::Shortcut};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -16,7 +17,7 @@ use super::preview::{self, Preview, Side};
 use super::{Fonts, Options, Target, scene};
 use crate::gdi::{Brush, Canvas, Fit, Font};
 use crate::layout::Mode;
-use crate::theme::{Theme, Touch, glyph};
+use crate::theme::{Theme, glyph};
 
 /// The label of a field takes this much of its row. The longest just fits,
 /// also at 125%.
@@ -39,7 +40,6 @@ pub(super) enum Kind {
     Panel(Vec<i32>),
     Check(&'static str, fn(&mut Draft) -> &mut bool),
     Theme(&'static str, Choice),
-    Accents,
     Button {
         text: &'static str,
         click: Click,
@@ -124,7 +124,7 @@ impl Painter<'_> {
         let (it, theme, canvas, area) = (self.it, self.theme, self.canvas, control.area);
         let (fonts, colors) = (self.fonts, &theme.palette);
         let touch = it.touch(Target::Control(number));
-        let quiet = colors.shaded(colors.raised, touch);
+        let quiet = colors.shaded(colors.button, touch);
 
         match &control.kind {
             Kind::Label(style, text) => {
@@ -138,7 +138,7 @@ impl Painter<'_> {
             }
             Kind::Panel(lines) => {
                 let edge = it.scale(1);
-                self.framed(area, it.scale(8), edge, colors.border, colors.raised);
+                self.framed(area, it.scale(8), edge, colors.card_line, colors.card);
 
                 for &top in lines {
                     let line = Rect { top, bottom: top + edge, ..area };
@@ -153,7 +153,7 @@ impl Painter<'_> {
                 let mark = self.mark(area, it.scale(4), is_on, touch);
 
                 if is_on {
-                    self.text(&fonts.glyph_small, glyph::CHECK, mark, Fit::Center, colors.background);
+                    self.text(&fonts.check, glyph::CHECK, mark, Fit::Center, colors.on_ink);
                 }
 
                 self.mark_text(text, area, mark);
@@ -166,19 +166,24 @@ impl Painter<'_> {
                     let dot = it.scale(6);
                     let edge = (mark.width() - dot) / 2;
                     let dot = Rect::at(mark.left + edge, mark.top + edge, dot, dot);
-                    canvas.rounded(dot, dot.width() / 2, &theme.background);
+                    canvas.rounded(dot, dot.width() / 2, &theme.on_ink);
                 }
 
                 self.mark_text(text, area, mark);
             }
-            Kind::Accents => self.accents(number, area),
             Kind::Button { text, is_primary, is_enabled, .. } => {
-                let (ground, color) = match (is_primary, is_enabled) {
-                    (true, _) => (colors.shaded(colors.accent, touch), colors.background),
-                    (false, true) => (quiet, colors.ink),
-                    (false, false) => (quiet, colors.placeholder),
+                let color = match (is_primary, is_enabled) {
+                    (true, _) => colors.on_ink,
+                    (false, true) => colors.ink,
+                    (false, false) => colors.placeholder,
                 };
-                canvas.rounded(area, it.scale(5), &Brush::new(ground));
+
+                if *is_primary {
+                    canvas.rounded(area, it.scale(6), &Brush::new(colors.shaded(colors.ink, touch)));
+                } else {
+                    self.framed(area, it.scale(6), it.scale(1), colors.line, quiet);
+                }
+
                 self.text(&fonts.body, text, area, Fit::Center, color);
             }
             Kind::Choice { label, choices, chosen, .. } => {
@@ -199,12 +204,15 @@ impl Painter<'_> {
             Kind::Shortcut { label, name, .. } => {
                 let field = self.field(number, label, control);
                 let is_waiting = it.recording.get() == Some(number);
-                let (line, ground, color) = if is_waiting {
-                    (colors.accent, colors.accent_soft, colors.accent)
+
+                if is_waiting || it.refusal(number).is_some() {
+                    let (line, ground) =
+                        if is_waiting { (colors.ink, colors.lit) } else { (colors.line, colors.field) };
+                    let edge = it.scale(if it.refusal(number).is_some() { 2 } else { 1 });
+                    self.framed(field, it.scale(5), edge, it.line_color(number, line), ground);
                 } else {
-                    (colors.dim, colors.shaded(colors.background, touch), colors.ink)
-                };
-                self.framed(field, it.scale(5), it.scale(1), it.line_color(number, line), ground);
+                    self.boxed(field, touch);
+                }
 
                 let text = Rect {
                     left: field.left + it.scale(12),
@@ -215,7 +223,7 @@ impl Painter<'_> {
 
                 let hint = "Press the new shortcut…   Esc cancels";
                 let words = if is_waiting { hint } else { &name(self.draft) };
-                self.text(&fonts.body, words, text, Fit::Left, color);
+                self.text(&fonts.body, words, text, Fit::Left, colors.ink);
             }
             Kind::Table(table) => self.table(number, area, table),
             Kind::TextBox { label, label_area, window } => {
@@ -224,7 +232,7 @@ impl Painter<'_> {
                 // The caret alone is easy to miss, so the frame says which box
                 // has the keyboard.
                 if it.focused_box.get() == *window {
-                    self.framed(area, it.scale(6), it.scale(2), colors.accent, colors.background);
+                    self.framed(area, it.scale(6), it.scale(2), colors.ink, colors.field);
                 } else {
                     self.boxed(area, Touch::None);
                 }
@@ -236,22 +244,12 @@ impl Painter<'_> {
             }
             Kind::Align(side, preview) => {
                 let is_lit = preview.is_at(&self.draft.settings, *side);
-                let ground = if is_lit { colors.shaded(colors.accent_soft, touch) } else { quiet };
-                canvas.rounded(area, it.scale(5), &Brush::new(ground));
+                self.switch(area, is_lit, touch);
                 self.align_sign(area, *side, is_lit);
             }
             Kind::UnderDialog => {
-                let is_lit = !self.draft.settings.layout.dialog_bar.inside;
-
-                if is_lit {
-                    let ground = colors.shaded(colors.accent_soft, touch);
-                    self.framed(area, it.scale(5), it.scale(1), colors.accent, ground);
-                } else {
-                    canvas.rounded(area, it.scale(5), &Brush::new(quiet));
-                }
-
-                let color = if is_lit && touch == Touch::None { colors.accent } else { colors.ink };
-                self.text(&fonts.body, "Under the dialog", area, Fit::Center, color);
+                self.switch(area, !self.draft.settings.layout.dialog_bar.inside, touch);
+                self.text(&fonts.body, "Under the dialog", area, Fit::Center, colors.ink);
             }
             Kind::Size => {
                 let text = preview::describe(&self.draft.settings, self.draft.tab);
@@ -272,10 +270,21 @@ impl Painter<'_> {
     }
 
     /// The box of something to type in or to choose from. Its color is close to
-    /// that of what it lies on, so the line has to show where it is.
+    /// that of what it lies on, so the line at its foot has to show where it is.
     fn boxed(&self, area: Rect, touch: Touch) {
         let (it, colors) = (self.it, &self.theme.palette);
-        self.framed(area, it.scale(5), it.scale(1), colors.dim, colors.shaded(colors.background, touch));
+        let edge = it.scale(1);
+        let above_foot = Rect { bottom: area.bottom - edge, ..area };
+        self.canvas.rounded(area, it.scale(5), &self.theme.placeholder);
+        self.canvas.rounded(above_foot, it.scale(5), &self.theme.line);
+        self.canvas.rounded(area.inset(edge), it.scale(4), &Brush::new(colors.shaded(colors.field, touch)));
+    }
+
+    /// A button that stays down while it is on.
+    fn switch(&self, area: Rect, is_on: bool, touch: Touch) {
+        let (it, colors) = (self.it, &self.theme.palette);
+        let (line, ground) = if is_on { (colors.ink, colors.lit) } else { (colors.line, colors.button) };
+        self.framed(area, it.scale(5), it.scale(1), line, colors.shaded(ground, touch));
     }
 
     /// Draws the box or the circle at the start of a row, and returns where it
@@ -286,10 +295,10 @@ impl Painter<'_> {
         let mark = Rect::at(area.left, area.top + (area.height() - size) / 2, size, size);
 
         if is_on {
-            self.canvas.rounded(mark, radius, &Brush::new(colors.shaded(colors.accent, touch)));
+            self.canvas.rounded(mark, radius, &Brush::new(colors.shaded(colors.ink, touch)));
         } else {
-            let outline = if touch == Touch::None { colors.dim } else { colors.accent };
-            self.framed(mark, radius, self.it.scale(1), outline, colors.shaded(colors.background, touch));
+            let outline = if touch == Touch::None { colors.placeholder } else { colors.ink };
+            self.framed(mark, radius, self.it.scale(1), outline, colors.shaded(colors.field, touch));
         }
 
         mark
@@ -307,37 +316,6 @@ impl Painter<'_> {
         let label_area = Rect { right: field.left - it.scale(12), ..control.area };
         self.text(&self.fonts.body, label, label_area, Fit::Left, self.theme.palette.ink);
         field
-    }
-
-    /// The accents as circles, with a ring around the chosen one and its name
-    /// after them.
-    fn accents(&self, control: usize, area: Rect) {
-        let (it, theme, canvas) = (self.it, self.theme, self.canvas);
-        let (size, step, start) = it.accent_places(area);
-        let chosen = accent::find(&self.draft.settings.accent);
-
-        for (number, accent) in (0..).zip(&accent::ALL) {
-            let circle = it.accent_area(area, number);
-
-            let ring = match it.touch(Target::Part(control, number as usize)) {
-                _ if accent == chosen => Some(theme.palette.ink),
-                Touch::None => None,
-                Touch::Hovered => Some(theme.palette.dim),
-                Touch::Pressed => Some(theme.palette.ink),
-            };
-
-            if let Some(color) = ring {
-                let (ring, gap) = (it.scale(5), it.scale(3));
-                canvas.rounded(circle.inset(-ring), size / 2 + ring, &Brush::new(color));
-                canvas.rounded(circle.inset(-gap), size / 2 + gap, &theme.surface);
-            }
-
-            let color = if theme.palette.is_dark { accent.dark } else { accent.light };
-            canvas.rounded(circle, size / 2, &Brush::new(color));
-        }
-
-        let left = start + accent::ALL.len() as i32 * step + it.scale(6);
-        self.text(&self.fonts.body, chosen.label, Rect { left, ..area }, Fit::Left, theme.palette.dim);
     }
 
     fn table(&mut self, control: usize, area: Rect, table: &Table) {
@@ -363,7 +341,7 @@ impl Painter<'_> {
             }
         };
 
-        self.framed(area, it.scale(6), it.scale(1), colors.dim, colors.background);
+        self.framed(area, it.scale(8), it.scale(1), colors.card_line, colors.card);
         canvas.font(&self.fonts.small);
         line(area.top, table.columns.map(|(title, _)| title), [colors.dim; 3]);
 
@@ -376,7 +354,7 @@ impl Painter<'_> {
         if let Some((offset, height)) = mark {
             let width = it.scale(3);
             let area = Rect::at(area.right - it.scale(4) - width, top + offset, width, height);
-            canvas.rounded(area, it.scale(2), &theme.thumb);
+            canvas.rounded(area, it.scale(2), &theme.placeholder);
         }
 
         for (row, cells) in rows.iter().enumerate().skip(first).take(table.rows) {
@@ -386,7 +364,7 @@ impl Painter<'_> {
             if is_chosen || touch != Touch::None {
                 let edge = it.scale(4);
                 let row = Rect { left: area.left + edge, top, right: right - edge, bottom: top + height };
-                let ground = if is_chosen { colors.selection } else { colors.background };
+                let ground = if is_chosen { colors.selection } else { colors.card };
                 canvas.rounded(row, it.scale(4), &Brush::new(colors.shaded(ground, touch)));
             }
 
@@ -397,7 +375,7 @@ impl Painter<'_> {
                     right: area.left + it.scale(9),
                     bottom: top + height - it.scale(8),
                 };
-                canvas.rounded(sign, it.scale(1), &theme.accent);
+                canvas.rounded(sign, it.scale(1), &theme.ink);
             }
 
             let faint = if touch == Touch::None { colors.dim } else { colors.ink };
@@ -413,32 +391,31 @@ impl Painter<'_> {
 
     fn tabs(&self, control: usize, area: Rect) {
         let (it, colors) = (self.it, &self.theme.palette);
-        self.framed(area, it.scale(8), it.scale(1), colors.border, colors.background);
+        self.framed(area, it.scale(8), it.scale(1), colors.card_line, colors.track);
 
         let marker = it.tab_marker(area, self.draft.tab);
         let touch = |tab| it.touch(Target::Part(control, tab));
-        let lit = |area: Rect, ground: u32, touch: Touch| {
-            self.canvas.rounded(area, it.scale(6), &Brush::new(colors.shaded(ground, touch)));
-        };
 
         // At rest the marker covers all of its tab.
         for (number, (_, mode)) in TABS.into_iter().enumerate() {
             let tab = it.tab_area(area, mode);
 
             if touch(number) != Touch::None && tab != marker {
-                lit(tab, colors.background, touch(number));
+                let ground = colors.shaded(colors.track, touch(number));
+                self.canvas.rounded(tab, it.scale(6), &Brush::new(ground));
             }
         }
 
         let chosen = TABS.iter().position(|(_, mode)| *mode == self.draft.tab).unwrap_or_default();
-        lit(marker, colors.raised, touch(chosen));
+        let ground = colors.shaded(colors.tab, touch(chosen));
+        self.framed(marker, it.scale(6), it.scale(1), colors.line, ground);
 
         for (number, (text, mode)) in TABS.into_iter().enumerate() {
             let tab = it.tab_area(area, mode);
             let is_touched = touch(number) != Touch::None;
             let share = if is_touched { 1.0 } else { motion::cover(marker.left, tab.left, tab.width()) };
             let font = if number == chosen { &self.fonts.section } else { &self.fonts.body };
-            self.text(font, text, tab, Fit::Center, accent::mix(colors.ink, colors.dim, share));
+            self.text(font, text, tab, Fit::Center, mix(colors.ink, colors.dim, share));
         }
     }
 
@@ -451,7 +428,7 @@ impl Painter<'_> {
         let unit = self.it.scale(SIZE);
         let left = area.left + (area.width() - unit) / 2;
         let top = area.top + (area.height() - unit) / 2;
-        let (line, bars) = if is_lit { (colors.accent, colors.accent) } else { (colors.dim, colors.ink) };
+        let (line, bars) = (if is_lit { colors.ink } else { colors.dim }, colors.ink);
 
         let parts = match side {
             Side::Left => [[0, 0, 2, 16], [3, 3, 14, 7], [3, 9, 10, 13]],
@@ -471,16 +448,11 @@ impl Painter<'_> {
 }
 
 impl Options {
-    /// The row, tab or color at a place in a control that has several.
+    /// The row or tab at a place in a control that has several.
     pub(super) fn part_at(&self, control: &Control, (x, y): (i32, i32)) -> Option<usize> {
         let area = control.area;
 
         match &control.kind {
-            Kind::Accents => {
-                let (_, step, start) = self.accent_places(area);
-                let number = (x - start + self.scale(6)).div_euclid(step);
-                usize::try_from(number).ok().filter(|&number| number < accent::ALL.len())
-            }
             Kind::Table(table) => {
                 let height = self.scale(28);
                 let row = usize::try_from(y - area.top - height - self.scale(2)).ok()? / height as usize;
@@ -509,12 +481,6 @@ impl Options {
             Kind::Theme(_, theme) => {
                 self.draft.borrow_mut().settings.theme = *theme;
                 self.apply_theme();
-            }
-            Kind::Accents => {
-                if let Some(accent) = part.and_then(|part| accent::ALL.get(part)) {
-                    self.draft.borrow_mut().settings.accent = accent.name.to_owned();
-                    self.apply_theme();
-                }
             }
             Kind::Button { click, .. } => click(self),
             Kind::Choice { choices, chosen, choose, .. } => {
@@ -568,10 +534,10 @@ impl Options {
         Rect { left: left + shift, top: area.top + edge, right: right + shift, bottom: area.bottom - edge }
     }
 
-    /// The line around a control: that of an error while it refuses something.
+    /// The line around a control, in ink while it refuses something.
     pub(super) fn line_color(&self, number: usize, color: u32) -> u32 {
         let share = self.refusal(number).map_or(0.0, |refusal| refusal.color);
-        accent::mix(self.theme.borrow().palette.warning, color, share)
+        mix(self.theme.borrow().palette.ink, color, share)
     }
 
     /// Moves the rows of a list, with the same one chosen.
@@ -585,31 +551,6 @@ impl Options {
             place.first = list::scroll(place.first, rows, table.rows, count);
             self.redraw();
         }
-    }
-
-    /// The size of a circle, from one to the next, and where the first one is.
-    fn accent_places(&self, area: Rect) -> (i32, i32, i32) {
-        let size = self.scale(24);
-        (size, size + self.scale(12), area.left + self.scale(5))
-    }
-
-    /// The circle of an accent.
-    pub(super) fn accent_area(&self, area: Rect, number: i32) -> Rect {
-        let (size, step, start) = self.accent_places(area);
-        Rect::at(start + number * step, area.top + (area.height() - size) / 2, size, size)
-    }
-
-    /// The line around all circles, as far from them as from a button.
-    pub(super) fn accents_line(&self, area: Rect) -> (Rect, i32) {
-        let (size, step, start) = self.accent_places(area);
-        let edge = self.scale(9);
-        let line = Rect {
-            left: start - edge,
-            top: area.top + (area.height() - size) / 2 - edge,
-            right: start + (accent::ALL.len() as i32 - 1) * step + size + edge,
-            bottom: area.top + (area.height() + size) / 2 + edge,
-        };
-        (line, size / 2 + edge)
     }
 
     /// The space around the tabs, and how wide each is.

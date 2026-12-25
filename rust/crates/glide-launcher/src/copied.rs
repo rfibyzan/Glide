@@ -31,11 +31,16 @@ impl Launcher {
     /// pointer chooses another one, as it does once the menu is gone.
     pub(crate) fn say_copied(&self) {
         let (row, is_moving) = (self.selected.get(), theme::may_move());
-        let before = self.copied.get().filter(|copied| copied.row == row && copied.now().is_some());
+        let earlier = self.copied.get();
+        let before = earlier.filter(|copied| copied.row == row && copied.now().is_some());
         let elapsed = before.map_or(0, |copied| motion::flash_again(copied.elapsed(), is_moving));
         let since = Instant::now() - Duration::from_millis(elapsed.into());
         self.copied.set(Some(Copied { row, since, is_moving }));
         self.go_on_saying_copied();
+
+        if let Some(earlier) = earlier {
+            self.redraw_row(earlier.row);
+        }
     }
 
     /// Which row says that it was copied, and how.
@@ -46,19 +51,23 @@ impl Launcher {
 
     /// Draws it as it is now, until it is over.
     pub(crate) fn go_on_saying_copied(&self) {
-        if let Some(copied) = self.copied.get().filter(|copied| copied.now().is_some()) {
+        let copied = self.copied.get();
+
+        if let Some(copied) = copied.filter(|copied| copied.now().is_some()) {
             self.set_timer(COPIED, motion::flash_wait(copied.elapsed(), copied.is_moving));
         } else {
             self.copied.set(None);
             self.stop_timer(COPIED);
         }
 
-        self.redraw();
+        if let Some(copied) = copied {
+            self.redraw_row(copied.row);
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use glide_core::settings::Settings;
     use windows::Win32::UI::WindowsAndMessaging::KillTimer;
 
@@ -70,7 +79,7 @@ mod tests {
     }
 
     /// Lets time pass, and then the timer go off.
-    fn wait(it: &Launcher, milliseconds: u64) {
+    pub(crate) fn wait(it: &Launcher, milliseconds: u64) {
         let copied = it.copied.get().unwrap();
         let since = copied.since - Duration::from_millis(milliseconds);
         it.copied.set(Some(Copied { since, ..copied }));

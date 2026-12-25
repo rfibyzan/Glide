@@ -114,6 +114,14 @@ impl Launcher {
         self.list_padding() + if self.is_input_at_bottom() { 0 } else { self.header_height() }
     }
 
+    /// Where a row is, if it is on screen. The answer to a sum is row 0.
+    pub(crate) fn row_area(&self, row: usize) -> Option<Rect> {
+        let at = row.checked_sub(self.scroll.get()).filter(|&at| at < self.visible_rows())?;
+        let at = at as i32 + i32::from(self.notice.borrow().is_some());
+        let height = self.row_height();
+        Some(Rect::at(0, self.list_top() + at * height, self.size().0, height))
+    }
+
     pub(crate) fn is_input_at_bottom(&self) -> bool {
         self.place.is_input_at_bottom.get()
     }

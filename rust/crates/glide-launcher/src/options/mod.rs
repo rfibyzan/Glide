@@ -20,10 +20,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Once;
 
+use glide_core::motion;
+use glide_core::palette::{Touch, mix};
 use glide_core::placement::{self, Rect};
 use glide_core::settings::Settings;
 use glide_core::shortcut::Shortcut;
-use glide_core::{accent, motion};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, HBRUSH, HDC, InvalidateRect, PAINTSTRUCT, ScreenToClient,
@@ -63,7 +64,7 @@ use crate::gdi::{self, Brush, Canvas, Fit, Font, Picture};
 use crate::input::is_held;
 use crate::launcher::{self, point};
 use crate::layout::{dpi_at, pointer_position, suggested, work_area};
-use crate::theme::{Faces, NORMAL, Palette, SEMIBOLD, Theme, Touch, glyph};
+use crate::theme::{self, Faces, NORMAL, SEMIBOLD, Theme, glyph};
 
 const CLASS: PCWSTR = w!("Glide.Options");
 
@@ -76,10 +77,10 @@ const PAGE_ROW: i32 = 38;
 const FOOTER: i32 = 60;
 const PADDING: i32 = 28;
 
+const BOLD: i32 = 700;
+
 /// OK, Cancel and Apply, the last controls of every page.
 const FOOTER_BUTTONS: usize = 3;
-
-const CLOSE_RED: u32 = 0xC42B1C;
 
 /// What is under the pointer.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,7 +89,7 @@ enum Target {
     Minimize,
     Page(usize),
     Control(usize),
-    /// In a control with several places to click: a row, a tab, a color.
+    /// In a control with several places to click: a row or a tab.
     Part(usize, usize),
 }
 
@@ -102,8 +103,11 @@ struct Fonts {
     section: Font,
     body: Font,
     small: Font,
+    small_bold: Font,
     glyph: Font,
     glyph_small: Font,
+    /// The check mark, on its solid box.
+    check: Font,
 }
 
 impl Fonts {
@@ -115,8 +119,10 @@ impl Fonts {
             section: faces.text(10.5, SEMIBOLD),
             body: faces.text(10.0, NORMAL),
             small: faces.text(9.0, NORMAL),
+            small_bold: faces.text(9.0, SEMIBOLD),
             glyph: faces.icons(11.0),
             glyph_small: faces.icons(8.0),
+            check: faces.smooth_icons(9.0, BOLD),
         }
     }
 }
@@ -183,7 +189,7 @@ pub(crate) fn show(settings: &Settings) {
         let screen = work_area(None);
         let options = Rc::new(Options::new(window, screen, dpi_at(None), settings.clone()));
         OPTIONS.set(Some(options.clone()));
-        options.theme().palette.style(window);
+        theme::style(window, &options.theme().palette);
         options.place(screen);
         options.build();
         (options, SW_SHOW)
@@ -312,7 +318,7 @@ impl Options {
             is_minimized: Cell::new(false),
             fonts: RefCell::new(Rc::new(Fonts::new(dpi))),
             logo: RefCell::new(Logo::new(dpi)),
-            theme: RefCell::new(Rc::new(Theme::new(Palette::of(&settings)))),
+            theme: RefCell::new(Rc::new(Theme::new(theme::palette(&settings)))),
             picture: RefCell::default(),
             draft: RefCell::new(Draft::new(settings)),
             page: Cell::new(Page::General),
@@ -479,8 +485,8 @@ impl Options {
             WM_COMMAND => self.on_box((wparam.0 >> 16) as u32 & 0xFFFF, HWND(lparam.0 as *mut _)),
             WM_CTLCOLOREDIT => {
                 let theme = self.theme();
-                Canvas(HDC(wparam.0 as *mut _)).box_colors(theme.palette.ink, theme.palette.background);
-                let HBRUSH(brush) = theme.background.0;
+                Canvas(HDC(wparam.0 as *mut _)).box_colors(theme.palette.ink, theme.palette.field);
+                let HBRUSH(brush) = theme.field.0;
                 return Some(LRESULT(brush as isize));
             }
 
@@ -620,10 +626,10 @@ impl Options {
     /// Takes on the colors of the draft, so that they can be seen before they
     /// are applied.
     fn apply_theme(&self) {
-        let palette = Palette::of(&self.draft.borrow().settings);
+        let palette = theme::palette(&self.draft.borrow().settings);
 
         if palette != self.theme().palette {
-            palette.style(self.window);
+            theme::style(self.window, &palette);
             self.theme.replace(Rc::new(Theme::new(palette)));
             self.build();
         }
@@ -900,7 +906,7 @@ impl Options {
                 self.refuse(field);
             }
 
-            let text = "That combination cannot be a shortcut. Hold Ctrl, Alt, Shift or Win with a letter, \
+            let text = "That cannot be a shortcut. Hold Ctrl, Alt, Shift or Win with a letter, \
                         digit, F-key, Space or /.";
             return self.set_status(text.to_owned(), true);
         }
@@ -932,8 +938,8 @@ impl Options {
     /// Draws what is in `area` anew, and copies the window to `target`.
     fn draw_part(&self, target: HDC, area: Rect) {
         let (width, height) = self.size();
-        self.picture.borrow_mut().paint(target, width, height, |canvas| {
-            canvas.clipped(area, || self.draw(canvas, area, width, height));
+        self.picture.borrow_mut().paint(target, (width, height), area, |canvas, area| {
+            self.draw(canvas, area, width, height);
         });
     }
 
@@ -941,7 +947,7 @@ impl Options {
     fn draw(&self, canvas: Canvas, area: Rect, width: i32, height: i32) {
         let (theme, fonts) = (self.theme(), self.fonts());
         let colors = &theme.palette;
-        canvas.fill(Rect::at(0, 0, width, height), &theme.background);
+        canvas.fill(Rect::at(0, 0, width, height), &theme.side);
 
         // The page lies on a panel with one round corner; the others are past
         // the edges of the window.
@@ -954,7 +960,7 @@ impl Options {
         };
         let inside = Rect { left: panel.left + edge, top: panel.top + edge, ..panel };
         canvas.rounded(panel, self.scale(10), &theme.border);
-        canvas.rounded(inside, self.scale(9), &theme.surface);
+        canvas.rounded(inside, self.scale(9), &theme.page);
 
         if area.top < panel.top {
             self.draw_title(canvas, &theme, &fonts, width);
@@ -977,8 +983,7 @@ impl Options {
         canvas.fill(Rect { left: panel.left, top, right: width, bottom: top + edge }, &theme.border);
 
         if let Some((area, radius)) = self.focus_line().filter(|_| self.shows_focus.get()) {
-            let color = self.focused().map_or(colors.accent, |number| self.line_color(number, colors.accent));
-            canvas.ring(area, radius, self.scale(2), color);
+            canvas.ring(area, radius, self.scale(2), colors.ink);
         }
 
         if let Some(Status { text, is_error }) = &*self.status.borrow() {
@@ -988,8 +993,18 @@ impl Options {
                 right: width - self.scale(350),
                 bottom: height - self.scale(2),
             };
-            canvas.font(&fonts.small);
-            canvas.text(text, area, Fit::Wrapped, if *is_error { colors.warning } else { colors.accent });
+
+            // An error is told by its weight and by a sign, which stands in the
+            // margin: there is just enough room for the words.
+            if *is_error {
+                let size = self.scale(16);
+                let sign = Rect::at(area.left - self.scale(6) - size, area.top, size, size);
+                canvas.font(&fonts.glyph);
+                canvas.text(glyph::ERROR, sign, Fit::Center, colors.ink);
+            }
+
+            canvas.font(if *is_error { &fonts.small_bold } else { &fonts.small });
+            canvas.text(text, area, Fit::Wrapped, colors.ink);
         }
     }
 
@@ -1012,9 +1027,9 @@ impl Options {
             let colors = &theme.palette;
 
             let (ground, color) = match (target, self.touch(target)) {
-                (Target::Close, Touch::Hovered) => (CLOSE_RED, 0xFFFFFF),
-                (Target::Close, Touch::Pressed) => (accent::mix(0xFFFFFF, CLOSE_RED, 0.1), 0xFFFFFF),
-                (_, touch) => (colors.shaded(colors.background, touch), colors.ink),
+                (Target::Close, Touch::Hovered) => (colors.ink, colors.on_ink),
+                (Target::Close, Touch::Pressed) => (colors.shaded(colors.ink, Touch::Pressed), colors.on_ink),
+                (_, touch) => (colors.shaded(colors.side, touch), colors.ink),
             };
             canvas.fill(area, &Brush::new(ground));
             canvas.text(sign, area, Fit::Center, color);
@@ -1037,11 +1052,11 @@ impl Options {
         if let Some(number) = touched
             && self.page_area(number) != marker
         {
-            let ground = colors.shaded(colors.background, self.touch(Target::Page(number)));
+            let ground = colors.shaded(colors.side, self.touch(Target::Page(number)));
             canvas.rounded(self.page_area(number), self.scale(6), &Brush::new(ground));
         }
 
-        let ground = colors.shaded(colors.selection, self.touch(Target::Page(self.page_number())));
+        let ground = colors.shaded(colors.side_selection, self.touch(Target::Page(self.page_number())));
         canvas.rounded(marker, self.scale(6), &Brush::new(ground));
 
         let gap = self.scale(11) - self.scale(2);
@@ -1051,7 +1066,7 @@ impl Options {
             right: marker.left + self.scale(3),
             bottom: marker.bottom - gap,
         };
-        canvas.rounded(bar, self.scale(2), &theme.accent);
+        canvas.rounded(bar, self.scale(2), &theme.ink);
 
         for (number, (_, sign, label)) in PAGES.into_iter().enumerate() {
             let row = self.page_area(number);
@@ -1059,11 +1074,11 @@ impl Options {
 
             let sign_area = Rect { left: row.left + self.scale(10), right: row.left + self.scale(32), ..row };
             canvas.font(&fonts.glyph);
-            canvas.text(sign, sign_area, Fit::Center, accent::mix(colors.accent, colors.dim, share));
+            canvas.text(sign, sign_area, Fit::Center, mix(colors.ink, colors.dim, share));
             canvas.font(&fonts.body);
             let label_area = Rect { left: row.left + self.scale(42), ..row };
             let share = if touched == Some(number) { 1.0 } else { share };
-            canvas.text(label, label_area, Fit::Left, accent::mix(colors.ink, colors.dim, share));
+            canvas.text(label, label_area, Fit::Left, mix(colors.ink, colors.dim, share));
         }
     }
 }
@@ -1127,7 +1142,6 @@ mod tests {
         Settings {
             hotkey: Hotkey { modifiers: Vec::new(), key: String::new(), ..Hotkey::default() },
             theme: Choice::Light,
-            accent: "none".to_owned(),
             max_results: 500,
             search_filters: Vec::new(),
             web_searches: Vec::new(),
@@ -1226,6 +1240,7 @@ mod tests {
 
             options.record(VK_VOLUME_UP.0);
             check(&options, "a refused combination");
+            assert!(gdi::tests::texts(|| draw(&options)).iter().any(|text| text.text == glyph::ERROR));
 
             for was_restored in [true, false] {
                 let longest = Shortcut::from_spec("Ctrl+Shift+Alt+Win+Space").unwrap();
@@ -1242,6 +1257,82 @@ mod tests {
 
         let wrong = wrong.into_inner();
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The window after these parts of it were drawn anew.
+    pub(super) fn pixels(options: &Options, parts: &[Rect]) -> Vec<u32> {
+        let (width, height) = options.size();
+        // The last one draws nothing, and copies the window if nothing else did.
+        let parts = parts.iter().copied().chain([Rect::default()]);
+        gdi::tests::pixels(width, height, |dc| parts.for_each(|part| options.draw_part(dc, part)))
+    }
+
+    #[test]
+    fn only_the_logo_has_a_color() {
+        gdi::tests::IS_GREY.set(true);
+
+        for theme in [Choice::Dark, Choice::Light] {
+            let options = open(Settings { theme, ..odd() }, 96);
+            let (width, height) = options.size();
+            let logo = Rect::at(options.scale(14), 0, options.scale(16), options.scale(TITLE));
+
+            let check = |what: &str| {
+                let pixels = pixels(&options, &[Rect::at(0, 0, width, height)]);
+                let colored = (0..).zip(&pixels).find(|&(at, &pixel)| {
+                    let (x, y) = (at % width, at / width);
+                    !gdi::tests::is_grey(pixel) && !logo.overlaps(Rect::at(x, y, 1, 1))
+                });
+                assert_eq!(colored, None, "{what}, {theme:?}");
+                assert!(pixels.iter().max() > Some(&0xE0E0E0) && pixels.iter().min() < Some(&0x202020));
+            };
+
+            for (page, _, name) in PAGES {
+                draw_page(&options, page);
+                check(name);
+
+                for number in 0..options.controls().len() {
+                    for target in [Target::Control(number), Target::Part(number, 1)] {
+                        options.hover.set(Some(target));
+                        options.pressed.set((number % 2 == 0).then_some(target));
+                        options.focus.set(options.focus_of(number));
+                        options.shows_focus.set(true);
+                        check(name);
+                    }
+                }
+            }
+
+            draw_page(&options, Page::Window);
+
+            for (name, mode) in controls::TABS {
+                options.draft.borrow_mut().tab = mode;
+                options.build();
+                let preview = options.preview().unwrap();
+                let settings = &options.draft.borrow().settings.clone();
+                let window = preview.view(settings);
+                let window = window.map(window.scene.window);
+                let middle = (window.left + window.width() / 2, window.top + window.height() / 2);
+                options.drag.set(preview.press(settings, middle));
+                assert!(options.drag.get().is_some());
+                check(name);
+                options.drag.set(None);
+            }
+
+            for target in [Target::Close, Target::Minimize, Target::Page(1)] {
+                options.hover.set(Some(target));
+                options.pressed.set(None);
+                check("the frame");
+                options.pressed.set(Some(target));
+                check("the frame, pressed");
+            }
+
+            draw_page(&options, Page::Hotkey);
+            let shortcut = |control: &Control| matches!(control.kind, Kind::Shortcut { .. });
+            options.recording.set(options.controls().iter().position(shortcut));
+            check("waiting");
+            options.record(VK_VOLUME_UP.0);
+            check("refused");
+            options.close();
+        }
     }
 
     #[test]

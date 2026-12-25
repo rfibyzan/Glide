@@ -13,6 +13,7 @@ use std::time::{Instant, SystemTime};
 use glide_core::editor::LineEditor;
 use glide_core::folders;
 use glide_core::path_list::PathList;
+use glide_core::placement::Rect;
 use glide_core::priority::Priorities;
 use glide_core::settings::{MOST_ROWS, Settings};
 use glide_core::shortcut::Shortcut;
@@ -43,14 +44,14 @@ use crate::access::Access;
 use crate::copied::Copied;
 use crate::dialog::{self, FileDialog, NameToRestore};
 use crate::explorer::{self, Selection};
-use crate::gdi::{self, Picture};
+use crate::gdi::{self, Picture, to_win};
 use crate::hooks::{self, Watch};
 use crate::icons::Icons;
 use crate::input::Pointer;
 use crate::layout::{Mode, Place, dpi_at, suggested};
 use crate::rows::Row;
 use crate::search::Searches;
-use crate::theme::{Fonts, Palette, Theme};
+use crate::theme::{self, Fonts, Theme};
 use crate::tray::Tray;
 use crate::{Start, log, options, shell};
 
@@ -158,7 +159,7 @@ pub(crate) fn run(start: Start) -> crate::Result<()> {
 
     LAUNCHER.with(|cell| {
         let launcher = cell.get_or_init(|| launcher);
-        launcher.theme().palette.style(window);
+        theme::style(window, &launcher.theme().palette);
         launcher.register_hotkey(hotkey);
         launcher.apply_integration();
         launcher.icons.warm_up(launcher.history.borrow().items());
@@ -242,7 +243,7 @@ impl Launcher {
             // SAFETY: the name is a constant.
             taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
             fonts: RefCell::new(Rc::new(Fonts::new(dpi))),
-            theme: RefCell::new(Rc::new(Theme::new(Palette::of(&settings)))),
+            theme: RefCell::new(Rc::new(Theme::new(theme::palette(&settings)))),
             picture: RefCell::default(),
             icons: Icons::default(),
             settings_saved: Cell::new(saved_at(&settings_file)),
@@ -322,8 +323,23 @@ impl Launcher {
     }
 
     pub(crate) fn redraw(&self) {
+        self.redraw_part(None);
+    }
+
+    /// Has nothing but this row painted again, if it is on screen.
+    pub(crate) fn redraw_row(&self, row: usize) {
+        if let Some(area) = self.row_area(row) {
+            self.redraw_part(Some(area));
+        }
+    }
+
+    fn redraw_part(&self, part: Option<Rect>) {
+        #[cfg(test)]
+        tests::note(part);
+
+        let part = part.map(to_win);
         // SAFETY: the window belongs to this thread.
-        let _ = unsafe { InvalidateRect(Some(self.window), None, false) };
+        let _ = unsafe { InvalidateRect(Some(self.window), part.as_ref().map(std::ptr::from_ref), false) };
     }
 
     pub(crate) fn set_timer(&self, timer: usize, milliseconds: u32) {
@@ -545,10 +561,10 @@ impl Launcher {
     /// Makes new brushes, but only when a color changed: Windows also sends
     /// word of settings that have nothing to do with colors.
     fn apply_theme(&self) {
-        let palette = Palette::of(&self.settings());
+        let palette = theme::palette(&self.settings());
 
         if palette != self.theme().palette {
-            palette.style(self.window);
+            theme::style(self.window, &palette);
             self.theme.replace(Rc::new(Theme::new(palette)));
             self.redraw();
         }
@@ -1021,7 +1037,7 @@ pub(crate) fn taken(wanted: Shortcut, was_restored: bool) -> String {
     if was_restored {
         format!("{wanted} is already used by another application.")
     } else {
-        format!("{wanted} and the previous shortcut are both used by other applications.")
+        format!("{wanted} and the previous shortcut are both taken.")
     }
 }
 
@@ -1031,7 +1047,6 @@ fn saved_at(file: &std::path::Path) -> Option<SystemTime> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use glide_core::placement::Rect;
     use glide_core::settings::{DEFAULT_LAUNCHER_WIDTH, Placement};
     use glide_core::store::Store;
     use windows::Win32::Foundation::RECT;
@@ -1051,6 +1066,22 @@ pub(crate) mod tests {
             CreateWindowExW(style, class, None, WS_POPUP, left, top, width, height, None, None, None, None)
         }
         .unwrap()
+    }
+
+    thread_local! {
+        static ASKED: RefCell<Vec<Option<Rect>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn note(part: Option<Rect>) {
+        ASKED.with_borrow_mut(|asked| asked.push(part));
+    }
+
+    /// The parts of the window that are to be painted again after this, with
+    /// nothing for all of it.
+    pub(crate) fn asked(act: impl FnOnce()) -> Vec<Option<Rect>> {
+        ASKED.take();
+        act();
+        ASKED.take()
     }
 
     /// A launcher with more rows than fit. It gets no messages but those a test
