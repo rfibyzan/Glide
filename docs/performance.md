@@ -143,6 +143,32 @@ with a client that asked for every event and read each part that it was told of.
 The program files are what it costs. The rest is within what the same program differs by
 from run to run. A key in Options reaches a client after 3 to 5 ms.
 
+### Before and after the theme in black, white and grey
+
+Both versions, commit `3705cda` against `fd3ccd6`, 2026-12-25, same machine, renamed copies on the
+installed index, on a desktop that is not shown. All four ran side by side, twice, the second time
+in the other order. Each number is the mean of the two runs.
+
+| | C# before | C# after | Rust before | Rust after |
+|---|---:|---:|---:|---:|
+| Working set, hidden after start | 3.5 MB | 3.2 MB | 3.1 MB | 3.2 MB |
+| Private memory, hidden after start | 6.1 MB | 6.1 MB | 3.9 MB | 4.0 MB |
+| Private memory, after 13 searches and 400 steps | 13.2 MB | 13.6 MB | 10.6 MB | 10.7 MB |
+| Private memory, Options open | 6.8 MB | 6.9 MB | 4.4 MB | 4.6 MB |
+| Private memory, Options closed three times | 6.5 MB | 6.6 MB | 4.4 MB | 4.6 MB |
+| Shortcut to window | 2.0 ms | 1.9 ms | 2.0 ms | 2.1 ms |
+| One letter to its list | 227 ms | 231 ms | 51.9 ms | 51.5 ms |
+| One step in the list, processor time | 3.12 ms | 1.09 ms | 3.09 ms | 1.10 ms |
+| Program file | 4.56 MB | 4.56 MB | 1.41 MB | 1.41 MB |
+
+A step in the list costs a third of what it did, because only the two rows that change are painted.
+The rest is about the same: up to 0.4 MB more, and times within what the same program differs by.
+
+Two things to know about these numbers. The copy that was used first in a run had about 2.5 MB more
+private memory after use and with Options open, whichever copy it was, so those rows leave it out
+and rest on one run for C# after and Rust before. And the C# letter took 277 and 283 ms in one run
+and 177 and 179 ms in the other: it depends on how many changes wait for the next index, see above.
+
 ## The C# engine
 
 The numbers below come from the published native-AOT binary on this machine,

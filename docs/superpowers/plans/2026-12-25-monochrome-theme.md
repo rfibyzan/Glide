@@ -65,5 +65,5 @@
 
 ### Task 5: Pictures, cost, words
 
-- [ ] Pictures of both versions in both themes, search window, a bar and every page of Options.
-- [ ] Memory, window, first letter and step before and after, both versions, each twice. `docs/performance.md`, `README.md`, `PROGRESS.md`. Commit.
+- [x] Pictures of both versions in both themes, search window, a bar and every page of Options.
+- [x] Memory, window, first letter and step before and after, both versions, each twice. `docs/performance.md`, `README.md`, `PROGRESS.md`. Commit.
