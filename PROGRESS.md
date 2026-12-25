@@ -143,6 +143,25 @@ branch `ui/monochrome`, 2026-12-25. No release has been made with it yet.
 - **Not tried by hand:** the Explorer bar in the new look, which shares the code of the dialog bar,
   and a high contrast theme.
 
+### Movement in Options: check marks and the focus line
+
+Design: `docs/superpowers/specs/2026-12-25-options-motion-design.md`. Done in both versions on
+branch `ui/options-motion`, 2026-12-25. No release has been made with it yet.
+
+- A box that is checked fills in 150 ms while its mark is drawn from the left; cleared, it goes
+  back in 150 ms, also from halfway. The three themes do not do this, as they change every color.
+- The line around what has the keyboard slides to the next control in 150 ms, and turns from where
+  it is when the next key comes sooner. It is simply there on the first key, after a click and on
+  a page that was opened just now. The frame of a text box appears when the line arrives.
+- The search window and the bars are as instant as before, and nothing moves when "Animation
+  effects" is off in Windows.
+- A test paints the whole window after every picture of a movement and compares. It found that the
+  label of a text box was left out when only its surroundings were painted, which is mended.
+- Both versions were compared in both themes at 100% and 150%: 1,335 moments of the movements, with
+  fast keys, clicks and other pages in between, and 2,002 states at rest, which also look as they did
+  before. They differ in the About page only. Some pictures were taken while a text box of Windows
+  was painting itself; a second one of the same moment was the same in both.
+
 ---
 
 ## 1. What is done

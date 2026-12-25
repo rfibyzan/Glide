@@ -1,6 +1,6 @@
 # Options Motion Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** A check mark that fills in and a focus line that slides, in the Options window of both versions.
 
@@ -50,4 +50,4 @@
 
 ### Task 4: Cost and documents
 
-- [ ] Measure before and after. `docs/performance.md`, `PROGRESS.md`, all checks, real builds of both.
+- [x] Measure before and after. `docs/performance.md`, `PROGRESS.md`, all checks, real builds of both.
