@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "glide-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "memchr",
  "serde",
@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "glide-launcher"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "glide-core",
  "windows",
@@ -23,7 +23,7 @@ dependencies = [
 
 [[package]]
 name = "glide-rs"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "glide-core",
  "glide-launcher",
@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "glide-service"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "glide-core",
  "windows",

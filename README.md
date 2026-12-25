@@ -25,6 +25,7 @@ of the C# version as they are.
 | v0.5.0 | Dark mode, configurable hotkey, actions, calculator, bookmarks, history | done, 19.5 MB with a 100k index, UI smoke 6/6 in both themes |
 | v0.6.0 | Listary parity: Options window, tray icon, Explorer and dialog bars, Quick Switch, filters, folder scope and browsing, web searches, commands; quiet service | done, 13.3 MB idle with a 100k index, 181 tests |
 | v0.7.0 | Redesign (icon tiles, key footer, grouped Options); size and position of the launcher and both bars set on a picture in Options; drag or Alt+arrows to move the open window; shell icons warmed up at start | done, 9.7 MB p95 idle, 274 tests, GDI handles flat over a 150-cycle soak |
+| v0.8.0 | Rust in place of C#; a theme in black, white and grey; glass for the search window and the bars; Options without a mouse; names and roles for screen readers | done, 4.2 MB of private memory at rest, 218 tests |
 
 v0.6.0 was planned from a metadata-only analysis of the installed Listary 6
 (settings classes, enums, PE imports); see `docs/listary-analysis.md`.
