@@ -105,8 +105,6 @@ public static class SettingsManager
             _ => "system"
         };
 
-        settings.Accent = AccentPresets.Find(settings.Accent).Name;
-
         settings.Hotkey ??= new HotkeySettings();
         settings.Hotkey.Modifiers ??= ["Ctrl", "Shift", "Alt"];
         settings.Hotkey.Key ??= "/";

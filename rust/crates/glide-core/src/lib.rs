@@ -3,7 +3,6 @@
 //! `Glide.Core` that must give the same answers; `tests/Glide.Parity` holds it
 //! to that.
 
-pub mod accent;
 pub mod access;
 pub mod browse;
 pub mod calculator;

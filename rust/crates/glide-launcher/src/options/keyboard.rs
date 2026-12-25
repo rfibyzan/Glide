@@ -425,8 +425,7 @@ impl Options {
                 (area, scale(6))
             }
             Kind::Choice { .. } | Kind::Shortcut { .. } => (self.field_area(number, control), scale(5)),
-            Kind::Table(_) => (*area, scale(6)),
-            Kind::Tabs | Kind::Preview(_) => (*area, scale(8)),
+            Kind::Table(_) | Kind::Tabs | Kind::Preview(_) => (*area, scale(8)),
             // There is no room between these.
             Kind::Align(..) => (*area, scale(5)),
             // With a gap, because it would not show on a button of its color.

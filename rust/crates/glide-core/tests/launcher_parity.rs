@@ -14,7 +14,7 @@ use glide_core::reading::{self, Unit};
 use glide_core::settings::{FileSearch, Placement, Settings};
 use glide_core::shortcut::Shortcut;
 use glide_core::store::Store;
-use glide_core::{accent, browse, calculator, commands, list};
+use glide_core::{browse, calculator, commands, list};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -22,7 +22,6 @@ struct Cases {
     calculator: Vec<CalculatorCase>,
     commands: Vec<CommandCase>,
     shortcuts: Vec<ShortcutCase>,
-    accents: Vec<AccentCase>,
     palettes: Vec<PaletteCase>,
     mixes: Vec<MixCase>,
     placements: Vec<PlacementCase>,
@@ -64,15 +63,6 @@ struct ShortcutCase {
     modifiers: u32,
     key: u32,
     name: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct AccentCase {
-    name: String,
-    label: String,
-    dark: u32,
-    light: u32,
 }
 
 #[derive(Deserialize)]
@@ -258,18 +248,6 @@ fn shortcuts_are_read_and_named_the_same() {
 
         assert_eq!(shortcut, expected, "{}", case.spec);
         assert_eq!(shortcut.map(|shortcut| shortcut.to_string()), case.name);
-    }
-}
-
-#[test]
-fn accents_are_the_same() {
-    let names = ["teal", "BLUE", "violet", "rose", "orange", "green", "amber", "graphite", "pink", ""];
-    assert_eq!(names.len(), CASES.accents.len());
-
-    for (name, case) in names.iter().zip(&CASES.accents) {
-        let found = accent::find(name);
-        assert_eq!((found.name, found.label), (&*case.name, &*case.label));
-        assert_eq!((found.dark, found.light), (case.dark, case.light));
     }
 }
 

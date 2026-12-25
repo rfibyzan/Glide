@@ -58,7 +58,6 @@ internal sealed partial class SearchWindow : IDescribed
     private SearchResult[] _results = [];
     private int _selected;
     private int _scrollOffset;
-    private int _hovered = -1;
     private bool _hoveredSettings;
     private bool _trackingMouse;
     private int _lastMouseX = -1;
@@ -85,11 +84,6 @@ internal sealed partial class SearchWindow : IDescribed
     private IntPtr _fontName;
     private IntPtr _fontPath;
 
-    private IntPtr _brushBackground;
-    private IntPtr _brushSelection;
-    private IntPtr _brushAccent;
-    private IntPtr _brushBorder;
-
     private IntPtr _backDc;
     private IntPtr _backBitmap;
     private IntPtr _previousBitmap;
@@ -98,15 +92,6 @@ internal sealed partial class SearchWindow : IDescribed
 
     // Current theme state
     private bool _isDarkMode;
-
-    // Current colors (switch based on theme)
-    private int _inkColor;
-    private int _dimColor;
-    private int _placeholderColor;
-    private int _backgroundColor;
-    private int _selectionColor;
-    private int _accentColor;
-    private int _borderColor;
 
     private SearchWindow(EntryStore? snapshot, string[] indexPaths, int maxEntries, int maxResults)
     {
@@ -135,9 +120,9 @@ internal sealed partial class SearchWindow : IDescribed
         window._settings = settings;
 
         // Apply theme from settings or override
-        window.ApplyTheme(settings.Theme, settings.Accent);
+        window.ApplyTheme(settings.Theme);
         window.CreateNativeWindow(settings, hotkeyOverride);
-        window.CreateResources();
+        window.CreateFonts();
         window.StartIntegration();
         window.StartIndexing(scanRoot);
         IconCache.WarmUp(HistoryStore.Default.Items);
@@ -154,33 +139,23 @@ internal sealed partial class SearchWindow : IDescribed
         return window.MessageLoop();
     }
 
-    private void ApplyTheme(string theme, string accent)
+    private void ApplyTheme(string theme)
     {
         // "system", "dark", "light"
         Palette previous = _palette;
         _isDarkMode = theme == "dark" || (theme == "system" && IsSystemDarkMode());
-        _palette = Palette.For(_isDarkMode, accent);
+        _palette = Palette.Of(_isDarkMode);
 
-        _inkColor = _palette.Ink;
-        _dimColor = _palette.Dim;
-        _placeholderColor = _palette.Placeholder;
-        _backgroundColor = _palette.Background;
-        _selectionColor = _palette.Selection;
-        _accentColor = _palette.Accent;
-        _borderColor = _palette.Border;
-
-        // A theme picked in Settings must repaint with new brushes, not only
-        // new color numbers. WM_SETTINGCHANGE arrives for unrelated settings
-        // too, so nothing is recreated when the palette did not change.
-        if (_hwnd != IntPtr.Zero && _brushBackground != IntPtr.Zero && _palette != previous)
+        // WM_SETTINGCHANGE also arrives for settings that have nothing to do
+        // with colors.
+        if (_hwnd != IntPtr.Zero && _palette != previous)
         {
-            RecreateResources();
             UiNative.StyleWindow(_hwnd, _palette);
             NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
         }
     }
 
-    private Palette _palette = Palette.Dark;
+    private Palette _palette = Palette.Of(dark: true);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Interoperability", "CA1416:Validate platform compatibility")]
     private static bool IsSystemDarkMode()
@@ -329,7 +304,7 @@ internal sealed partial class SearchWindow : IDescribed
     {
         if (_settings.ShowTrayIcon && _tray is null)
         {
-            _tray = new TrayIcon(_hwnd, WmTray, "Glide", _palette.Accent);
+            _tray = new TrayIcon(_hwnd, WmTray, "Glide");
             _tray.Show();
         }
         else if (!_settings.ShowTrayIcon && _tray is not null)
@@ -421,7 +396,7 @@ internal sealed partial class SearchWindow : IDescribed
         _settings = settings;
         _maxResults = Math.Clamp(settings.MaxResults, 1, VisibleRows);
         PriorityEvaluator.Initialize(settings.FileSearch);
-        ApplyTheme(settings.Theme, settings.Accent);
+        ApplyTheme(settings.Theme);
         ApplyIntegrationSettings();
         _icons.Clear();
 
@@ -769,22 +744,19 @@ internal sealed partial class SearchWindow : IDescribed
         return string.Join("+", settings.Modifiers.Append(settings.Key));
     }
 
-    private void CreateResources()
-    {
-        CreateFonts();
-        CreateBrushes();
-    }
-
     private void CreateFonts()
     {
         _fontQuery = CreateFont(13, NativeMethods.FwNormal, UiNative.TextFontFace(display: true));
-        _fontName = CreateFont(10.5, NativeMethods.FwSemiBold, UiNative.TextFontFace(display: false));
+        _fontName = CreateFont(10.5, NativeMethods.FwNormal, UiNative.TextFontFace(display: false));
+        _fontNameBold = CreateFont(10.5, NativeMethods.FwSemiBold, UiNative.TextFontFace(display: false));
         _fontPath = CreateFont(8.5, NativeMethods.FwNormal, UiNative.TextFontFace(display: false));
         _fontGlyph = CreateFont(12, NativeMethods.FwNormal, UiNative.IconFontFace);
         _fontGlyphLarge = CreateFont(15, NativeMethods.FwNormal, UiNative.IconFontFace);
         _fontGlyphSmall = CreateFont(10, NativeMethods.FwNormal, UiNative.IconFontFace);
         _fontQueryCompact = CreateFont(11, NativeMethods.FwNormal, UiNative.TextFontFace(display: false));
         _fontRow = CreateFont(9.5, NativeMethods.FwNormal, UiNative.TextFontFace(display: false));
+        _fontRowBold = CreateFont(9.5, NativeMethods.FwSemiBold, UiNative.TextFontFace(display: false));
+        _fontSign = CreateFont(12, NativeMethods.FwNormal, UiNative.IconFontFace, NativeMethods.AntialiasedQuality);
     }
 
     /// <summary>Takes over the scaling of a screen, in dots per inch.</summary>
@@ -798,20 +770,6 @@ internal sealed partial class SearchWindow : IDescribed
         }
     }
 
-    private void CreateBrushes()
-    {
-        _brushBackground = Brush(_palette.Background);
-        _brushSelection = Brush(_palette.Selection);
-        _brushAccent = Brush(_palette.Accent);
-        _brushBorder = Brush(_palette.Border);
-        _brushRaised = Brush(_palette.Raised);
-        _brushAccentSoft = Brush(_palette.AccentSoft);
-        _brushThumb = Brush(_palette.Placeholder);
-        _brushSurface = Brush(_palette.Surface);
-    }
-
-    private static IntPtr Brush(int rgb) => NativeMethods.CreateSolidBrush(Palette.ToColorRef(rgb));
-
     private static void SetColor(IntPtr dc, int rgb) => NativeMethods.SetTextColor(dc, Palette.ToColorRef(rgb));
 
     private IntPtr _fontGlyph;
@@ -819,13 +777,16 @@ internal sealed partial class SearchWindow : IDescribed
     private IntPtr _fontGlyphSmall;
     private IntPtr _fontQueryCompact;
     private IntPtr _fontRow;
-    private IntPtr _brushRaised;
-    private IntPtr _brushAccentSoft;
-    private IntPtr _brushThumb;
-    private IntPtr _brushSurface;
+
+    // What is bold in a name.
+    private IntPtr _fontNameBold;
+    private IntPtr _fontRowBold;
+
+    /// <summary>A sign on a solid tile.</summary>
+    private IntPtr _fontSign;
     private readonly IconCache _icons = new();
 
-    private IntPtr CreateFont(double points, int weight, string face = "Segoe UI")
+    private IntPtr CreateFont(double points, int weight, string face, uint quality = NativeMethods.ClearTypeQuality)
     {
         int height = -(int)Math.Round(points * _dpi / 72.0);
         return NativeMethods.CreateFontW(
@@ -840,7 +801,7 @@ internal sealed partial class SearchWindow : IDescribed
             1,
             0,
             0,
-            5,
+            quality,
             0,
             face);
     }
@@ -1066,9 +1027,7 @@ internal sealed partial class SearchWindow : IDescribed
 
             case NativeMethods.WmMouseLeave:
                 _trackingMouse = false;
-                _hovered = -1;
-                _hoveredSettings = false;
-                NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+                HoverSettings(false);
                 return IntPtr.Zero;
 
             case NativeMethods.WmLButtonDown:
@@ -1195,7 +1154,7 @@ internal sealed partial class SearchWindow : IDescribed
 
             case NativeMethods.WmSettingChange:
                 // Handle system theme change
-                ApplyTheme(_settings.Theme, _settings.Accent);
+                ApplyTheme(_settings.Theme);
                 _tray?.RefreshTheme();
                 return IntPtr.Zero;
 
@@ -1208,7 +1167,6 @@ internal sealed partial class SearchWindow : IDescribed
     {
         _lastMouseX = -1;
         _lastMouseY = -1;
-        _hovered = -1;
 
         bool control = (NativeMethods.GetKeyState(NativeMethods.VkControl) & 0x8000) != 0;
         bool shift = (NativeMethods.GetKeyState(NativeMethods.VkShift) & 0x8000) != 0;
@@ -1266,11 +1224,11 @@ internal sealed partial class SearchWindow : IDescribed
             // Home and End belong to the search text, as in any text box;
             // with Ctrl they jump to the first and last result.
             case NativeMethods.VkHome when control && !shift:
-                SelectFirst();
+                MoveSelection(-_results.Length);
                 break;
 
             case NativeMethods.VkEnd when control && !shift:
-                SelectLast();
+                MoveSelection(_results.Length);
                 break;
 
             case NativeMethods.VkHome:
@@ -1305,7 +1263,7 @@ internal sealed partial class SearchWindow : IDescribed
                 int targetResult = _scrollOffset + digit;
                 if (_calculatorResult is null && digit < GetVisibleRowCount() && targetResult < _results.Length)
                 {
-                    _selected = targetResult;
+                    Select(targetResult);
                     OpenSelected();
                 }
                 break;
@@ -1429,10 +1387,47 @@ internal sealed partial class SearchWindow : IDescribed
             return;
         }
 
-        _selected = Math.Clamp(_selected + delta, 0, _results.Length - 1);
         _isOnRow = true;
-        _scrollOffset = ListScroll.Reveal(_scrollOffset, _selected, GetVisibleRowCount());
-        NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+        Select(Math.Clamp(_selected + delta, 0, _results.Length - 1));
+        int offset = ListScroll.Reveal(_scrollOffset, _selected, GetVisibleRowCount());
+
+        if (offset != _scrollOffset)
+        {
+            _scrollOffset = offset;
+            NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+        }
+    }
+
+    /// <summary>Chooses a row and leaves the list where it is.</summary>
+    private void Select(int row)
+    {
+        int before = _selected;
+        _selected = row;
+
+        if (row != before)
+        {
+            RedrawRow(before);
+            RedrawRow(row);
+        }
+    }
+
+    /// <summary>
+    /// Has nothing but this row painted again, if it is on screen. The answer
+    /// to a sum is row 0.
+    /// </summary>
+    private unsafe void RedrawRow(int row)
+    {
+        int at = row - _scrollOffset;
+
+        if (at < 0 || at >= GetVisibleRowCount())
+        {
+            return;
+        }
+
+        NativeMethods.GetClientRect(_hwnd, out NativeMethods.Rect area);
+        area.Top = ListTop + ((at + (_notice is null ? 0 : 1)) * RowHeight);
+        area.Bottom = area.Top + RowHeight;
+        NativeMethods.InvalidateRect(_hwnd, (IntPtr)(&area), false);
     }
 
     private void PageSelection(int direction)
@@ -1444,33 +1439,6 @@ internal sealed partial class SearchWindow : IDescribed
 
         int visibleCount = GetVisibleRowCount();
         MoveSelection(direction * visibleCount);
-    }
-
-    private void SelectFirst()
-    {
-        if (_results.Length == 0)
-        {
-            return;
-        }
-
-        _selected = 0;
-        _isOnRow = true;
-        _scrollOffset = 0;
-        NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
-    }
-
-    private void SelectLast()
-    {
-        if (_results.Length == 0 || _calculatorResult is not null)
-        {
-            return;
-        }
-
-        _selected = _results.Length - 1;
-        _isOnRow = true;
-        int visibleCount = GetVisibleRowCount();
-        _scrollOffset = Math.Max(0, _results.Length - visibleCount);
-        NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
 
     private void ScrollBy(int delta)
@@ -1632,19 +1600,16 @@ internal sealed partial class SearchWindow : IDescribed
             _trackingMouse = true;
         }
 
-        bool wasHoveredSettings = _hoveredSettings;
-        int prevHovered = _hovered;
+        HoverSettings(IsSettingsButtonClick(lParam));
 
-        _hoveredSettings = IsSettingsButtonClick(lParam);
-        _hovered = GetRowAt(lParam);
+        SelectRowAt(lParam);
+    }
 
-        if (_hovered != -1 && _hovered != _selected)
+    private void HoverSettings(bool isHovered)
+    {
+        if (isHovered != _hoveredSettings)
         {
-            _selected = _hovered;
-            NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
-        }
-        else if (_hovered != prevHovered || _hoveredSettings != wasHoveredSettings)
-        {
+            _hoveredSettings = isHovered;
             NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
         }
     }
@@ -1794,8 +1759,7 @@ internal sealed partial class SearchWindow : IDescribed
         int row = GetRowAt(lParam);
         if (row != -1)
         {
-            _selected = row;
-            NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
+            Select(row);
             return true;
         }
 
@@ -2199,6 +2163,11 @@ internal sealed partial class SearchWindow : IDescribed
     /// </summary>
     private void SayCopied()
     {
+        if (_copied is { } earlier)
+        {
+            RedrawRow(earlier.Row);
+        }
+
         bool isMoving = NativeMethods.MayMove();
         int elapsed = _copied is { } before && CopiedAt(_selected) is not null
             ? Motion.FlashAgain(ElapsedMs(before.Since), isMoving)
@@ -2214,6 +2183,11 @@ internal sealed partial class SearchWindow : IDescribed
     /// <summary>Draws it as it is now, until it is over.</summary>
     private void GoOnSayingCopied()
     {
+        if (_copied is { } shown)
+        {
+            RedrawRow(shown.Row);
+        }
+
         if (_copied is { } copied && CopiedAt(copied.Row) is not null)
         {
             int wait = Motion.FlashWait(ElapsedMs(copied.Since), copied.IsMoving);
@@ -2224,8 +2198,6 @@ internal sealed partial class SearchWindow : IDescribed
             _copied = null;
             NativeMethods.KillTimer(_hwnd, (UIntPtr)CopiedTimerId);
         }
-
-        NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
 
     private static int ElapsedMs(long since) => (int)Stopwatch.GetElapsedTime(since).TotalMilliseconds;
@@ -3576,32 +3548,38 @@ internal sealed partial class SearchWindow : IDescribed
         NativeMethods.BeginPaint(_hwnd, out NativeMethods.PaintStruct paint);
         NativeMethods.GetClientRect(_hwnd, out NativeMethods.Rect client);
 
-        EnsureBackBuffer(paint.Hdc, client.Width, client.Height);
+        // Only what reaches into the part that is asked for, or all of a new picture.
+        bool isNew = EnsureBackBuffer(paint.Hdc, client.Width, client.Height);
+        NativeMethods.Rect part = isNew ? client : paint.Paint;
         IntPtr dc = _backDc;
-
-        Fill(dc, 0, 0, client.Width, client.Height, _brushBackground);
+        int saved = NativeMethods.SaveDC(dc);
+        NativeMethods.IntersectClipRect(dc, part.Left, part.Top, part.Right, part.Bottom);
         NativeMethods.SetBkMode(dc, NativeMethods.Transparent);
-        IntPtr previousFont = NativeMethods.SelectObject(dc, _fontQuery);
+        UiNative.Fill(dc, 0, 0, client.Width, client.Height, _palette.Background);
 
-        PaintHeader(dc, client.Width, HeaderTop(client.Height));
+        int header = HeaderTop(client.Height);
+        if (part.Top < header + HeaderHeight && part.Bottom > header)
+        {
+            PaintHeader(dc, client.Width, header);
+        }
 
         int rows = ContentRows();
         if (rows > 0)
         {
             // Hairline between the search line and the list.
-            int line = _inputAtBottom ? HeaderTop(client.Height) - Scale(1) : HeaderHeight;
-            Fill(dc, SidePadding, line, client.Width - SidePadding, line + Scale(1), _brushBorder);
+            int line = _inputAtBottom ? header - Scale(1) : HeaderHeight;
+            UiNative.Fill(dc, SidePadding, line, client.Width - SidePadding, line + Scale(1), _palette.Border);
 
-            PaintList(dc, client.Width);
+            PaintList(dc, client.Width, part);
         }
 
-        if (FooterHeight > 0)
+        if (FooterHeight > 0 && part.Bottom > client.Height - FooterHeight)
         {
-            PaintFooter(dc, client.Width, client.Height - FooterHeight);
+            PaintFooter(dc, client.Width, client.Height - FooterHeight, client.Height);
         }
 
-        NativeMethods.SelectObject(dc, previousFont);
-        NativeMethods.BitBlt(paint.Hdc, 0, 0, client.Width, client.Height, dc, 0, 0, NativeMethods.Srccopy);
+        NativeMethods.RestoreDC(dc, saved);
+        NativeMethods.BitBlt(paint.Hdc, part.Left, part.Top, part.Width, part.Height, dc, part.Left, part.Top, NativeMethods.Srccopy);
         NativeMethods.EndPaint(_hwnd, ref paint);
     }
 
@@ -3614,22 +3592,54 @@ internal sealed partial class SearchWindow : IDescribed
 
     private const int Footer = 34;
 
-    // The keys that are otherwise only in the README.
     private const string SearchHint = "Search files and apps";
     private const string NoMatches = "No matches";
     private const string EnterToCopy = "Enter to copy";
-    private const string FooterHints = "Enter  Open        Ctrl+Enter  Open folder        Tab  Browse        F2  Actions";
 
-    private void PaintFooter(IntPtr dc, int width, int top)
+    /// <summary>The keys that are otherwise only in the README, and what they do.</summary>
+    private static readonly (string Key, string What)[] FooterKeys =
+        [("Enter", "Open"), ("Ctrl+Enter", "Open folder"), ("Tab", "Browse"), ("F2", "Actions")];
+
+    /// <summary>The keys and what they do, as many as there is room for.</summary>
+    private void PaintFooter(IntPtr dc, int width, int top, int bottom)
     {
-        NativeMethods.GetClientRect(_hwnd, out NativeMethods.Rect client);
-        Fill(dc, 0, top, width, client.Height, _brushSurface);
-        Fill(dc, 0, top, width, top + Scale(1), _brushBorder);
+        UiNative.Fill(dc, 0, top, width, bottom, _palette.Foot);
+        UiNative.Fill(dc, 0, top, width, top + Scale(1), _palette.Border);
 
         NativeMethods.SelectObject(dc, _fontPath);
         SetColor(dc, _palette.Dim);
-        DrawText(dc, FooterHints, SidePadding + Scale(4), top, width - SidePadding, client.Height);
+        int left = SidePadding + Scale(4);
+        int capHeight = Scale(20);
+        int capTop = top + ((bottom - top - capHeight) / 2);
+
+        foreach ((string key, string what) in FooterKeys)
+        {
+            int capRight = left + TextWidth(dc, key) + Scale(12);
+            int wordLeft = capRight + Scale(6);
+            int wordRight = wordLeft + TextWidth(dc, what);
+
+            if (wordRight > width - SidePadding)
+            {
+                break;
+            }
+
+            PaintKeyCap(dc, left, capTop, capRight, capTop + capHeight);
+            DrawGlyph(dc, key, left, capTop, capRight, capTop + capHeight);
+            DrawText(dc, what, wordLeft, top, wordRight, bottom);
+            left = wordRight + Scale(18);
+        }
     }
+
+    /// <summary>A key as it looks on a keyboard, without what is written on it.</summary>
+    private void PaintKeyCap(IntPtr dc, int left, int top, int right, int bottom)
+    {
+        int edge = Scale(1);
+        UiNative.FillRounded(dc, left, top, right, bottom, Scale(5), _palette.Line);
+        UiNative.FillRounded(dc, left + edge, top + edge, right - edge, bottom - edge, Scale(4), _palette.Key);
+    }
+
+    private static int TextWidth(IntPtr dc, string text) =>
+        NativeMethods.GetTextExtentPoint32W(dc, text, text.Length, out NativeMethods.Size size) ? size.Cx : 0;
 
     private void PaintHeader(IntPtr dc, int width, int top)
     {
@@ -3640,7 +3650,7 @@ internal sealed partial class SearchWindow : IDescribed
         // the bars keep their search line bare.
         int glyphWidth = IsCompact ? Scale(16) : Scale(22);
         NativeMethods.SelectObject(dc, IsCompact ? _fontGlyph : _fontGlyphLarge);
-        SetColor(dc, _query.Length > 0 ? _palette.Accent : _palette.Placeholder);
+        SetColor(dc, _query.Length > 0 ? _palette.Ink : _palette.Placeholder);
         DrawGlyph(dc, UiNative.GlyphSearch, pad, top, pad + glyphWidth, bottom);
 
         int gearLeft = width - pad;
@@ -3649,7 +3659,7 @@ internal sealed partial class SearchWindow : IDescribed
             int gearRight = width - pad;
             gearLeft = gearRight - Scale(22);
             NativeMethods.SelectObject(dc, _fontGlyph);
-            SetColor(dc, _hoveredSettings ? _palette.Accent : _palette.Placeholder);
+            SetColor(dc, _hoveredSettings ? _palette.Ink : _palette.Dim);
             DrawGlyph(dc, UiNative.GlyphSettings, gearLeft, top, gearRight, bottom);
         }
 
@@ -3667,8 +3677,8 @@ internal sealed partial class SearchWindow : IDescribed
                 int chipLeft = chipRight - chip.Cx - Scale(20);
                 int chipTop = top + ((HeaderHeight - Scale(24)) / 2);
 
-                UiNative.FillRounded(dc, chipLeft, chipTop, chipRight, chipTop + Scale(24), Scale(12), _brushAccentSoft);
-                SetColor(dc, _palette.Accent);
+                UiNative.FillRounded(dc, chipLeft, chipTop, chipRight, chipTop + Scale(24), Scale(12), _palette.Lit);
+                SetColor(dc, _palette.Ink);
                 DrawText(dc, _filterLabel, chipLeft + Scale(10), chipTop, chipRight - Scale(8), chipTop + Scale(24));
 
                 textRight = chipLeft - Scale(10);
@@ -3688,7 +3698,7 @@ internal sealed partial class SearchWindow : IDescribed
             DrawText(dc, SearchHint, textLeft, top, textRight, bottom);
             if (!_passive)
             {
-                Fill(dc, textLeft, top + caretInset, textLeft + Scale(2), bottom - caretInset, _brushAccent);
+                UiNative.Fill(dc, textLeft, top + caretInset, textLeft + Scale(2), bottom - caretInset, _palette.Ink);
             }
 
             return;
@@ -3718,7 +3728,7 @@ internal sealed partial class SearchWindow : IDescribed
 
         if (_editor.HasSelection)
         {
-            Fill(dc, origin + widths[_editor.SelectionStart], top + caretInset, origin + widths[_editor.SelectionEnd], bottom - caretInset, _brushAccentSoft);
+            UiNative.Fill(dc, origin + widths[_editor.SelectionStart], top + caretInset, origin + widths[_editor.SelectionEnd], bottom - caretInset, _palette.Lit);
         }
 
         SetColor(dc, _palette.Ink);
@@ -3728,7 +3738,7 @@ internal sealed partial class SearchWindow : IDescribed
         NativeMethods.RestoreDC(dc, saved);
 
         int caretLeft = Math.Min(origin + caretX, textRight - Scale(2));
-        Fill(dc, caretLeft, top + caretInset, caretLeft + Scale(2), bottom - caretInset, _brushAccent);
+        UiNative.Fill(dc, caretLeft, top + caretInset, caretLeft + Scale(2), bottom - caretInset, _palette.Ink);
     }
 
     /// <summary>
@@ -3754,8 +3764,8 @@ internal sealed partial class SearchWindow : IDescribed
 
     /// <summary>
     /// One line per result for the bars: icon, name with the matched letters
-    /// lit, the folder in grey to the right (shortened in the middle), and the
-    /// Ctrl+N hint. Same layout as Listary's Explorer and dialog bar.
+    /// in bold, the folder in grey to the right (shortened in the middle), and
+    /// the Ctrl+N hint. Same layout as Listary's Explorer and dialog bar.
     /// </summary>
     private void PaintCompactRow(IntPtr dc, int width, int top, SearchResult result, string name, string? hint, bool isSelected, Swap? copied)
     {
@@ -3769,8 +3779,7 @@ internal sealed partial class SearchWindow : IDescribed
             right -= Scale(50);
         }
 
-        int[] highlight = result.Title is null ? result.NamePositions : [];
-        NativeMethods.Rect? place = PaintNameFirst(dc, name, highlight, top, right, _palette.Ink);
+        NativeMethods.Rect? place = PaintNameFirst(dc, name, BoldIn(result), top, right);
 
         string folder = result.Kind switch
         {
@@ -3792,17 +3801,11 @@ internal sealed partial class SearchWindow : IDescribed
     /// The name in a row of a bar, which may take two thirds of what there is up
     /// to <paramref name="right"/>. Returns where the rest goes, if there is room for it.
     /// </summary>
-    private NativeMethods.Rect? PaintNameFirst(IntPtr dc, string name, int[] highlight, int top, int right, int color)
+    private NativeMethods.Rect? PaintNameFirst(IntPtr dc, string name, int[]? bold, int top, int right)
     {
         int left = IconLeft + IconSize + Scale(8);
-        NativeMethods.SelectObject(dc, _fontRow);
-        int nameWidth = right - left;
-        if (NativeMethods.GetTextExtentPoint32W(dc, name, name.Length, out NativeMethods.Size nameSize))
-        {
-            nameWidth = Math.Min(nameSize.Cx + Scale(2), (right - left) * 2 / 3);
-        }
-
-        DrawHighlighted(dc, name, highlight, left, top, left + nameWidth, top + RowHeight, color);
+        int nameWidth = Math.Min(NameWidth(dc, name, bold) + Scale(2), (right - left) * 2 / 3);
+        PaintName(dc, name, bold, left, top, left + nameWidth, top + RowHeight);
         NativeMethods.SelectObject(dc, _fontPath);
         var rest = new NativeMethods.Rect { Left = left + nameWidth + Scale(12), Top = top, Right = right, Bottom = top + RowHeight };
         return rest.Right - rest.Left > Scale(40) ? rest : null;
@@ -3816,7 +3819,7 @@ internal sealed partial class SearchWindow : IDescribed
         if (copied is { } swap)
         {
             (word, color) = swap.IsNew ? ("Copied", _palette.Ink) : (key, _palette.Dim);
-            color = AccentPresets.Mix(color, ground, swap.Strength);
+            color = Palette.Mix(color, ground, swap.Strength);
             int down = (int)Math.Round(swap.Shift * _dpi / 96.0);
             area.Top += down;
             area.Bottom += down;
@@ -3831,7 +3834,7 @@ internal sealed partial class SearchWindow : IDescribed
 
     private const uint PathEllipsis = 0x00004000;
 
-    private void PaintList(IntPtr dc, int width)
+    private void PaintList(IntPtr dc, int width, NativeMethods.Rect part)
     {
         int pad = SidePadding;
         int rowHeight = RowHeight;
@@ -3842,7 +3845,7 @@ internal sealed partial class SearchWindow : IDescribed
             if (IsCompact)
             {
                 NativeMethods.SelectObject(dc, _fontPath);
-                SetColor(dc, _palette.Accent);
+                SetColor(dc, _palette.Ink);
                 DrawText(dc, _notice, pad, top, width - pad, top + rowHeight);
             }
             else
@@ -3877,12 +3880,12 @@ internal sealed partial class SearchWindow : IDescribed
 
         if (_calculatorResult is not null)
         {
-            PaintRowBackground(dc, width, top, selected: _selected == 0);
+            PaintSelection(dc, width, top);
             PaintGlyphIcon(dc, UiNative.GlyphCalculator, top);
 
             if (IsCompact)
             {
-                if (PaintNameFirst(dc, _calculatorResult, [], top, width - pad - Scale(6), _palette.Accent) is { } place)
+                if (PaintNameFirst(dc, _calculatorResult, bold: null, top, width - pad - Scale(6)) is { } place)
                 {
                     PaintWord(dc, EnterToCopy, place, NativeMethods.DtRight | NativeMethods.DtEndEllipsis, _palette.Selection, CopiedAt(0));
                 }
@@ -3891,7 +3894,7 @@ internal sealed partial class SearchWindow : IDescribed
             }
 
             const string About = "Calculator  ·  ";
-            PaintTwoLines(dc, width, top, _calculatorResult, [], About, isPath: false, _palette.Accent, hint: null, copied: null);
+            PaintTwoLines(dc, width, top, _calculatorResult, bold: null, About, isPath: false, hint: null, copied: null);
             NativeMethods.GetTextExtentPoint32W(dc, About, About.Length, out NativeMethods.Size about);
             var rest = new NativeMethods.Rect
             {
@@ -3928,10 +3931,18 @@ internal sealed partial class SearchWindow : IDescribed
 
         for (int i = _scrollOffset; i < last; i++, top += rowHeight)
         {
+            if (part.Top >= top + rowHeight || part.Bottom <= top)
+            {
+                continue;
+            }
+
             SearchResult result = _results[i];
             FileEntry entry = result.Entry;
 
-            PaintRowBackground(dc, width, top, selected: i == _selected);
+            if (i == _selected)
+            {
+                PaintSelection(dc, width, top);
+            }
 
             switch (result.Kind)
             {
@@ -3961,9 +3972,8 @@ internal sealed partial class SearchWindow : IDescribed
                 continue;
             }
 
-            int[] highlight = result.Title is null ? result.NamePositions : [];
             bool isPath = result.Kind is not (SearchResultKind.WebSearch or SearchResultKind.Command);
-            PaintTwoLines(dc, width, top, name, highlight, result.Details, isPath, _palette.Ink, i == _selected ? EnterHint : hint, CopiedAt(i));
+            PaintTwoLines(dc, width, top, name, BoldIn(result), result.Details, isPath, i == _selected ? EnterHint : hint, CopiedAt(i));
         }
 
         // A thin rounded scroll thumb when the list is longer than the window.
@@ -3972,7 +3982,7 @@ internal sealed partial class SearchWindow : IDescribed
             int thumbTop = ListTop + (_notice is null ? 0 : rowHeight) + offset;
             int right = width - Scale(4);
 
-            UiNative.FillRounded(dc, right - Scale(3), thumbTop, right, thumbTop + height, Scale(2), _brushThumb);
+            UiNative.FillRounded(dc, right - Scale(3), thumbTop, right, thumbTop + height, Scale(2), _palette.Placeholder);
         }
     }
 
@@ -3983,70 +3993,43 @@ internal sealed partial class SearchWindow : IDescribed
         int right = width - SidePadding;
         int mid = top + (RowHeight / 2);
 
-        NativeMethods.SelectObject(dc, _fontName);
-        SetColor(dc, _palette.Ink);
-        DrawText(dc, title, left, top + Scale(5), right, mid + Scale(2));
+        PaintName(dc, title, bold: null, left, top + Scale(5), right, mid + Scale(2));
 
         NativeMethods.SelectObject(dc, _fontPath);
         SetColor(dc, _palette.Dim);
         DrawText(dc, detail, left, mid, right, top + RowHeight - Scale(6));
     }
 
-    private void PaintRowBackground(IntPtr dc, int width, int top, bool selected)
+    /// <summary>The background of the selected row, and the mark at its left.</summary>
+    private void PaintSelection(IntPtr dc, int width, int top)
     {
-        if (!selected)
-        {
-            return;
-        }
-
         int inset = IsCompact ? Scale(4) : Scale(6);
         int radius = IsCompact ? Scale(5) : Scale(8);
-        UiNative.FillRounded(dc, inset, top + Scale(1), width - inset - Scale(6), top + RowHeight - Scale(1), radius, _brushSelection);
+        UiNative.FillRounded(dc, inset, top + Scale(1), width - inset - Scale(6), top + RowHeight - Scale(1), radius, _palette.Selection);
 
-        // The bars mark the selected row with an accent pill; the launcher's
-        // row says what Enter does instead (the "Enter" label on the right).
-        if (!IsCompact)
-        {
-            return;
-        }
-
-        int pill = Scale(12);
-        int pillTop = top + ((RowHeight - pill) / 2);
-        UiNative.FillRounded(dc, inset + Scale(2), pillTop, inset + Scale(5), pillTop + pill, Scale(2), _brushAccent);
+        int mark = IsCompact ? Scale(12) : Scale(18);
+        int markTop = top + ((RowHeight - mark) / 2);
+        UiNative.FillRounded(dc, inset + Scale(2), markTop, inset + Scale(5), markTop + mark, Scale(2), _palette.Ink);
     }
 
     private int IconLeft => SidePadding + (IsCompact ? Scale(4) : Scale(2));
 
     private int IconSize => IsCompact ? Scale(16) : Scale(32);
 
-    /// <summary>
-    /// In the launcher the shell's small icon sits on a tile, so a bright
-    /// white document icon on the dark background no longer outshines the
-    /// names next to it. The bars draw the icon bare.
-    /// </summary>
     private void PaintFileIcon(IntPtr dc, FileEntry entry, int top)
     {
         int size = IconSize;
-        int iconTop = top + ((RowHeight - size) / 2);
-        int glyph = size;
-
-        if (!IsCompact)
-        {
-            UiNative.FillRounded(dc, IconLeft, iconTop, IconLeft + size, iconTop + size, Scale(8), _brushRaised);
-            glyph = Scale(16);
-        }
-
-        IntPtr icon = _icons.Get(entry.Path, entry.IsDirectory || entry.Path.EndsWith('\\'));
+        IntPtr icon = _icons.Get(entry.Path, entry.IsDirectory || entry.Path.EndsWith('\\'), isLarge: !IsCompact);
         if (icon == IntPtr.Zero)
         {
             return;
         }
 
         const uint DiNormal = 0x0003;
-        int inset = (size - glyph) / 2;
-        UiNative.DrawIconEx(dc, IconLeft + inset, iconTop + inset, icon, glyph, glyph, 0, IntPtr.Zero, DiNormal);
+        UiNative.DrawIconEx(dc, IconLeft, top + ((RowHeight - size) / 2), icon, size, size, 0, IntPtr.Zero, DiNormal);
     }
 
+    /// <summary>The sign of a row that is no file: bare in the bars, where it is small.</summary>
     private void PaintGlyphIcon(IntPtr dc, string glyph, int top)
     {
         int size = IconSize;
@@ -4054,23 +4037,22 @@ internal sealed partial class SearchWindow : IDescribed
 
         if (!IsCompact)
         {
-            UiNative.FillRounded(dc, IconLeft, iconTop, IconLeft + size, iconTop + size, Scale(8), _brushRaised);
+            UiNative.FillRounded(dc, IconLeft, iconTop, IconLeft + size, iconTop + size, Scale(8), _palette.Ink);
         }
 
-        NativeMethods.SelectObject(dc, IsCompact ? _fontGlyphSmall : _fontGlyph);
-        SetColor(dc, _palette.Accent);
+        NativeMethods.SelectObject(dc, IsCompact ? _fontGlyphSmall : _fontSign);
+        SetColor(dc, IsCompact ? _palette.Ink : _palette.OnInk);
         DrawGlyph(dc, glyph, IconLeft, iconTop, IconLeft + size, iconTop + size);
     }
 
     /// <summary>Name on the first line, location on the second, shortcut hint on the right.</summary>
-    private void PaintTwoLines(IntPtr dc, int width, int top, string title, int[] highlight, string subtitle, bool isPath, int titleColor, string? hint, Swap? copied)
+    private void PaintTwoLines(IntPtr dc, int width, int top, string title, int[]? bold, string subtitle, bool isPath, string? hint, Swap? copied)
     {
         int left = IconLeft + IconSize + Scale(12);
         int right = width - SidePadding - (hint is null && copied is null ? Scale(4) : Scale(56));
         int mid = top + (RowHeight / 2);
 
-        NativeMethods.SelectObject(dc, _fontName);
-        DrawHighlighted(dc, title, highlight, left, top + Scale(5), right, mid + Scale(2), titleColor);
+        PaintName(dc, title, bold, left, top + Scale(5), right, mid + Scale(2));
 
         NativeMethods.SelectObject(dc, _fontPath);
         SetColor(dc, _palette.Dim);
@@ -4088,10 +4070,9 @@ internal sealed partial class SearchWindow : IDescribed
                 int chipHeight = Scale(22);
                 int chipLeft = hintRight - chipWidth;
                 int chipTop = top + ((RowHeight - chipHeight) / 2);
-                UiNative.FillRounded(dc, chipLeft, chipTop, hintRight, chipTop + chipHeight, Scale(5), _brushBorder);
-                UiNative.FillRounded(dc, chipLeft + Scale(1), chipTop + Scale(1), hintRight - Scale(1), chipTop + chipHeight - Scale(1), Scale(4), _brushRaised);
+                PaintKeyCap(dc, chipLeft, chipTop, hintRight, chipTop + chipHeight);
                 var chipRect = new NativeMethods.Rect { Left = chipLeft, Top = chipTop, Right = hintRight, Bottom = chipTop + chipHeight };
-                PaintWord(dc, hint, chipRect, NativeMethods.DtCenter, _palette.Raised, copied);
+                PaintWord(dc, hint, chipRect, NativeMethods.DtCenter, _palette.Key, copied);
                 return;
             }
 
@@ -4102,47 +4083,67 @@ internal sealed partial class SearchWindow : IDescribed
 
     private const string EnterHint = "Enter";
 
-    /// <summary>
-    /// Draws the name with the characters the query matched in the accent
-    /// color. A name too long for the row is drawn plain with an ellipsis,
-    /// because highlighting runs cannot be cut cleanly.
-    /// </summary>
-    private void DrawHighlighted(IntPtr dc, string text, int[] positions, int left, int top, int right, int bottom, int color)
-    {
-        SetColor(dc, color);
+    /// <summary>The letters the query found. A title is not what it looked at.</summary>
+    private static int[] BoldIn(SearchResult result) => result.Title is null ? result.NamePositions : [];
 
-        if (positions.Length == 0 ||
-            !NativeMethods.GetTextExtentPoint32W(dc, text, text.Length, out NativeMethods.Size full) ||
-            full.Cx > right - left)
+    /// <summary>
+    /// A name with the letters at these places in bold, or all of it without
+    /// any places. One that does not fit that way is drawn plain: "…" cannot be
+    /// put after several pieces.
+    /// </summary>
+    private void PaintName(IntPtr dc, string name, int[]? bold, int left, int top, int right, int bottom)
+    {
+        SetColor(dc, _palette.Ink);
+        bool isPlain = bold is not null && NameWidth(dc, name, bold) > right - left;
+
+        foreach ((string run, bool isBold) in Runs(name, isPlain ? [] : bold))
         {
-            DrawText(dc, text, left, top, right, bottom);
-            return;
+            NativeMethods.SelectObject(dc, NameFont(isBold));
+            DrawText(dc, run, left, top, right, bottom);
+            left += TextWidth(dc, run);
+        }
+    }
+
+    /// <summary>Bold letters are wider than others.</summary>
+    private int NameWidth(IntPtr dc, string name, int[]? bold)
+    {
+        int width = 0;
+
+        foreach ((string run, bool isBold) in Runs(name, bold))
+        {
+            NativeMethods.SelectObject(dc, NameFont(isBold));
+            width += TextWidth(dc, run);
         }
 
-        var matched = new HashSet<int>(positions);
-        int x = left;
+        return width;
+    }
+
+    private IntPtr NameFont(bool isBold) =>
+        IsCompact ? (isBold ? _fontRowBold : _fontRow) : (isBold ? _fontNameBold : _fontName);
+
+    /// <summary>Cuts a name into pieces that are bold and pieces that are not.</summary>
+    private static List<(string Text, bool IsBold)> Runs(string name, int[]? bold)
+    {
+        if (bold is null)
+        {
+            return [(name, true)];
+        }
+
+        var runs = new List<(string, bool)>();
         int start = 0;
 
-        while (start < text.Length)
+        for (int at = 1; at <= name.Length; at++)
         {
-            bool isMatch = matched.Contains(start);
-            int end = start + 1;
-            while (end < text.Length && matched.Contains(end) == isMatch)
+            bool isBold = bold.Contains(start);
+
+            if (at == name.Length || bold.Contains(at) != isBold)
             {
-                end++;
+                runs.Add((name[start..at], isBold));
+                start = at;
             }
-
-            string run = text[start..end];
-            SetColor(dc, isMatch ? _palette.Accent : color);
-            DrawText(dc, run, x, top, right, bottom);
-
-            if (NativeMethods.GetTextExtentPoint32W(dc, run, run.Length, out NativeMethods.Size size))
-            {
-                x += size.Cx;
-            }
-
-            start = end;
         }
+
+        return runs;
     }
 
     private static void DrawGlyph(IntPtr dc, string glyph, int left, int top, int right, int bottom)
@@ -4167,22 +4168,17 @@ internal sealed partial class SearchWindow : IDescribed
             NativeMethods.DtLeft | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix | ellipsis);
     }
 
-    private static void Fill(IntPtr dc, int left, int top, int right, int bottom, IntPtr brush)
-    {
-        var rect = new NativeMethods.Rect { Left = left, Top = top, Right = right, Bottom = bottom };
-        NativeMethods.FillRect(dc, ref rect, brush);
-    }
-
-    private void EnsureBackBuffer(IntPtr hdc, int width, int height)
+    /// <summary>Whether the picture of the window is a new one, with nothing in it yet.</summary>
+    private bool EnsureBackBuffer(IntPtr hdc, int width, int height)
     {
         if (width <= 0 || height <= 0)
         {
-            return;
+            return false;
         }
 
         if (_backDc != IntPtr.Zero && _backWidth == width && _backHeight == height)
         {
-            return;
+            return false;
         }
 
         if (_backDc == IntPtr.Zero)
@@ -4200,6 +4196,7 @@ internal sealed partial class SearchWindow : IDescribed
         _previousBitmap = NativeMethods.SelectObject(_backDc, _backBitmap);
         _backWidth = width;
         _backHeight = height;
+        return true;
     }
 
     private void DestroyResources()
@@ -4217,37 +4214,19 @@ internal sealed partial class SearchWindow : IDescribed
             _backDc = IntPtr.Zero;
         }
 
-        DeleteBrushes();
         DeleteFonts();
         _icons.Dispose();
     }
 
     private void DeleteFonts()
     {
-        foreach (IntPtr font in new[] { _fontQuery, _fontName, _fontPath, _fontGlyph, _fontGlyphLarge, _fontGlyphSmall, _fontQueryCompact, _fontRow })
+        foreach (IntPtr font in new[] { _fontQuery, _fontName, _fontPath, _fontGlyph, _fontGlyphLarge, _fontGlyphSmall, _fontQueryCompact, _fontRow, _fontNameBold, _fontRowBold, _fontSign })
         {
             if (font != IntPtr.Zero)
             {
                 NativeMethods.DeleteObject(font);
             }
         }
-    }
-
-    private void DeleteBrushes()
-    {
-        foreach (IntPtr brush in new[] { _brushBackground, _brushSelection, _brushAccent, _brushBorder, _brushRaised, _brushAccentSoft, _brushThumb, _brushSurface })
-        {
-            if (brush != IntPtr.Zero)
-            {
-                NativeMethods.DeleteObject(brush);
-            }
-        }
-    }
-
-    private void RecreateResources()
-    {
-        DeleteBrushes();
-        CreateBrushes();
     }
 
     private int Scale(int value)

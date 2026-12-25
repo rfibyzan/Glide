@@ -16,22 +16,21 @@ public sealed class SettingsTests : IDisposable
 
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
-    [Fact]
-    public void AccentDefaultsToTealAndNormalizes()
+    /// <summary>Before the theme was black, white and grey, there was an accent color to choose.</summary>
+    [Theory]
+    [InlineData("\"violet\"")]
+    [InlineData("\"magenta\"")]
+    [InlineData("null")]
+    [InlineData("7")]
+    public void AnAccentIsLeftOut(string accent)
     {
-        Assert.Equal("teal", new AppSettings().Accent);
+        File.WriteAllText(_file, $$"""{ "accent": {{accent}}, "theme": "light" }""");
 
-        File.WriteAllText(_file, """{ "accent": "Blue" }""");
-        Assert.Equal("blue", SettingsManager.Load(_file).Accent);
+        AppSettings loaded = SettingsManager.Load(_file);
+        SettingsManager.Save(loaded, _file);
 
-        File.WriteAllText(_file, """{ "accent": null }""");
-        Assert.Equal("teal", SettingsManager.Load(_file).Accent);
-
-        File.WriteAllText(_file, """{ "accent": "magenta" }""");
-        Assert.Equal("teal", SettingsManager.Load(_file).Accent);
-
-        SettingsManager.Save(new AppSettings { Accent = "violet" }, _file);
-        Assert.Equal("violet", SettingsManager.Load(_file).Accent);
+        Assert.Equal("light", loaded.Theme);
+        Assert.DoesNotContain("accent", File.ReadAllText(_file), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

@@ -36,8 +36,8 @@
 
 **Produces:** `Palette` with `is_dark` and the roles of the spec as `u32`/`int` 0xRRGGBB; `Palette::new(is_dark)` / `Palette.Of(dark)`; `Touch::{None, Hovered, Pressed}`; `shaded(color, touch)`; `mix(over, under, amount)`; in C# also `Contrast(a, b)`.
 
-- [ ] Tests: every role is a grey; every pair of the spec reaches its contrast, also under the pointer and pressed; a solid fill changes under the pointer; black on white is 21:1. Run: does not compile. Implement. Run: passes.
-- [ ] Section `palettes` in the parity file, replayed in Rust. Commit.
+- [x] Tests: every role is a grey; every pair of the spec reaches its contrast, also under the pointer and pressed; a solid fill changes under the pointer; black on white is 21:1. Run: does not compile. Implement. Run: passes.
+- [x] Section `palettes` in the parity file, replayed in Rust. Commit.
 
 ### Task 2: The Rust search window
 
@@ -45,23 +45,23 @@
 
 **Produces:** `Canvas::rounded` and `ring` with smooth corners; `Font::smooth`; `Icons::of(rows, is_large)`; `Launcher::draw_part(target, area)`; `Launcher::redraw_row(row)`.
 
-- [ ] Tests in `gdi.rs`: the middle and the straight edges have the full color, a corner has steps in between and is the same in all four, nothing is drawn outside the area, also when it is smaller than two radii.
-- [ ] Tests in `paint.rs`: after each of several steps the parts painted alone equal a full painting, in the launcher and a bar, with a notice, with "Copied" and while scrolling; a name whose matching letters make it too wide ends in "…"; no text is cut off; no pixel has a color where no icon is.
-- [ ] Run: fail. Implement. Run: pass. Commit.
+- [x] Tests in `gdi.rs`: the middle and the straight edges have the full color, a corner has steps in between and is the same in all four, nothing is drawn outside the area, also when it is smaller than two radii.
+- [x] Tests in `paint.rs`: after each of several steps the parts painted alone equal a full painting, in the launcher and a bar, with a notice, with "Copied" and while scrolling; a name whose matching letters make it too wide ends in "…"; no text is cut off; no pixel has a color where no icon is.
+- [x] Run: fail. Implement. Run: pass. Commit.
 
 ### Task 3: The Rust Options window
 
 **Files:** `options/{mod,controls,scene,form,pages,keyboard,spoken}.rs`.
 
-- [ ] Tests: no pixel of any page has a color in either theme, apart from the logo; an error is whole beside its sign at every scaling; the Appearance page has the three themes as its only stops.
-- [ ] Run: fail. Implement, without `Kind::Accents`. Run: pass. Commit.
+- [x] Tests: no pixel of any page has a color in either theme, apart from the logo; an error is whole beside its sign at every scaling; the Appearance page has the three themes as its only stops.
+- [x] Run: fail. Implement, without `Kind::Accents`. Run: pass. Commit.
 
 ### Task 4: C#, and the accent setting
 
 **Files:** `Ui/{UiNative,IconCache,SearchWindow,SearchWindow.Access,SettingsWindow*,TrayIcon}.cs`; `AppSettings.cs`, `SettingsManager.cs`, `settings.rs`; delete `Ui/Palette.cs`, `AccentPresets.cs`, `accent.rs` and their tests.
 
-- [ ] Test: a file with an accent loads, and is saved without one. Run: fails. Remove the setting in both, regenerate the parity file. Run: passes.
-- [ ] The same drawing as in Rust; compare the pictures of both versions, pixel by pixel where the fonts allow. Commit.
+- [x] Test: a file with an accent loads, and is saved without one. Run: fails. Remove the setting in both, regenerate the parity file. Run: passes.
+- [x] The same drawing as in Rust; compare the pictures of both versions, pixel by pixel where the fonts allow. Commit.
 
 ### Task 5: Pictures, cost, words
 

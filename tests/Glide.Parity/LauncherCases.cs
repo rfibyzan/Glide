@@ -94,7 +94,6 @@ internal static class LauncherCases
             Section(text, "calculator", Expressions, query => new { query, answer = Answer(query) });
             Section(text, "commands", CommandQueries, query => new { query, titles = CommandCatalog.Match(query, Commands()).Select(command => command.Title) });
             Section(text, "shortcuts", Specs, Shortcut);
-            Section(text, "accents", new[] { "teal", "BLUE", "violet", "rose", "orange", "green", "amber", "graphite", "pink", "" }, name => AccentPresets.Find(name));
             Section(text, "palettes", new[] { false, true }, dark => new { dark, colors = Palette.Of(dark).All, touched = Palette.Of(dark).All.Select(color => new[] { Palette.Of(dark).Shaded(color, Touch.Hovered), Palette.Of(dark).Shaded(color, Touch.Pressed) }) });
             Section(text, "mixes", Enumerable.Range(0, 60), _ => Mix(random));
             Section(text, "placements", Enumerable.Range(0, 150), i => Placement(random, i));

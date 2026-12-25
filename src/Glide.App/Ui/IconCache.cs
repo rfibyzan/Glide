@@ -4,7 +4,8 @@ using Glide.Core;
 namespace Glide.App.Ui;
 
 /// <summary>
-/// Shell icons for the rows on screen. Most files share one icon per
+/// Shell icons for the rows on screen: large ones in the launcher, small ones
+/// in the bars. Most files share one icon per
 /// extension, looked up from the extension alone without touching the disk;
 /// only programs and shortcuts, whose icon lives inside the file, are read
 /// from the file itself. The cache is emptied whenever it passes a few dozen
@@ -14,6 +15,7 @@ internal sealed unsafe class IconCache : IDisposable
 {
     private const int MaxIcons = 48;
     private const uint ShgfiIcon = 0x000000100;
+    private const uint ShgfiLargeIcon = 0x000000000;
     private const uint ShgfiSmallIcon = 0x000000001;
     private const uint ShgfiUseFileAttributes = 0x000000010;
     private const uint FileAttributeNormal = 0x80;
@@ -30,10 +32,11 @@ internal sealed unsafe class IconCache : IDisposable
     private readonly Dictionary<string, IntPtr> _icons = new(StringComparer.OrdinalIgnoreCase);
     private bool _waitedForWarmUp;
 
-    /// <summary>The shell's small icon for the path; every caller draws the small size.</summary>
-    public IntPtr Get(string path, bool isDirectory)
+    /// <summary>Zero when the shell has no icon.</summary>
+    public IntPtr Get(string path, bool isDirectory, bool isLarge)
     {
         (string key, string lookup, bool fromFile) = KeyFor(path, isDirectory);
+        key = isLarge ? "<large>" + key : key;
 
         if (_icons.TryGetValue(key, out IntPtr cached))
         {
@@ -54,7 +57,7 @@ internal sealed unsafe class IconCache : IDisposable
         }
 
         var info = default(ShFileInfo);
-        uint flags = ShgfiIcon | ShgfiSmallIcon | (fromFile ? 0 : ShgfiUseFileAttributes);
+        uint flags = ShgfiIcon | (isLarge ? ShgfiLargeIcon : ShgfiSmallIcon) | (fromFile ? 0 : ShgfiUseFileAttributes);
         uint attributes = isDirectory ? FileAttributeDirectory : FileAttributeNormal;
 
         IntPtr icon = SHGetFileInfoW(lookup, attributes, &info, (uint)sizeof(ShFileInfo), flags) != IntPtr.Zero
@@ -86,7 +89,8 @@ internal sealed unsafe class IconCache : IDisposable
     /// a warm disk, more after a cold boot) while the window already showed.
     /// Doing that once on a background thread at startup leaves only the
     /// per-icon cost for the first time the window opens. The icons made here
-    /// are thrown away; the cache itself stays on the UI thread.
+    /// are those of the launcher and are thrown away; the cache itself stays on
+    /// the UI thread.
     /// </summary>
     public static void WarmUp(IReadOnlyList<string> paths)
     {
@@ -114,7 +118,7 @@ internal sealed unsafe class IconCache : IDisposable
                     }
 
                     var info = default(ShFileInfo);
-                    uint flags = ShgfiIcon | ShgfiSmallIcon | (fromFile ? 0 : ShgfiUseFileAttributes);
+                    uint flags = ShgfiIcon | ShgfiLargeIcon | (fromFile ? 0 : ShgfiUseFileAttributes);
                     uint attributes = path.EndsWith('\\') ? FileAttributeDirectory : FileAttributeNormal;
 
                     if (SHGetFileInfoW(lookup, attributes, &info, (uint)sizeof(ShFileInfo), flags) != IntPtr.Zero &&

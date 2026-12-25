@@ -111,20 +111,6 @@ internal sealed unsafe partial class SettingsWindow
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr SetCursor(IntPtr cursor);
 
-    private static void FillBox(IntPtr dc, int left, int top, int right, int bottom, int rgb)
-    {
-        IntPtr brush = Brush(rgb);
-        Fill(dc, left, top, right, bottom, brush);
-        NativeMethods.DeleteObject(brush);
-    }
-
-    private static void FillRoundedBox(IntPtr dc, int left, int top, int right, int bottom, int radius, int rgb)
-    {
-        IntPtr brush = Brush(rgb);
-        UiNative.FillRounded(dc, left, top, right, bottom, radius, brush);
-        NativeMethods.DeleteObject(brush);
-    }
-
     /// <summary>Equal segments, the chosen one raised: a tab strip.</summary>
     private sealed partial class Segments(SettingsWindow owner, string[] labels, Func<int> get, Action<int> set) : Control(owner)
     {
@@ -149,10 +135,7 @@ internal sealed unsafe partial class SettingsWindow
         public override void Paint(IntPtr dc)
         {
             Palette palette = Owner._palette;
-            Framed(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(8), Owner.Scale(1), palette.Border, palette.Background);
-
-            void Lit(NativeMethods.Rect area, int ground, Touch touch) =>
-                FillRoundedBox(dc, area.Left, area.Top, area.Right, area.Bottom, Owner.Scale(6), palette.Shaded(ground, touch));
+            Framed(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(8), Owner.Scale(1), palette.CardLine, palette.Track);
 
             NativeMethods.Rect marker = Marker();
 
@@ -161,18 +144,19 @@ internal sealed unsafe partial class SettingsWindow
             {
                 if (TouchOf(i) != Touch.None && Area(i).Left != marker.Left)
                 {
-                    Lit(Area(i), palette.Background, TouchOf(i));
+                    NativeMethods.Rect area = Area(i);
+                    UiNative.FillRounded(dc, area.Left, area.Top, area.Right, area.Bottom, Owner.Scale(6), palette.Shaded(palette.Track, TouchOf(i)));
                 }
             }
 
-            Lit(marker, palette.Raised, TouchOf(get()));
+            Framed(dc, marker.Left, marker.Top, marker.Right, marker.Bottom, Owner.Scale(6), Owner.Scale(1), palette.Line, palette.Shaded(palette.Tab, TouchOf(get())));
 
             for (int i = 0; i < labels.Length; i++)
             {
                 NativeMethods.Rect area = Area(i);
                 double share = TouchOf(i) != Touch.None ? 1 : Motion.Cover(marker.Left, area.Left, area.Width);
                 NativeMethods.SelectObject(dc, i == get() ? Owner._fontSection : Owner._fontBody);
-                SetColor(dc, AccentPresets.Mix(palette.Ink, palette.Dim, share));
+                SetColor(dc, Palette.Mix(palette.Ink, palette.Dim, share));
                 DrawCentered(dc, labels[i], area.Left, area.Top, area.Right, area.Bottom);
             }
         }
@@ -210,18 +194,17 @@ internal sealed unsafe partial class SettingsWindow
         public override void Paint(IntPtr dc)
         {
             bool on = active();
-            int ground = Owner._palette.Shaded(on ? Owner._palette.AccentSoft : Owner._palette.Raised, TouchOf());
-            FillRoundedBox(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), ground);
+            Owner.Switch(dc, Bounds, on, TouchOf());
 
             // A 16-unit icon: the edge as a thin line, two bars against it.
-            int unit = Math.Max(1, Owner.Scale(16)) ;
+            int unit = Math.Max(1, Owner.Scale(16));
             int left = Bounds.Left + ((Bounds.Width - unit) / 2);
             int top = Bounds.Top + ((Bounds.Height - unit) / 2);
-            int line = on ? Owner._palette.Accent : Owner._palette.Dim;
-            int bars = on ? Owner._palette.Accent : Owner._palette.Ink;
+            int line = on ? Owner._palette.Ink : Owner._palette.Dim;
+            int bars = Owner._palette.Ink;
 
             void Part(int x1, int y1, int x2, int y2, int rgb) =>
-                FillBox(dc, left + (x1 * unit / 16), top + (y1 * unit / 16), left + (x2 * unit / 16), top + (y2 * unit / 16), rgb);
+                UiNative.Fill(dc, left + (x1 * unit / 16), top + (y1 * unit / 16), left + (x2 * unit / 16), top + (y2 * unit / 16), rgb);
 
             switch (glyph)
             {
@@ -275,21 +258,9 @@ internal sealed unsafe partial class SettingsWindow
     {
         public override void Paint(IntPtr dc)
         {
-            bool lit = on();
-            Palette colors = Owner._palette;
-            Touch touch = TouchOf();
-
-            if (lit)
-            {
-                Framed(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), Owner.Scale(1), colors.Accent, colors.Shaded(colors.AccentSoft, touch));
-            }
-            else
-            {
-                FillRoundedBox(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(5), colors.Shaded(colors.Raised, touch));
-            }
-
+            Owner.Switch(dc, Bounds, on(), TouchOf());
             NativeMethods.SelectObject(dc, Owner._fontBody);
-            SetColor(dc, lit && touch == Touch.None ? colors.Accent : colors.Ink);
+            SetColor(dc, Owner._palette.Ink);
             DrawCentered(dc, text, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom);
         }
 
@@ -349,8 +320,6 @@ internal sealed unsafe partial class SettingsWindow
         // Explorer and the dialog as drawn, in pixels at 100% scaling.
         private static readonly Box Explorer = new(0, 0, 1100, 700);
         private static readonly Box Dialog = new(0, 0, 860, 520);
-
-        private const int Guide = 0xF472B6;
 
         private Grip _grip;
         private int _grabX;
@@ -450,13 +419,13 @@ internal sealed unsafe partial class SettingsWindow
 
         /// <summary>Fills a box given in the window's own pixels at 100%, offset by the window's place.</summary>
         private static void Part(IntPtr dc, Scene s, Box within, int x1, int y1, int x2, int y2, int rgb) =>
-            FillBox(dc, MapX(s, within.Left + x1), MapY(s, within.Top + y1), Math.Max(MapX(s, within.Left + x1) + 1, MapX(s, within.Left + x2)), Math.Max(MapY(s, within.Top + y1) + 1, MapY(s, within.Top + y2)), rgb);
+            UiNative.Fill(dc, MapX(s, within.Left + x1), MapY(s, within.Top + y1), Math.Max(MapX(s, within.Left + x1) + 1, MapX(s, within.Left + x2)), Math.Max(MapY(s, within.Top + y1) + 1, MapY(s, within.Top + y2)), rgb);
 
         public override void Paint(IntPtr dc)
         {
             int edge = Owner.Scale(1);
-            UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(8), Owner._brushBorder);
-            UiNative.FillRounded(dc, Bounds.Left + edge, Bounds.Top + edge, Bounds.Right - edge, Bounds.Bottom - edge, Owner.Scale(7), Owner._brushBackground);
+            UiNative.FillRounded(dc, Bounds.Left, Bounds.Top, Bounds.Right, Bounds.Bottom, Owner.Scale(8), Owner._palette.CardLine);
+            UiNative.FillRounded(dc, Bounds.Left + edge, Bounds.Top + edge, Bounds.Right - edge, Bounds.Bottom - edge, Owner.Scale(7), Owner._palette.Card);
 
             int saved = NativeMethods.SaveDC(dc);
             NativeMethods.IntersectClipRect(dc, Bounds.Left + edge, Bounds.Top + edge, Bounds.Right - edge, Bounds.Bottom - edge);
@@ -489,21 +458,21 @@ internal sealed unsafe partial class SettingsWindow
         private void PaintScreen(IntPtr dc, Scene s)
         {
             Box a = s.Area;
-            Part(dc, s, a, 0, 0, a.Width, a.Height, 0x1F2A3A);
-            Part(dc, s, a, a.Width * 8 / 100, a.Height * 28 / 100, a.Width * 46 / 100, a.Height * 78 / 100, 0x2A3446);
-            Part(dc, s, a, a.Width * 58 / 100, a.Height * 46 / 100, a.Width * 92 / 100, a.Height * 88 / 100, 0x2A3446);
+            Part(dc, s, a, 0, 0, a.Width, a.Height, 0x282828);
+            Part(dc, s, a, a.Width * 8 / 100, a.Height * 28 / 100, a.Width * 46 / 100, a.Height * 78 / 100, 0x333333);
+            Part(dc, s, a, a.Width * 58 / 100, a.Height * 46 / 100, a.Width * 92 / 100, a.Height * 88 / 100, 0x333333);
 
             int taskbar = Math.Max(24, a.Height * 45 / 1000);
             Part(dc, s, a, 0, a.Height - taskbar, a.Width, a.Height, 0x202020);
-            Part(dc, s, a, (a.Width / 2) - 90, a.Height - (taskbar * 2 / 3), (a.Width / 2) + 90, a.Height - (taskbar / 3), 0x4A4A55);
+            Part(dc, s, a, (a.Width / 2) - 90, a.Height - (taskbar * 2 / 3), (a.Width / 2) + 90, a.Height - (taskbar / 3), 0x4A4A4A);
         }
 
         private (int Window, int Chrome, int Pane, int Line, int Field) MockColors() =>
             Owner._palette.IsDark
                 ? (0x1C1C1C, 0x2B2B2B, 0x242424, 0x4A4A4A, 0x333333)
-                : (0xFAFAFA, 0xE6EAF0, 0xF1F1F1, 0xC4C4C4, 0xE6E6E6);
+                : (0xFAFAFA, 0xE9E9E9, 0xF1F1F1, 0xC4C4C4, 0xE6E6E6);
 
-        private static readonly int[] FileColors = [0xF2C14E, 0xF2C14E, 0x7FA7E8, 0x7FA7E8, 0xE57373, 0x7FA7E8, 0xF2C14E, 0x7FA7E8, 0x7FA7E8, 0xE57373, 0x7FA7E8, 0xF2C14E];
+        private static readonly int[] FileColors = [0xC2C2C2, 0xC2C2C2, 0xA3A3A3, 0xA3A3A3, 0x8B8B8B, 0xA3A3A3, 0xC2C2C2, 0xA3A3A3, 0xA3A3A3, 0x8B8B8B, 0xA3A3A3, 0xC2C2C2];
 
         private static readonly int[] LineLengths = [260, 200, 320, 240, 180, 290, 220, 300, 170, 250, 280, 210];
 
@@ -513,7 +482,7 @@ internal sealed unsafe partial class SettingsWindow
             Box w = s.Window;
             int radius = Math.Max(2, (int)(8 * s.Scale));
             NativeMethods.Rect frame = Map(s, w);
-            FillRoundedBox(dc, frame.Left, frame.Top, frame.Right, frame.Bottom, radius, window);
+            UiNative.FillRounded(dc, frame.Left, frame.Top, frame.Right, frame.Bottom, radius, window);
 
             Part(dc, s, w, 0, 0, w.Width, 44, chrome);
             Part(dc, s, w, 10, 10, 210, 44, window);
@@ -544,7 +513,7 @@ internal sealed unsafe partial class SettingsWindow
             Box w = s.Window;
             int radius = Math.Max(2, (int)(8 * s.Scale));
             NativeMethods.Rect frame = Map(s, w);
-            FillRoundedBox(dc, frame.Left, frame.Top, frame.Right, frame.Bottom, radius, window);
+            UiNative.FillRounded(dc, frame.Left, frame.Top, frame.Right, frame.Bottom, radius, window);
 
             Part(dc, s, w, 0, 0, w.Width, 36, chrome);
             Part(dc, s, w, 16, 46, 560, 72, field);
@@ -560,7 +529,7 @@ internal sealed unsafe partial class SettingsWindow
             Part(dc, s, w, 200, 426, 290, 436, line);
             Part(dc, s, w, 300, 418, 840, 446, line);
             Part(dc, s, w, 301, 419, 839, 445, window);
-            Part(dc, s, w, 580, 466, 700, 496, 0x2F6FDE);
+            Part(dc, s, w, 580, 466, 700, 496, 0x696969);
             Part(dc, s, w, 716, 466, 840, 496, field);
         }
 
@@ -570,8 +539,8 @@ internal sealed unsafe partial class SettingsWindow
             int ring = Owner.Scale(2);
             int radius = Math.Max(2, (int)(8 * s.Scale) + ring);
 
-            UiNative.FillRounded(dc, bar.Left - ring, bar.Top - ring, bar.Right + ring, bar.Bottom + ring, radius, Owner._brushAccent);
-            UiNative.FillRounded(dc, bar.Left, bar.Top, bar.Right, bar.Bottom, Math.Max(2, radius - ring), Owner._brushBackground);
+            UiNative.FillRounded(dc, bar.Left - ring, bar.Top - ring, bar.Right + ring, bar.Bottom + ring, radius, Owner._palette.Ink);
+            UiNative.FillRounded(dc, bar.Left, bar.Top, bar.Right, bar.Bottom, Math.Max(2, radius - ring), Owner._palette.Background);
 
             // The search line, then the rows growing away from it.
             int header = (int)Math.Round(s.Header * s.Scale);
@@ -579,14 +548,14 @@ internal sealed unsafe partial class SettingsWindow
             int glyph = Math.Max(4, header / 3);
             int glyphLeft = bar.Left + Math.Max(3, header / 3);
             int glyphTop = headerTop + ((header - glyph) / 2);
-            UiNative.FillRounded(dc, glyphLeft, glyphTop, glyphLeft + glyph, glyphTop + glyph, glyph / 2, Owner._brushAccent);
-            UiNative.FillRounded(dc, glyphLeft + 1, glyphTop + 1, glyphLeft + glyph - 1, glyphTop + glyph - 1, glyph / 2, Owner._brushBackground);
+            UiNative.FillRounded(dc, glyphLeft, glyphTop, glyphLeft + glyph, glyphTop + glyph, glyph / 2, Owner._palette.Ink);
+            UiNative.FillRounded(dc, glyphLeft + 1, glyphTop + 1, glyphLeft + glyph - 1, glyphTop + glyph - 1, glyph / 2, Owner._palette.Background);
             int textLeft = glyphLeft + glyph + Math.Max(3, glyph / 2);
             int textHeight = Math.Max(2, header / 6);
-            Fill(dc, textLeft, headerTop + ((header - textHeight) / 2), textLeft + Math.Max(8, bar.Width / 4), headerTop + ((header + textHeight) / 2), Owner._brushBorder);
+            UiNative.Fill(dc, textLeft, headerTop + ((header - textHeight) / 2), textLeft + Math.Max(8, bar.Width / 4), headerTop + ((header + textHeight) / 2), Owner._palette.Border);
 
             int divider = s.InputAtBottom ? headerTop - 1 : headerTop + header;
-            Fill(dc, bar.Left + 1, divider, bar.Right - 1, divider + 1, Owner._brushBorder);
+            UiNative.Fill(dc, bar.Left + 1, divider, bar.Right - 1, divider + 1, Owner._palette.Border);
 
             double rowHeight = s.RowHeight * s.Scale;
             double listTop = s.InputAtBottom ? bar.Top + (4 * s.Scale) : headerTop + header + (6 * s.Scale);
@@ -598,7 +567,7 @@ internal sealed unsafe partial class SettingsWindow
                 int center = (int)Math.Round(listTop + ((i + 0.5) * rowHeight));
                 int left = bar.Left + (int)Math.Round((s.Header == 54 ? 16 : 10) * s.Scale) + Math.Max(3, header / 3);
                 int right = left + (int)(bar.Width * shares[i % shares.Length] * 0.8);
-                Fill(dc, left, center - (lineHeight / 2), right, center - (lineHeight / 2) + lineHeight, Owner._brushDim);
+                UiNative.Fill(dc, left, center - (lineHeight / 2), right, center - (lineHeight / 2) + lineHeight, Owner._palette.Dim);
             }
 
             // Side handles at the middle of the list, and the rows handle at its far end.
@@ -615,8 +584,8 @@ internal sealed unsafe partial class SettingsWindow
             int w = vertical ? half : halfOther;
             int h = vertical ? halfOther : half;
             int edge = Owner.Scale(2);
-            UiNative.FillRounded(dc, x - w, y - h, x + w, y + h, Owner.Scale(3), Owner._brushAccent);
-            FillRoundedBox(dc, x - w + edge, y - h + edge, x + w - edge, y + h - edge, Owner.Scale(2), 0xFFFFFF);
+            UiNative.FillRounded(dc, x - w, y - h, x + w, y + h, Owner.Scale(3), Owner._palette.Ink);
+            UiNative.FillRounded(dc, x - w + edge, y - h + edge, x + w - edge, y + h - edge, Owner.Scale(2), Owner._palette.OnInk);
         }
 
         private void PaintGuides(IntPtr dc, Scene s)
@@ -633,12 +602,15 @@ internal sealed unsafe partial class SettingsWindow
             int thickness = Owner.Scale(1);
             NativeMethods.Rect area = Map(s, s.Area);
 
+            // The screen is dark in both themes; a window is as light as its own.
+            int color = Kind == WindowKind.Launcher ? 0xFFFFFF : Owner._palette.Ink;
+
             if (Math.Abs(p.X - 0.5) < 1e-6)
             {
                 int x = MapX(s, room.Left + (room.Width / 2.0));
                 for (int y = area.Top; y < area.Bottom; y += dash + gap)
                 {
-                    FillBox(dc, x, y, x + thickness, Math.Min(area.Bottom, y + dash), Guide);
+                    UiNative.Fill(dc, x, y, x + thickness, Math.Min(area.Bottom, y + dash), color);
                 }
             }
 
@@ -647,7 +619,7 @@ internal sealed unsafe partial class SettingsWindow
                 int y = MapY(s, room.Top + (room.Height / 2.0));
                 for (int x = area.Left; x < area.Right; x += dash + gap)
                 {
-                    FillBox(dc, x, y, Math.Min(area.Right, x + dash), y + thickness, Guide);
+                    UiNative.Fill(dc, x, y, Math.Min(area.Right, x + dash), y + thickness, color);
                 }
             }
         }
@@ -674,8 +646,8 @@ internal sealed unsafe partial class SettingsWindow
                 top = s.InputAtBottom ? bar.Top + gap : bar.Bottom - gap - height;
             }
 
-            UiNative.FillRounded(dc, left, top, left + width, top + height, Owner.Scale(4), Owner._brushAccent);
-            SetColor(dc, Owner._palette.OnAccent);
+            UiNative.FillRounded(dc, left, top, left + width, top + height, Owner.Scale(4), Owner._palette.Ink);
+            SetColor(dc, Owner._palette.OnInk);
             DrawCentered(dc, text, left, top, left + width, top + height);
         }
 

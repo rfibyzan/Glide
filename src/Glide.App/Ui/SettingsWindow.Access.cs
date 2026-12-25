@@ -361,35 +361,6 @@ internal sealed unsafe partial class SettingsWindow
         public override void AddTo(Listing to, int number) => to.Add(Described(to.IdOf(number)));
     }
 
-    private sealed partial class Swatches
-    {
-        public override Act? Does => Act.Choose;
-
-        public override int? ChosenPiece => Chosen;
-
-        public override bool Allows(Act act, int piece) => base.Allows(act, piece) && (act != Act.Choose || piece >= 0);
-
-        public override void AddTo(Listing to, int number)
-        {
-            int top = Bounds.Top + ((Bounds.Bottom - Bounds.Top - Size) / 2);
-            int count = AccentPresets.All.Count;
-
-            for (int at = 0; at < count; at++)
-            {
-                to.Add(new Part
-                {
-                    Id = to.PieceOf(number, at),
-                    Role = Role.RadioButton,
-                    Name = AccentPresets.All[at].Label,
-                    Area = Box.At(Left + (at * Pitch), top, Size, Size),
-                    State = new PartState.Chosen(at == Chosen),
-                    Place = (at + 1, count),
-                    TakesFocus = true,
-                });
-            }
-        }
-    }
-
     private sealed partial class Choice
     {
         public override Act? Does => Act.Press;

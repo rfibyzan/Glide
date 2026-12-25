@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::shortcut::Shortcut;
-use crate::{accent, json, text};
+use crate::{json, text};
 
 pub const MOST_ROWS: i32 = 9;
 pub const FEWEST_ROWS: i32 = 3;
@@ -24,8 +24,6 @@ pub const MAX_WIDTH: i32 = 1600;
 pub struct Settings {
     pub hotkey: Hotkey,
     pub theme: Theme,
-    /// The name of one of [`accent::ALL`].
-    pub accent: String,
     pub show_tray_icon: bool,
     pub hide_when_losing_focus: bool,
     pub max_results: i32,
@@ -214,7 +212,6 @@ impl Settings {
             }
         }
 
-        self.accent = accent::find(&self.accent).name.to_owned();
         self.max_results = if self.max_results <= 0 { MOST_ROWS } else { self.max_results.min(MOST_ROWS) };
 
         self.search_filters.retain_mut(|filter| {
@@ -322,7 +319,6 @@ impl Default for Settings {
         Self {
             hotkey: Hotkey::default(),
             theme: Theme::default(),
-            accent: accent::ALL[0].name.to_owned(),
             show_tray_icon: true,
             hide_when_losing_focus: true,
             max_results: MOST_ROWS,
@@ -472,6 +468,18 @@ mod tests {
         assert!(settings.file_search.do_not_index_paths.is_empty());
         assert_eq!(settings.file_search.normal_priority_paths.len(), 3);
         assert_eq!(settings.file_search.rarely_used_paths, ["a"]);
+    }
+
+    /// Before the theme was black, white and grey, there was an accent color to
+    /// choose.
+    #[test]
+    fn an_accent_is_left_out() {
+        for accent in ["\"violet\"", "\"magenta\"", "null", "7"] {
+            let settings =
+                Settings::parse(&format!(r#"{{ "accent": {accent}, "theme": "light" }}"#)).unwrap();
+            assert_eq!(settings.theme, Theme::Light);
+            assert!(!serde_json::to_string(&settings).unwrap().contains("accent"));
+        }
     }
 
     #[test]
