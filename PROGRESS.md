@@ -92,10 +92,30 @@ branch `ui/stage-1`, 2026-12-24. No release has been made with it yet.
   stands half outside the screen. The same keys saved the same `settings.json`.
 - That was done with messages to renamed copies, on one screen at 100%. **Not tried by hand:**
   a real second monitor, a screen that really has another scaling, a high contrast theme.
-- Not done, planned as stage 2: names and roles for screen readers.
 - Known: the wheel moves the search window's list three rows for each message, also for the
   small ones a touchpad sends. The icons of file types are loaded for the scaling at the
   start and look soft on a screen with another one.
+
+### The interface, stage 2: screen readers
+
+Design: `docs/superpowers/specs/2026-12-24-ui-stage-2-design.md`. Done in both versions on
+branch `ui/stage-2`, 2026-12-25. No release has been made with it yet.
+
+- Both windows and the bars describe themselves through UI Automation: names, roles, states,
+  places, the text with its caret, and what changes. A client can also press, switch, choose,
+  write and scroll.
+- Until a client asks, nothing of it runs and `uiautomationcore.dll` is not loaded.
+- A test client went through renamed copies of both versions: all ten pages of Options, the
+  three tabs, the search window with results, a sum, a filter, a web search, and the bar at a file
+  dialog. Both gave the same parts and the same events. Of 70 pictures before and after, only
+  the memory on the About page differs, and one icon that had not arrived yet.
+- **Not tried:** a person who uses a screen reader, and Narrator or NVDA themselves. How it
+  sounds, and whether it says too much or too little, is unknown.
+- The bar did not get the keyboard on the desktop of the test, so what it says while someone
+  types in it rests on the unit tests and on the launcher, which shares the code.
+- Found on the way, in both versions: the keys of Options were told up to half a second late,
+  because the message loop takes them before the window sees them; and a question that came
+  before the first page was ready ended the program.
 
 ---
 

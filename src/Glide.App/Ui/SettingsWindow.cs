@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
+using Glide.App.Automation;
 using Glide.App.Win32;
 using Glide.Core.Search;
 using Glide.Core.Settings;
@@ -21,7 +22,7 @@ namespace Glide.App.Ui;
 /// controls colored for the theme, because typing, selection and IME are
 /// not worth reimplementing. The window exists only while it is open.
 /// </summary>
-internal sealed unsafe partial class SettingsWindow
+internal sealed unsafe partial class SettingsWindow : IDescribed
 {
     private const string ClassName = "Glide.Options";
     private const int WindowWidth = 800;
@@ -167,6 +168,7 @@ internal sealed unsafe partial class SettingsWindow
         _draft = SettingsManager.Clone(owner.CurrentSettings);
         _autoStart = AutoStart.IsEnabled();
         _palette = Palette.For(IsDark(_draft.Theme), _draft.Accent);
+        _automation = new AutomationHost(this);
     }
 
     public static void Show(SearchWindow owner)
@@ -385,7 +387,14 @@ internal sealed unsafe partial class SettingsWindow
         SettingsWindow? window = s_instance;
         if (window is not null && window._hwnd == hwnd)
         {
-            return window.HandleMessage(message, wParam, lParam);
+            if (window._automation.Handle(message, wParam, lParam) is IntPtr answer)
+            {
+                return answer;
+            }
+
+            IntPtr result = window.HandleMessage(message, wParam, lParam);
+            window._automation.LookAgain(message);
+            return result;
         }
 
         return NativeMethods.DefWindowProcW(hwnd, message, wParam, lParam);
@@ -618,6 +627,7 @@ internal sealed unsafe partial class SettingsWindow
     private void SetStatus(string text, bool isError)
     {
         _status = text;
+        _statuses++;
         _statusIsError = isError;
         NativeMethods.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
@@ -639,6 +649,7 @@ internal sealed unsafe partial class SettingsWindow
     private void BuildPage()
     {
         IntPtr[] oldEdits = [.. _edits.Keys];
+        _isBuilt = false;
         _edits.Clear();
         _focusedEdit = IntPtr.Zero;
         _controls.Clear();
@@ -685,6 +696,7 @@ internal sealed unsafe partial class SettingsWindow
 
         layout.EndGroup();
         BuildFooter();
+        _isBuilt = true;
         KeepFocus();
 
         foreach (IntPtr edit in oldEdits)
@@ -739,6 +751,8 @@ internal sealed unsafe partial class SettingsWindow
     // The Window page edits one of the three windows at a time.
     private WindowKind _windowTab;
 
+    private static readonly string[] Tabs = ["Search window", "Explorer bar", "Dialog bar"];
+
     private WindowPlacement TabPlacement => _windowTab switch
     {
         WindowKind.ExplorerBar => _draft.Layout.ExplorerBar,
@@ -749,7 +763,7 @@ internal sealed unsafe partial class SettingsWindow
     private void BuildWindow(Layout layout)
     {
         layout.Title("Window");
-        layout.Custom(new Segments(this, ["Search window", "Explorer bar", "Dialog bar"], () => (int)_windowTab, i =>
+        layout.Custom(new Segments(this, Tabs, () => (int)_windowTab, i =>
         {
             _windowTab = (WindowKind)i;
             BuildPage();
@@ -807,7 +821,7 @@ internal sealed unsafe partial class SettingsWindow
             Bounds = Rect(left, top, left + Scale(210), top + Scale(28)),
             IsEnabled = lastMove is not null,
         });
-        _controls.Add(new Label(this, "Drag or Alt+arrows: moved until Glide closes.", _fontSmall, _palette.Dim, wrap: false)
+        _controls.Add(new Label(this, "Drag or Alt+arrows: moved until Glide closes.", LabelStyle.Line)
         {
             Bounds = Rect(left + Scale(222), top, right, top + Scale(28)),
         });
@@ -1566,7 +1580,7 @@ internal sealed unsafe partial class SettingsWindow
     // ------------------------------------------------------------------
     // Controls
 
-    private abstract class Control(SettingsWindow owner)
+    private abstract partial class Control(SettingsWindow owner)
     {
         protected SettingsWindow Owner { get; } = owner;
 
@@ -1626,23 +1640,42 @@ internal sealed unsafe partial class SettingsWindow
     private NativeMethods.Rect FieldArea(NativeMethods.Rect bounds, int left, int width) =>
         Rect(left, bounds.Top + Scale(2), Math.Min(bounds.Right, left + Scale(width)), bounds.Bottom - Scale(2));
 
-    private sealed class Label(SettingsWindow owner, string text, IntPtr font, int color, bool wrap) : Control(owner)
+    private enum LabelStyle
+    {
+        /// <summary>The name of the page.</summary>
+        Title,
+
+        /// <summary>The name of what follows on it.</summary>
+        Section,
+
+        /// <summary>An explanation, of as many lines as it takes.</summary>
+        Note,
+        Line,
+    }
+
+    private sealed partial class Label(SettingsWindow owner, string text, LabelStyle style) : Control(owner)
     {
         public override bool Enabled => false;
 
         public override void Paint(IntPtr dc)
         {
+            (IntPtr font, int color) = style switch
+            {
+                LabelStyle.Title => (Owner._fontTitle, Owner._palette.Ink),
+                LabelStyle.Section => (Owner._fontSection, Owner._palette.Ink),
+                _ => (Owner._fontSmall, Owner._palette.Dim),
+            };
             NativeMethods.SelectObject(dc, font);
             SetColor(dc, color);
             var rect = Bounds;
-            uint flags = wrap
+            uint flags = style == LabelStyle.Note
                 ? NativeMethods.DtLeft | DtWordBreak | NativeMethods.DtNoPrefix
                 : NativeMethods.DtLeft | NativeMethods.DtVCenter | NativeMethods.DtSingleLine | NativeMethods.DtNoPrefix | NativeMethods.DtEndEllipsis;
             NativeMethods.DrawTextW(dc, text, text.Length, ref rect, flags);
         }
     }
 
-    private sealed class Check(SettingsWindow owner, string text, Func<bool> get, Action<bool> set, bool radio) : Control(owner)
+    private sealed partial class Check(SettingsWindow owner, string text, Func<bool> get, Action<bool> set, bool radio) : Control(owner)
     {
         public override void Paint(IntPtr dc)
         {
@@ -1707,7 +1740,7 @@ internal sealed unsafe partial class SettingsWindow
             (Around(Bounds, Owner.Scale(8), -Owner.Scale(3)), Owner.Scale(6));
     }
 
-    private sealed class Button(SettingsWindow owner, string text, Action click, bool primary) : Control(owner)
+    private sealed partial class Button(SettingsWindow owner, string text, Action click, bool primary) : Control(owner)
     {
         public bool IsEnabled { get; init; } = true;
 
@@ -1732,13 +1765,29 @@ internal sealed unsafe partial class SettingsWindow
     /// The accent presets as a row of circles in the current theme's values,
     /// the chosen one ringed, with its name after the row.
     /// </summary>
-    private sealed class Swatches(SettingsWindow owner, Func<string> get, Action<string> set) : Control(owner)
+    private sealed partial class Swatches(SettingsWindow owner, Func<string> get, Action<string> set) : Control(owner)
     {
         private int Size => Owner.Scale(24);
 
         private int Pitch => Size + Owner.Scale(12);
 
         private int Left => Bounds.Left + Owner.Scale(5);
+
+        private int Chosen
+        {
+            get
+            {
+                string current = AccentPresets.Find(get()).Name;
+                int at = 0;
+
+                while (AccentPresets.All[at].Name != current)
+                {
+                    at++;
+                }
+
+                return at;
+            }
+        }
 
         public override void Paint(IntPtr dc)
         {
@@ -1795,15 +1844,7 @@ internal sealed unsafe partial class SettingsWindow
 
         public override bool Lead(int key, bool isShifted)
         {
-            string current = AccentPresets.Find(get()).Name;
-            int here = 0;
-
-            while (AccentPresets.All[here].Name != current)
-            {
-                here++;
-            }
-
-            if (Led(key, here, AccentPresets.All.Count) is not int to)
+            if (Led(key, Chosen, AccentPresets.All.Count) is not int to)
             {
                 return false;
             }
@@ -1823,7 +1864,7 @@ internal sealed unsafe partial class SettingsWindow
     }
 
     /// <summary>A label and a value box; clicking opens the choices as a menu.</summary>
-    private sealed class Choice(SettingsWindow owner, string label, string[] options, Func<int> get, Action<int> set, int boxLeft) : Control(owner)
+    private sealed partial class Choice(SettingsWindow owner, string label, string[] options, Func<int> get, Action<int> set, int boxLeft) : Control(owner)
     {
         private NativeMethods.Rect Box => Owner.FieldArea(Bounds, boxLeft, 260);
 
@@ -1888,7 +1929,7 @@ internal sealed unsafe partial class SettingsWindow
     }
 
     /// <summary>Shows a shortcut; clicked, it waits for the next key combination.</summary>
-    private sealed class HotkeyField(SettingsWindow owner, string label, Func<string> get, Action<string> set, int boxLeft) : Control(owner)
+    private sealed partial class HotkeyField(SettingsWindow owner, string label, Func<string> get, Action<string> set, int boxLeft) : Control(owner)
     {
         public void Set(string spec) => set(spec);
 
@@ -1933,7 +1974,7 @@ internal sealed unsafe partial class SettingsWindow
     }
 
     /// <summary>A table with a selected row; selecting rebuilds the page to show the row's fields.</summary>
-    private sealed class ListTable(
+    private sealed partial class ListTable(
         SettingsWindow owner,
         (string Header, double Share)[] columns,
         int count,
@@ -1941,6 +1982,8 @@ internal sealed unsafe partial class SettingsWindow
         Place place,
         int rows) : Control(owner)
     {
+        private const string IfEmpty = "Nothing yet. Add one below.";
+
         private int RowHeight => Owner.Scale(28);
 
         /// <summary>Moves the rows, with the same one chosen.</summary>
@@ -2013,7 +2056,7 @@ internal sealed unsafe partial class SettingsWindow
             if (count == 0)
             {
                 SetColor(dc, colors.Dim);
-                DrawText(dc, "Nothing yet. Add one below.", Bounds.Left + Owner.Scale(12), top, Bounds.Right, top + RowHeight);
+                DrawText(dc, IfEmpty, Bounds.Left + Owner.Scale(12), top, Bounds.Right, top + RowHeight);
             }
         }
 
@@ -2053,7 +2096,7 @@ internal sealed unsafe partial class SettingsWindow
     }
 
     /// <summary>The panel behind a run of check, radio and text rows.</summary>
-    private sealed class Group(SettingsWindow owner) : Control(owner)
+    private sealed partial class Group(SettingsWindow owner) : Control(owner)
     {
         public List<int> Dividers { get; } = [];
 
@@ -2074,7 +2117,7 @@ internal sealed unsafe partial class SettingsWindow
     }
 
     /// <summary>The label and the rounded frame drawn behind a native text box.</summary>
-    private sealed class TextFrame(SettingsWindow owner, string label, int boxLeft, int boxTop) : Control(owner)
+    private sealed partial class TextFrame(SettingsWindow owner, string label, int boxLeft, int boxTop) : Control(owner)
     {
         /// <summary>The edit control drawn inside the box; its focus lights the ring.</summary>
         public IntPtr Edit { get; set; }
@@ -2133,7 +2176,7 @@ internal sealed unsafe partial class SettingsWindow
         public void Title(string text)
         {
             EndGroup();
-            Add(new Label(owner, text, owner._fontTitle, owner._palette.Ink, wrap: false), owner.Scale(34));
+            Add(new Label(owner, text, LabelStyle.Title), owner.Scale(34));
             _y += owner.Scale(4);
         }
 
@@ -2141,14 +2184,14 @@ internal sealed unsafe partial class SettingsWindow
         {
             EndGroup();
             _y += owner.Scale(10);
-            Add(new Label(owner, text, owner._fontSection, owner._palette.Ink, wrap: false), owner.Scale(24));
+            Add(new Label(owner, text, LabelStyle.Section), owner.Scale(24));
         }
 
         public void Note(string text)
         {
             EndGroup();
             int height = owner.MeasureNote(text, right - left) + owner.Scale(2);
-            Add(new Label(owner, text, owner._fontSmall, owner._palette.Dim, wrap: true), height);
+            Add(new Label(owner, text, LabelStyle.Note), height);
         }
 
         // Consecutive check, radio and text rows share one bordered panel, one

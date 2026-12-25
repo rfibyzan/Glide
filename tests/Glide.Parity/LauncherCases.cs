@@ -112,6 +112,8 @@ internal static class LauncherCases
             var other = new Random(20261224);
             Section(text, "scrolls", Enumerable.Range(0, 120), _ => Scroll(other));
             Section(text, "scalings", Enumerable.Range(0, 60), _ => Scaling(other));
+            var readings = new Random(20261225);
+            Section(text, "readings", Enumerable.Range(0, 300), _ => Read(readings));
             Section(text, "store", StoreQueries, query => Found(lines, query.Query, query.Limit), last: true);
             text.WriteLine("}");
         }
@@ -217,6 +219,34 @@ internal static class LauncherCases
     }
 
     private static int Thousandths(double value) => (int)Math.Round(value * 1000);
+
+    /// <summary>A step through a line of text, as a screen reader asks for it.</summary>
+    private static object Read(Random random)
+    {
+        string[] pieces = ["a", "b", "7", "_", " ", " ", "-", ".", "é", "😀", "写"];
+        string text = string.Concat(Enumerable.Range(0, random.Next(0, 12)).Select(_ => pieces[random.Next(pieces.Length)]));
+        int[] places = [.. Enumerable.Range(0, text.Length + 1).Where(at => at == 0 || at == text.Length || !char.IsLowSurrogate(text[at]))];
+        int one = places[random.Next(places.Length)];
+        int two = random.Next(3) == 0 ? one : places[random.Next(places.Length)];
+        (int start, int end) = (Math.Min(one, two), Math.Max(one, two));
+        var unit = (TextUnit)random.Next(3);
+        int count = random.Next(-4, 5);
+        (int Start, int End) around = Reading.Around(text, start, unit);
+        (int At, int Made) step = Reading.Step(text, start, unit, count);
+        (int Start, int End, int Made) moved = Reading.Move(text, start, end, unit, count);
+
+        return new
+        {
+            text,
+            start,
+            end,
+            unit = (int)unit,
+            count,
+            around = new[] { around.Start, around.End },
+            step = new[] { step.At, step.Made },
+            moved = new[] { moved.Start, moved.End, moved.Made },
+        };
+    }
 
     private static object Scroll(Random random)
     {

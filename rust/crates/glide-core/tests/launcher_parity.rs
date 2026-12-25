@@ -9,6 +9,7 @@ use glide_core::motion::{self, Refusal, Swap};
 use glide_core::path_list::PathList;
 use glide_core::placement::{self, Rect};
 use glide_core::priority::Priorities;
+use glide_core::reading::{self, Unit};
 use glide_core::settings::{FileSearch, Placement, Settings};
 use glide_core::shortcut::Shortcut;
 use glide_core::store::Store;
@@ -35,6 +36,7 @@ struct Cases {
     refusals: Vec<Moment<(i32, i32, u32)>>,
     scrolls: Vec<Scroll>,
     scalings: Vec<Scaling>,
+    readings: Vec<Reading>,
     store: Vec<Found>,
 }
 
@@ -156,6 +158,20 @@ struct Scroll {
     revealed: usize,
     scrolled: usize,
     thumb: Option<(i32, i32)>,
+}
+
+/// A range in a text and a number of units; then what is around its start, a
+/// step from there, and the range moved.
+#[derive(Deserialize)]
+struct Reading {
+    text: String,
+    start: usize,
+    end: usize,
+    unit: usize,
+    count: i32,
+    around: (usize, usize),
+    step: (usize, i32),
+    moved: (usize, usize, i32),
 }
 
 #[derive(Deserialize)]
@@ -432,6 +448,20 @@ fn lists_scroll_the_same() {
         assert_eq!(list::reveal(first, at, visible), case.revealed);
         assert_eq!(list::scroll(first, by, visible, count), case.scrolled);
         assert_eq!(list::thumb(track, 24, first, visible, count), case.thumb);
+    }
+}
+
+#[test]
+fn a_text_is_read_in_the_same_steps() {
+    for case in &CASES.readings {
+        let &Reading { start, end, count, .. } = case;
+        let text: Vec<u16> = case.text.encode_utf16().collect();
+        let unit = [Unit::Character, Unit::Word, Unit::All][case.unit];
+        let around = reading::around(&text, start, unit);
+        assert_eq!((around.start, around.end), case.around, "{:?} at {start} by {unit:?}", case.text);
+        assert_eq!(reading::step(&text, start, unit, count), case.step);
+        let (range, made) = reading::moved(&text, start..end, unit, count);
+        assert_eq!((range.start, range.end, made), case.moved);
     }
 }
 

@@ -122,8 +122,9 @@ impl Launcher {
     }
 
     /// Changes the caret or the selection, but not the text.
-    fn edit(&self, change: impl FnOnce(&mut glide_core::editor::LineEditor)) {
+    pub(crate) fn edit(&self, change: impl FnOnce(&mut glide_core::editor::LineEditor)) {
         change(&mut self.editor.borrow_mut());
+        self.is_on_row.set(false);
         self.redraw();
     }
 
@@ -154,6 +155,7 @@ impl Launcher {
 
         let selected = self.selected.get().saturating_add_signed(rows).min(count - 1);
         self.selected.set(selected);
+        self.is_on_row.set(true);
         self.scroll.set(list::reveal(self.scroll.get(), selected, self.visible_rows()));
         self.redraw();
     }

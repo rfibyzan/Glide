@@ -14,6 +14,7 @@ mod moves;
 mod pages;
 mod preview;
 mod scene;
+mod spoken;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -56,6 +57,7 @@ use self::keyboard::{Focus, is_repeat};
 use self::moves::{MOVING, Moves};
 use self::pages::{Draft, PAGES, Page, Slot};
 use self::preview::{Drag, Grip, Preview};
+use crate::access::{Access, Described};
 use crate::dialog::window_rect;
 use crate::gdi::{self, Brush, Canvas, Fit, Font, Picture};
 use crate::input::is_held;
@@ -123,6 +125,7 @@ impl Fonts {
 /// during a call that lets Windows send messages.
 struct Options {
     window: HWND,
+    access: Access,
     /// The scaling of its screen, or the largest at which all of it fits there.
     dpi: Cell<i32>,
     screen_dpi: Cell<i32>,
@@ -156,6 +159,8 @@ struct Options {
     /// The control that waits for a shortcut.
     recording: Cell<Option<usize>>,
     status: RefCell<Option<Status>>,
+    /// Counts them, because the same one again is news too.
+    statuses: Cell<i32>,
     moves: Moves,
 }
 
@@ -248,13 +253,32 @@ fn logo(size: i32) -> HICON {
 }
 
 extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let mut answer = None;
+
+    with(|options| {
+        if options.window == window {
+            answer = options.access.handle(options, message, wparam, lparam);
+            answer = answer.or_else(|| options.handle(message, wparam, lparam));
+            options.access.look_again(message);
+        }
+    });
+
+    // SAFETY: passes on what came in.
+    answer.unwrap_or_else(|| unsafe { DefWindowProcW(window, message, wparam, lparam) })
+}
+
+/// The window, while there is one.
+fn with(act: impl FnOnce(&Options)) {
     let options = OPTIONS.try_with(|options| options.borrow().clone()).ok().flatten();
 
-    options
-        .filter(|options| options.window == window)
-        .and_then(|options| options.handle(message, wparam, lparam))
-        // SAFETY: passes on what came in.
-        .unwrap_or_else(|| unsafe { DefWindowProcW(window, message, wparam, lparam) })
+    if let Some(options) = options {
+        act(&options);
+    }
+}
+
+/// The same for those who only want to know what is in it.
+pub(crate) fn with_described(act: impl FnOnce(&dyn Described)) {
+    with(|options| act(options));
 }
 
 /// The one in the title bar.
@@ -281,6 +305,7 @@ impl Options {
 
         Self {
             window,
+            access: Access::new(window),
             dpi: Cell::new(dpi),
             screen_dpi: Cell::new(screen_dpi),
             is_dragged: Cell::new(false),
@@ -303,6 +328,7 @@ impl Options {
             drag: Cell::new(None),
             recording: Cell::new(None),
             status: RefCell::default(),
+            statuses: Cell::new(0),
             moves: Moves::new(),
         }
     }
@@ -644,6 +670,7 @@ impl Options {
 
     fn set_status(&self, text: String, is_error: bool) {
         self.status.replace(Some(Status { text, is_error }));
+        self.statuses.set(self.statuses.get() + 1);
         self.redraw();
     }
 

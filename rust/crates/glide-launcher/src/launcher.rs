@@ -39,6 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
+use crate::access::Access;
 use crate::copied::Copied;
 use crate::dialog::{self, FileDialog, NameToRestore};
 use crate::explorer::{self, Selection};
@@ -82,6 +83,7 @@ const MAX_QUERY: usize = 200;
 
 pub(crate) struct Launcher {
     pub(crate) window: HWND,
+    pub(crate) access: Access,
     pub(crate) dpi: Cell<i32>,
     taskbar_created: u32,
 
@@ -103,6 +105,10 @@ pub(crate) struct Launcher {
     pub(crate) selected: Cell<usize>,
     /// The first row on screen.
     pub(crate) scroll: Cell<usize>,
+    /// Counts the lists, so that no row is taken for one of an earlier list.
+    pub(crate) list: Cell<i32>,
+    /// Whether the keys went to a row last and not to the text.
+    pub(crate) is_on_row: Cell<bool>,
     /// The answer to a sum, which is then the only row.
     pub(crate) sum: RefCell<Option<Rc<str>>>,
     /// The name of the filter in use, next to the query.
@@ -208,7 +214,9 @@ extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lpara
 
     with(|launcher| {
         if launcher.window == window {
-            answer = launcher.handle(message, wparam, lparam);
+            answer = launcher.access.handle(launcher, message, wparam, lparam);
+            answer = answer.or_else(|| launcher.handle(message, wparam, lparam));
+            launcher.access.look_again(message);
         }
     });
 
@@ -222,13 +230,14 @@ pub(crate) fn point(lparam: LPARAM) -> (i32, i32) {
 }
 
 impl Launcher {
-    fn new(window: HWND, settings: Settings, source: crate::Source) -> crate::Result<Self> {
+    pub(crate) fn new(window: HWND, settings: Settings, source: crate::Source) -> crate::Result<Self> {
         let file = |name| folders::user_file(name).ok_or("Windows does not say where settings go.");
         let settings_file = file("settings.json")?;
         let dpi = dpi_at(Some(window));
 
         Ok(Self {
             window,
+            access: Access::new(window),
             dpi: Cell::new(dpi),
             // SAFETY: the name is a constant.
             taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
@@ -247,6 +256,8 @@ impl Launcher {
             rows: RefCell::new(Rc::default()),
             selected: Cell::new(0),
             scroll: Cell::new(0),
+            list: Cell::new(0),
+            is_on_row: Cell::new(false),
             sum: RefCell::default(),
             filter: RefCell::default(),
             notice: RefCell::default(),
@@ -1050,6 +1061,19 @@ pub(crate) mod tests {
         let folders: Vec<String> = (0..20).map(|number| format!(r"C:\work\{number}")).collect();
         it.rows.replace(rows::at_rest(&folders, &[], 100).0.into());
         it
+    }
+
+    /// A launcher that gets its messages, as the one of this thread. Open, but
+    /// not on screen.
+    pub(crate) fn installed() -> HWND {
+        let source = Source::Paths(Store::default());
+        let it = Launcher::new(create_window().unwrap(), Settings::default(), source).unwrap();
+        it.rows.replace(launcher(Settings::default()).rows());
+        it.is_visible.set(true);
+        it.place_on(Rect::at(0, 0, 1920, 1080), 96);
+        let window = it.window;
+        LAUNCHER.with(|launcher| assert!(launcher.set(it).is_ok()));
+        window
     }
 
     fn area(it: &Launcher) -> Rect {

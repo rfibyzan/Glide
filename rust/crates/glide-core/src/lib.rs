@@ -4,6 +4,7 @@
 //! to that.
 
 pub mod accent;
+pub mod access;
 pub mod browse;
 pub mod calculator;
 pub mod commands;
@@ -21,6 +22,7 @@ pub mod path_list;
 pub mod placement;
 pub mod priority;
 pub mod query;
+pub mod reading;
 pub mod recent;
 mod replace;
 pub mod scorer;

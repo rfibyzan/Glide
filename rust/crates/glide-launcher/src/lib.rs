@@ -1,6 +1,7 @@
 //! The launcher: the search window, its bars in Explorer and under dialogs,
 //! the shortcuts and the tray icon. Drawn with GDI, without a UI framework.
 
+mod access;
 mod actions;
 mod copied;
 mod dialog;
@@ -17,6 +18,7 @@ mod paint;
 mod rows;
 mod search;
 mod shell;
+mod spoken;
 mod theme;
 mod tray;
 

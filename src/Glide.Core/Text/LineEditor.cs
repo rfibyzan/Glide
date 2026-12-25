@@ -253,14 +253,14 @@ public sealed class LineEditor
         return char.IsHighSurrogate(value[length - 1]) ? value[..(length - 1)] : value[..length];
     }
 
-    private enum CharClass
+    internal enum CharClass
     {
         Space,
         Word,
         Punctuation,
     }
 
-    private static CharClass Classify(char c) =>
+    internal static CharClass Classify(char c) =>
         char.IsWhiteSpace(c) ? CharClass.Space
         : char.IsLetterOrDigit(c) || char.IsSurrogate(c) || c == '_' ? CharClass.Word
         : CharClass.Punctuation;

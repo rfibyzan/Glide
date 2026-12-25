@@ -89,6 +89,10 @@ All of the Options window works without a mouse:
 | `Enter` | OK, except on a button, a choice or a shortcut, which it presses, and in a box of several lines, where it starts a new line |
 | `Escape` | stop recording a shortcut, otherwise Cancel |
 
+Screen readers such as Narrator and NVDA find the search line, the results and
+everything in Options with its name, role and state, and are told the first result
+while you type. There is nothing to turn on.
+
 ### Query syntax
 
 | Query | Result |
