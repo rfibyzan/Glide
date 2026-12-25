@@ -513,7 +513,7 @@ impl Options {
         self.pressed.set(None);
         self.drag.set(None);
         self.recording.set(None);
-        self.forget_refusal();
+        self.forget_controls();
 
         let (width, height) = self.size();
         let left = self.scale(SIDEBAR) + self.scale(PADDING);
@@ -806,7 +806,7 @@ impl Options {
         self.hover.set(target);
         self.pressed.set(target.filter(|_| drag.is_none()));
         self.recording.set(None);
-        self.shows_focus.set(false);
+        self.hide_line();
         self.forget_refusal();
 
         match target {
@@ -974,7 +974,7 @@ impl Options {
         let mut painter = Painter { it: self, theme: &theme, fonts: &fonts, canvas, draft: &mut draft };
 
         for (number, control) in self.controls.borrow().iter().enumerate() {
-            if control.area.overlaps(area) {
+            if control.is_drawn_in(area) {
                 painter.draw(number, control);
             }
         }

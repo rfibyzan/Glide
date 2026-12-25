@@ -632,7 +632,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
         _controls.Clear();
         _hover = null;
         _recording = null;
-        ForgetRefusal();
+        ForgetControls();
         LetGo();
 
         var layout = new Layout(this, ContentLeft, Scale(TitleHeight) + Scale(22), ContentRight);
@@ -1598,7 +1598,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
         /// The line around it while it has the keyboard, and how round its corners
         /// are. With a gap, because it would not show on a button of its color.
         /// </summary>
-        public virtual (NativeMethods.Rect Area, int Radius)? FocusLine() =>
+        public virtual (NativeMethods.Rect Area, int Radius) FocusPlace() =>
             (Around(Bounds, Owner.Scale(4), Owner.Scale(4)), Owner.Scale(9));
     }
 
@@ -1676,27 +1676,38 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             int radius = radio ? size / 2 : Owner.Scale(4);
             Palette colors = Owner._palette;
             Touch touch = TouchOf();
+            Tick tick = Owner.TickOf(this, get());
+            int full = colors.Shaded(colors.Ink, touch);
 
-            if (get())
+            if (tick.Fill < 1)
             {
-                UiNative.FillRounded(dc, Bounds.Left, top, Bounds.Left + size, top + size, radius, colors.Shaded(colors.Ink, touch));
-
-                if (radio)
-                {
-                    int dot = Owner.Scale(6);
-                    int dotLeft = Bounds.Left + ((size - dot) / 2);
-                    int dotTop = top + ((size - dot) / 2);
-                    UiNative.FillRounded(dc, dotLeft, dotTop, dotLeft + dot, dotTop + dot, dot / 2, colors.OnInk);
-                }
-                else
-                {
-                    UiNative.DrawSign(dc, Owner._fontCheck, "", Bounds.Left, top, Bounds.Left + size, top + size, colors.OnInk);
-                }
+                int outline = Palette.Mix(full, touch == Touch.None ? colors.Placeholder : colors.Ink, tick.Fill);
+                int inside = Palette.Mix(full, colors.Shaded(colors.Field, touch), tick.Fill);
+                Framed(dc, Bounds.Left, top, Bounds.Left + size, top + size, radius, Owner.Scale(1), outline, inside);
             }
             else
             {
-                int outline = touch == Touch.None ? colors.Placeholder : colors.Ink;
-                Framed(dc, Bounds.Left, top, Bounds.Left + size, top + size, radius, Owner.Scale(1), outline, colors.Shaded(colors.Field, touch));
+                UiNative.FillRounded(dc, Bounds.Left, top, Bounds.Left + size, top + size, radius, full);
+            }
+
+            if (radio && tick.Mark > 0)
+            {
+                int dot = Owner.Scale(6);
+                int dotLeft = Bounds.Left + ((size - dot) / 2);
+                int dotTop = top + ((size - dot) / 2);
+                UiNative.FillRounded(dc, dotLeft, dotTop, dotLeft + dot, dotTop + dot, dot / 2, colors.OnInk);
+            }
+            else if (tick.Mark > 0)
+            {
+                // A check mark goes from left to right, so it looks as if it were
+                // drawn when more and more of it is let through.
+                int edge = Owner.Scale(3);
+                int drawn = (int)Math.Round((size - (2 * edge)) * tick.Mark);
+                int right = Bounds.Left + (tick.Mark < 1 ? edge + drawn : size);
+                int saved = NativeMethods.SaveDC(dc);
+                NativeMethods.IntersectClipRect(dc, Bounds.Left, top, right, top + size);
+                UiNative.DrawSign(dc, Owner._fontCheck, "", Bounds.Left, top, Bounds.Left + size, top + size, colors.OnInk);
+                NativeMethods.RestoreDC(dc, saved);
             }
 
             NativeMethods.SelectObject(dc, Owner._fontBody);
@@ -1707,6 +1718,12 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
         public override void Click(int part)
         {
             set(radio || !get());
+
+            // The themes change every color at once, and nothing lags behind.
+            if (!radio)
+            {
+                Owner.SlideTick(this, get());
+            }
         }
 
         private bool IsRadio => radio;
@@ -1726,7 +1743,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             return true;
         }
 
-        public override (NativeMethods.Rect Area, int Radius)? FocusLine() =>
+        public override (NativeMethods.Rect Area, int Radius) FocusPlace() =>
             (Around(Bounds, Owner.Scale(8), -Owner.Scale(3)), Owner.Scale(6));
     }
 
@@ -1820,7 +1837,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             return true;
         }
 
-        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Box, Owner.Scale(5));
+        public override (NativeMethods.Rect Area, int Radius) FocusPlace() => (Box, Owner.Scale(5));
     }
 
     /// <summary>Shows a shortcut; clicked, it waits for the next key combination.</summary>
@@ -1873,7 +1890,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
 
         public override bool TakesEnter => true;
 
-        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Box, Owner.Scale(5));
+        public override (NativeMethods.Rect Area, int Radius) FocusPlace() => (Box, Owner.Scale(5));
     }
 
     /// <summary>A table with a selected row; selecting rebuilds the page to show the row's fields.</summary>
@@ -1995,7 +2012,7 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
             return true;
         }
 
-        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => (Bounds, Owner.Scale(8));
+        public override (NativeMethods.Rect Area, int Radius) FocusPlace() => (Bounds, Owner.Scale(8));
     }
 
     /// <summary>The panel behind a run of check, radio and text rows.</summary>
@@ -2030,8 +2047,9 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
 
         public override bool IsStop => true;
 
-        /// <summary>None, as the box draws one of its own.</summary>
-        public override (NativeMethods.Rect Area, int Radius)? FocusLine() => null;
+        public override (NativeMethods.Rect Area, int Radius) FocusPlace() => (Box, Owner.Scale(6));
+
+        private NativeMethods.Rect Box => Rect(boxLeft, boxTop + Owner.Scale(2), Bounds.Right, Bounds.Bottom - Owner.Scale(2));
 
         public override void Paint(IntPtr dc)
         {
@@ -2046,18 +2064,17 @@ internal sealed unsafe partial class SettingsWindow : IDescribed
                 DrawText(dc, label, Bounds.Left, Bounds.Top, boxLeft - Owner.Scale(12), Bounds.Bottom);
             }
 
-            int boxTopEdge = boxTop + Owner.Scale(2);
-            int boxBottom = Bounds.Bottom - Owner.Scale(2);
+            NativeMethods.Rect box = Box;
 
             // The caret alone is easy to miss, so the frame says which box has the
-            // keyboard.
-            if (Edit != IntPtr.Zero && Edit == Owner._focusedEdit)
+            // keyboard. The line that comes from another control turns into it.
+            if (Edit != IntPtr.Zero && Edit == Owner._focusedEdit && !Owner.IsLineOnItsWay)
             {
-                Framed(dc, boxLeft, boxTopEdge, Bounds.Right, boxBottom, Owner.Scale(6), Owner.Scale(2), Owner._palette.Ink, Owner._palette.Field);
+                Framed(dc, box.Left, box.Top, box.Right, box.Bottom, Owner.Scale(6), Owner.Scale(2), Owner._palette.Ink, Owner._palette.Field);
                 return;
             }
 
-            Owner.Boxed(dc, boxLeft, boxTopEdge, Bounds.Right, boxBottom, Touch.None);
+            Owner.Boxed(dc, box.Left, box.Top, box.Right, box.Bottom, Touch.None);
         }
     }
 

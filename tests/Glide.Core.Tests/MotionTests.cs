@@ -34,6 +34,54 @@ public sealed class MotionTests
     }
 
     [Fact]
+    public void Follow_StartsFast_NeverTurnsBack_AndStaysThere()
+    {
+        int[] places = [.. Enumerable.Range(0, 200).Select(ms => Motion.Follow(100, 400, ms))];
+
+        Assert.Equal(100, places[0]);
+        Assert.InRange(places[Motion.LineMs / 2], 370, 399);
+        Assert.All(places[Motion.LineMs..], place => Assert.Equal(400, place));
+        Assert.Equal(places.Order(), places);
+    }
+
+    [Fact]
+    public void Check_FillsTheBox_BeforeItsMarkIsDrawn()
+    {
+        Assert.Equal(Tick.AtRest(false), Motion.Check(Tick.AtRest(false), isOn: true, 0));
+        Tick halfway = Motion.Check(Tick.AtRest(false), isOn: true, 60);
+        Assert.True(halfway.Fill > halfway.Mark && halfway.Mark > 0);
+        Tick filled = Motion.Check(Tick.AtRest(false), isOn: true, 150);
+        Assert.Equal(1, filled.Fill);
+        Assert.InRange(filled.Mark, 0.8, 0.999);
+        Assert.Equal(350, Motion.CheckMs(isOn: true));
+        Assert.Equal(Tick.AtRest(true), Motion.Check(Tick.AtRest(false), isOn: true, 350));
+    }
+
+    [Fact]
+    public void Check_ThatIsCleared_GoesBackFaster()
+    {
+        Tick halfway = Motion.Check(Tick.AtRest(true), isOn: false, 60);
+        Assert.InRange(halfway.Fill, 0.01, 0.5);
+        Assert.Equal(halfway.Fill, halfway.Mark);
+        Assert.Equal(150, Motion.CheckMs(isOn: false));
+        Assert.Equal(Tick.AtRest(false), Motion.Check(Tick.AtRest(true), isOn: false, 150));
+    }
+
+    [Fact]
+    public void Check_TurnsBack_FromWhereItIs()
+    {
+        var here = new Tick(0.7, 0.3);
+
+        Assert.All([true, false], isOn =>
+        {
+            Assert.Equal(here, Motion.Check(here, isOn, 0));
+            Assert.Equal(Tick.AtRest(isOn), Motion.Check(here, isOn, Motion.CheckMs(isOn)));
+        });
+        Assert.InRange(Motion.Check(here, isOn: false, 50).Mark, 0.001, 0.299);
+        Assert.InRange(Motion.Check(here, isOn: true, 50).Mark, 0.301, 0.999);
+    }
+
+    [Fact]
     public void Flash_ShowsTheNewText_ForAWhile()
     {
         Assert.Equal(new Swap(false, 0, 1), Motion.Flash(0, isMoving: true));

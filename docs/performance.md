@@ -172,6 +172,25 @@ and 177 and 179 ms in the other: it depends on how many changes wait for the nex
 Measured once more after the signs were smoothed in grey: a step took 1.14 ms in C# and 1.10 ms in
 Rust, and the rest did not change either.
 
+### Before and after the movement in Options
+
+Both versions, commit `75a5fe0` against `c8cd792`, 2026-12-25, same machine, renamed copies on a
+desktop that is not shown. All four ran side by side, twice, the second time in the other order.
+Each time is the mean of the two runs, each of 24 keys or clicks 400 ms apart.
+
+| Processor time in Options | C# before | C# after | Rust before | Rust after |
+|---|---:|---:|---:|---:|
+| Tab to the next control | 6.1 ms | 16.5 ms | 6.3 ms | 17.2 ms |
+| A box checked or cleared | 5.6 ms | 24.9 ms | 5.7 ms | 26.3 ms |
+| Another page | 43.8 ms | 43.9 ms | 44.7 ms | 44.8 ms |
+
+The movements spread this over 150 to 350 ms, and a change of page still costs more. At rest it is
+0, as no timer runs then.
+
+Elsewhere nothing changed: private memory hidden after start 6.1 MB in C# and 4.0 MB in Rust, with
+Options open 4.6 MB in Rust and about 7.4 MB in C#, a window 2 to 3 ms after the shortcut, a step in
+the list 1.0 ms. The program files grew by 3 KB in C# (4.56 MB) and 6 KB in Rust (1.42 MB).
+
 ## The C# engine
 
 The numbers below come from the published native-AOT binary on this machine,

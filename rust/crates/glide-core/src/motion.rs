@@ -4,10 +4,15 @@
 
 pub const SLIDE_MS: u32 = 250;
 
+/// How long the line around what has the keyboard takes to another control.
+pub const LINE_MS: u32 = 150;
+
 /// From one picture of a movement to the next. Windows' timers do about 64 a
 /// second.
 pub const FRAME_MS: u32 = 15;
 
+const FILL_MS: u32 = 150;
+const DRAW_MS: u32 = 350;
 const HALF_SWAP_MS: u32 = 150;
 const SWAP_DISTANCE: f64 = 4.0;
 /// When a text that was there for a while makes way again.
@@ -38,9 +43,49 @@ pub struct Refusal {
     pub color: f64,
 }
 
+/// One moment of a check box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tick {
+    /// How much of the box is filled, from 0 to 1.
+    pub fill: f64,
+    /// How much of its mark is drawn from the left, from 0 to 1.
+    pub mark: f64,
+}
+
+impl Tick {
+    pub fn at_rest(is_on: bool) -> Self {
+        let share = f64::from(u8::from(is_on));
+        Self { fill: share, mark: share }
+    }
+}
+
 /// Where something is that slides from one place to another.
 pub fn slide(from: i32, to: i32, elapsed: u32) -> i32 {
-    from + (f64::from(to - from) * smooth_out(share(elapsed, SLIDE_MS))).round_ties_even() as i32
+    on(from, to, share(elapsed, SLIDE_MS))
+}
+
+/// Where an edge is of the line that follows the keyboard from one control to
+/// another.
+pub fn follow(from: i32, to: i32, elapsed: u32) -> i32 {
+    on(from, to, share(elapsed, LINE_MS))
+}
+
+fn on(from: i32, to: i32, part: f64) -> i32 {
+    from + (f64::from(to - from) * smooth_out(part)).round_ties_even() as i32
+}
+
+/// A box that was checked or cleared when it looked like `from`.
+pub fn check(from: Tick, is_on: bool, elapsed: u32) -> Tick {
+    let on = |from: f64, all| {
+        let part = smooth_out(share(elapsed, all));
+        from * (1.0 - part) + if is_on { part } else { 0.0 }
+    };
+    Tick { fill: on(from.fill, FILL_MS), mark: on(from.mark, check_ms(is_on)) }
+}
+
+/// How long [`check`] takes until it is at rest.
+pub fn check_ms(is_on: bool) -> u32 {
+    if is_on { DRAW_MS } else { FILL_MS }
 }
 
 /// How much of a place is under a marker that slides over it, from 0 to 1. Both

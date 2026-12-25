@@ -15,6 +15,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{IsChild, MSG, SendMessageW, WM_KEYDOWN};
 
 use super::controls::{Control, Kind, TABS};
+use super::moves::Line;
 use super::pages::{PAGES, Slot};
 use super::{FOOTER_BUTTONS, OPTIONS, Options};
 use crate::input::is_held;
@@ -272,6 +273,8 @@ impl Options {
             return false;
         }
 
+        let line = self.shows_focus.get().then(|| (self.page.get(), self.line()));
+
         match (key, self.typing()) {
             (VK_TAB, _) if held.control => {
                 let by = if held.shift { PAGES.len() - 1 } else { 1 };
@@ -288,8 +291,7 @@ impl Options {
             _ => return false,
         }
 
-        self.shows_focus.set(true);
-        self.redraw();
+        self.show_line(line);
         true
     }
 
@@ -401,19 +403,27 @@ impl Options {
         true
     }
 
-    /// The line around what has the keyboard, and how round its corners are.
-    /// The text boxes have one of their own.
-    pub(super) fn focus_line(&self) -> Option<(Rect, i32)> {
+    /// The line around what has the keyboard as it is drawn. The text boxes have
+    /// one of their own.
+    pub(super) fn focus_line(&self) -> Option<Line> {
+        let controls = self.controls.borrow();
+        let is_text = |number: usize| matches!(controls[number].kind, Kind::TextBox { .. });
+        let has_own = self.focused().is_some_and(is_text) && !self.line_is_on_its_way();
+        (!has_own).then(|| self.line())
+    }
+
+    /// Where the line around what has the keyboard belongs.
+    pub(super) fn focus_place(&self) -> Line {
         let controls = self.controls();
         let scale = |pixels| self.scale(pixels);
         let Some(number) = self.focused() else {
-            return Some((self.page_marker(), scale(6)));
+            return (self.page_marker(), scale(6));
         };
         let control = &controls[number];
         let Control { area, kind } = control;
 
-        Some(match kind {
-            Kind::TextBox { .. } => return None,
+        match kind {
+            Kind::TextBox { .. } => (*area, scale(6)),
             Kind::Check(..) | Kind::Theme(..) => {
                 let (out, in_) = (scale(8), scale(3));
                 let area = Rect {
@@ -430,7 +440,7 @@ impl Options {
             Kind::Align(..) => (*area, scale(5)),
             // With a gap, because it would not show on a button of its color.
             _ => (area.inset(-scale(4)), scale(9)),
-        })
+        }
     }
 }
 
@@ -459,7 +469,7 @@ pub(super) mod tests {
 
     pub(in crate::options) const PLAIN: Held = Held { control: false, shift: false, alt: false };
     pub(in crate::options) const SHIFT: Held = Held { shift: true, ..PLAIN };
-    const CONTROL: Held = Held { control: true, ..PLAIN };
+    pub(in crate::options) const CONTROL: Held = Held { control: true, ..PLAIN };
     const BOTH: Held = Held { control: true, ..SHIFT };
 
     pub(in crate::options) fn press(options: &Options, key: VIRTUAL_KEY, held: Held) -> bool {
@@ -590,6 +600,7 @@ pub(super) mod tests {
         let controls = options.controls();
         let focus = options.focused();
         let is_text = focus.is_some_and(|number| matches!(controls[number].kind, Kind::TextBox { .. }));
+        options.moves.stop();
         let line = options.focus_line().map(|(area, _)| area);
         assert_eq!(line.is_none(), is_text, "{}", name(options));
 

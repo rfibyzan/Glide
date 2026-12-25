@@ -15,6 +15,15 @@ public readonly record struct Swap(bool IsNew, double Shift, double Strength);
 public readonly record struct Refusal(double Shift, double Color);
 
 /// <summary>
+/// One moment of a check box: how much of the box is filled, and how much of
+/// its mark is drawn from the left, both from 0 to 1.
+/// </summary>
+public readonly record struct Tick(double Fill, double Mark)
+{
+    public static Tick AtRest(bool isOn) => isOn ? new Tick(1, 1) : default;
+}
+
+/// <summary>
 /// The few movements of the windows. Each is worked out from the time that has
 /// passed, so a slow painting skips steps and does not make the movement
 /// longer.
@@ -23,9 +32,14 @@ public static class Motion
 {
     public const int SlideMs = 250;
 
+    /// <summary>How long the line around what has the keyboard takes to another control.</summary>
+    public const int LineMs = 150;
+
     /// <summary>From one picture of a movement to the next. Windows' timers do about 64 a second.</summary>
     public const int FrameMs = 15;
 
+    private const int FillMs = 150;
+    private const int DrawMs = 350;
     private const int HalfSwapMs = 150;
     private const double SwapDistance = 4;
 
@@ -40,8 +54,28 @@ public static class Motion
     private static readonly int ShakeMs = Swings.Sum(swing => swing.Ms);
 
     /// <summary>Where something is that slides from one place to another.</summary>
-    public static int Slide(int from, int to, int elapsed) =>
-        from + (int)Math.Round((to - from) * SmoothOut(elapsed / (double)SlideMs));
+    public static int Slide(int from, int to, int elapsed) => On(from, to, elapsed, SlideMs);
+
+    /// <summary>Where an edge is of the line that follows the keyboard from one control to another.</summary>
+    public static int Follow(int from, int to, int elapsed) => On(from, to, elapsed, LineMs);
+
+    private static int On(int from, int to, int elapsed, int all) =>
+        from + (int)Math.Round((to - from) * SmoothOut(elapsed / (double)all));
+
+    /// <summary>A box that was checked or cleared when it looked like <paramref name="from"/>.</summary>
+    public static Tick Check(Tick from, bool isOn, int elapsed)
+    {
+        double On(double from, int all)
+        {
+            double part = SmoothOut(elapsed / (double)all);
+            return (from * (1 - part)) + (isOn ? part : 0);
+        }
+
+        return new Tick(On(from.Fill, FillMs), On(from.Mark, CheckMs(isOn)));
+    }
+
+    /// <summary>How long <see cref="Check"/> takes until it is at rest.</summary>
+    public static int CheckMs(bool isOn) => isOn ? DrawMs : FillMs;
 
     /// <summary>
     /// How much of a place is under a marker that slides over it, from 0 to 1.
