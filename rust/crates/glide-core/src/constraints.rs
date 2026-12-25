@@ -78,8 +78,8 @@ impl Constraints {
         }
     }
 
-    /// The check for index rows. Letters outside ASCII must match in case, as
-    /// in the C# engine: folding them would mean decoding every row.
+    /// The check for index rows. Letters outside ASCII must match in case:
+    /// folding them would mean decoding every row.
     pub fn accepts_bytes(&self, path: &[u8], is_directory: bool) -> bool {
         if !self.accepts_kind(is_directory) {
             return false;

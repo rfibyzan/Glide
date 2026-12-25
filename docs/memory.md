@@ -3,6 +3,10 @@
 Memory is the constraint that shapes the architecture, so it is measured, not
 estimated.
 
+The numbers of Glide on this page are those of the C# version, which was removed on 2026-12-25.
+Those of the Rust version are in `docs/performance.md`; it needs about 4 MB of private memory
+while hidden.
+
 ## Baseline: Listary 6.3.5.94
 
 Measured 2026-10-29 on this machine while Listary was running normally.
@@ -36,7 +40,7 @@ show that the chosen stack costs a fraction of the replaced UI process.
 ## Gate
 
 ```
-dotnet publish src\Glide.App\Glide.App.csproj -c Release -r win-x64 -o artifacts\publish
+cd rust; cargo build --release; cd ..
 powershell -File scripts\measure-memory.ps1 -AppArgs "--snapshot artifacts\bench-100k.txt" -Duration 8
 powershell -File scripts\ui-smoke.ps1
 ```

@@ -1,13 +1,14 @@
 # Glide — File Dialog & Explorer Integration (v0.6.0 design)
 
-**Status:** implemented in v0.6.0 as `src/Glide.App/Integration/`: path injection,
+**Status:** implemented in v0.6.0, now in `dialog.rs`, `explorer.rs` and `hooks.rs` of
+`rust/crates/glide-launcher/src`: path injection,
 Quick Switch (`Ctrl+G` while a file dialog is in front) and the opened-folders
 list. Dialog detection requires a shell view inside the `#32770`, so message
 boxes are never mistaken for file dialogs.
 
 This document describes how Glide can provide Listary-style "quick switch" inside Windows file dialogs and Explorer. All mechanisms described below are **documented Windows APIs** (MSDN / learn.microsoft.com), not reverse-engineered Listary internals.
 
-Glide is a single NativeAOT binary. That constraint heavily shapes what integration is realistic.
+Glide is a single native binary. That constraint heavily shapes what integration is realistic.
 
 ---
 

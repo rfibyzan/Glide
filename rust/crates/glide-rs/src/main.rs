@@ -1,5 +1,5 @@
 //! Glide in one executable: the launcher, the index service, and commands for a
-//! terminal. The same as `glide.exe`, which is the version in C#.
+//! terminal.
 #![windows_subsystem = "windows"]
 
 use std::path::{Path, PathBuf};

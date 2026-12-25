@@ -1,7 +1,7 @@
 # Ranking
 
-The scoring below is implemented in `src/Glide.Core/Search` and locked by tests
-in `tests/Glide.Core.Tests`. Change a constant only together with the tests that
+The scoring below is implemented in `query.rs`, `matcher.rs`, `scorer.rs` and `priority.rs` of
+`rust/crates/glide-core/src`, and locked by the cases in `rust/parity`. Change a constant only together with the tests that
 describe the resulting order.
 
 ## Query terms

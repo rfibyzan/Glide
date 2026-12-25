@@ -1,5 +1,5 @@
 param(
-    [string]$Exe = "artifacts\publish\glide.exe",
+    [string]$Exe = "rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe",
     [string]$AppArgs = "--snapshot artifacts\bench-100k.txt",
     [string]$Text = "report",
     [string]$Screenshot = "artifacts\ui-smoke.png",
@@ -138,7 +138,8 @@ if (-not (Test-Path $Exe)) {
     throw "Executable not found: $Exe"
 }
 
-Get-Process glide -ErrorAction SilentlyContinue | Stop-Process -Force
+# The index service has the same name, and runs in session 0.
+Get-Process glide, glide-rs -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0 | Stop-Process -Force
 Start-Sleep -Milliseconds 1200
 
 $errorLog = Join-Path (Get-Location) "artifacts\ui-smoke.err"

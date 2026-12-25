@@ -1,4 +1,4 @@
-//! Replays the cases `tests/Glide.Parity` recorded from the C# engine.
+//! Replays the searches in `rust/parity`; see the README there.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -86,7 +86,7 @@ struct ConstraintCase {
 }
 
 static CASES: LazyLock<Cases> = LazyLock::new(|| {
-    let json = std::fs::read(shared("cases.json")).expect("run tests/Glide.Parity first");
+    let json = std::fs::read(shared("cases.json")).expect("rust/parity/cases.json");
     serde_json::from_slice(&json).expect("cases.json")
 });
 

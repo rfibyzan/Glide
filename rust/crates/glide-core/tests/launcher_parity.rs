@@ -1,4 +1,4 @@
-//! Replays what `tests/Glide.Parity` recorded of the C# launcher's logic.
+//! Replays the launcher's logic in `rust/parity`; see the README there.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;

@@ -6,27 +6,12 @@ calculator and bookmarks, and quick switch inside file dialogs.
 Glide is a clean reimplementation focused on one measurable goal: stay far below
 the memory footprint of the launcher it replaces. On this machine Listary 6.3.5.94
 idles at 426 MB working set, 389 MB of it in the WPF UI process. Glide targets
-under 50 MB idle as a single native-AOT process.
+under 50 MB idle as a single native process, and needs about 4.
 
-## Two versions
-
-Glide exists in C# (`glide.exe`, .NET 10, native AOT) and in Rust (`glide-rs.exe`).
-They look and work the same, and share the settings, history, bookmarks and index
-files, so you can switch by starting the other one. Only one runs at a time.
-
-| | C# | Rust |
-|---|---|---|
-| Launcher, tray icon, Explorer and dialog bars, Quick Switch | yes | yes |
-| Index service | yes | yes |
-| Options window | yes | yes |
-| Program file | 4.2 MB | 1.3 MB |
-| Private memory, hidden after start | 6.2 MB | 4.1 MB |
-
-The other measurements are in `docs/performance.md`. What the two do differently on
-purpose is in `PROGRESS.md`.
-
-"Start Glide when Windows starts" is one entry for both: it starts the version whose
-Options window was last used with OK or Apply.
+Glide is written in Rust, and its program is `glide-rs.exe` (1.4 MB). Up to v0.7.0 it was
+written in C#. The Rust version took over because it searches faster and needs less memory; the
+comparison is in `docs/performance.md`. It reads the settings, history, bookmarks and index files
+of the C# version as they are.
 
 ## Status
 
@@ -121,8 +106,8 @@ come from `IShellWindows`, and the dialog is driven with window messages.
 
 A query that starts with a digit, `-`, `(` or `=` is evaluated as arithmetic:
 `2+3*4` shows `14` as the first row, and Enter copies it. The parser is a small
-recursive-descent routine in `src/Glide.Core/Calculator.cs`; no scripting engine
-and no `DataTable.Compute`.
+recursive-descent routine in `rust/crates/glide-core/src/calculator.rs`; no scripting
+engine.
 
 ### Bookmarks and history
 
@@ -184,17 +169,16 @@ plain library and can be exercised from tests.
 ## Usage
 
 ```
-glide                            run the launcher (Ctrl+Shift+Alt+/ by default)
-glide --show                     open the window, starting the app if needed
-glide --hotkey <spec>            override the shortcut, e.g. Ctrl+Shift+Alt+/
-glide --theme <system|dark|light> override the theme for this run
-glide --index <path>             search index files from the service (file or folder)
-glide --no-index                 ignore index files and scan the profile instead
-glide --scan <folder>            index a folder instead of the user profile
-glide --max-entries <n>          cap the scanned entries (default 75000)
-glide --snapshot <file>          load a path-per-line snapshot instead of scanning
-glide --snapshot <file> --bench  measure query latency on the snapshot
-glide --index-bench <path>       measure query latency on an index file, or on a folder of them
+glide-rs                         run the launcher (Ctrl+Shift+Alt+/ by default)
+glide-rs --show                  open the window, starting the app if needed
+glide-rs --hotkey <spec>         override the shortcut, e.g. Ctrl+Shift+Alt+/
+glide-rs --theme <system|dark|light> override the theme for this run
+glide-rs --index <path>          search index files from the service (file or folder)
+glide-rs --no-index              ignore index files and scan the profile instead
+glide-rs --scan <folder>         index a folder instead of the user profile
+glide-rs --max-entries <n>       cap the scanned entries (default 75000)
+glide-rs --snapshot <file>       load a path-per-line snapshot instead of scanning
+glide-rs --index-bench <path>    measure query latency on an index file, or on a folder of them
 ```
 
 Without arguments the launcher picks up `index-*.gidx` files from
@@ -204,15 +188,18 @@ Without arguments the launcher picks up `index-*.gidx` files from
 
 Reading a volume's USN journal needs administrator rights. Installing the service
 once means the index stays current without an elevation prompt at every start.
-The service is part of `glide.exe`: the SCM starts `glide.exe --service`, a
+The service is part of `glide-rs.exe`: the SCM starts `glide-rs.exe --service`, a
 second process that only indexes, while the launcher itself stays unelevated.
 
 ```
-artifacts\publish\glide.exe --service-install     (elevated)
+glide-rs.exe --service-install     (elevated)
 ```
 
-`--service-install` also moves an existing `GlideIndex` service (for example one
-registered from the old `glide-service.exe`) to this executable.
+Copy `glide-rs.exe` out of `rust\target` first: a running service locks its file, and the next
+build could not replace it.
+
+`--service-install` also moves an existing `GlideIndex` service, such as that of an older Glide,
+to this executable.
 `--service-build` writes the indexes once and exits, and `--service-console`
 runs the same loop in the foreground for debugging. `--service-uninstall`
 removes the service and leaves the index files in `%ProgramData%\Glide`. All
@@ -221,43 +208,29 @@ of them need an elevated prompt.
 ## Build
 
 ```
-dotnet build Glide.sln
-dotnet test Glide.sln
-dotnet publish src\Glide.App\Glide.App.csproj -c Release -r win-x64 -o artifacts\publish
-powershell -File scripts\ui-smoke.ps1 -AppArgs "--index artifacts\bench-100k.gidx --hotkey Ctrl+Shift+Alt+F9 --theme dark" -Hotkey "Ctrl+Shift+Alt+F9"
-```
-
-`ui-smoke.ps1` presses the shortcut in `-Hotkey`, so it must match whatever the
-app was started with. Pick a combination that is free on the machine; the script
-waits 800 ms after the window appears so the first press does not race
-`RegisterHotKey`.
-
-The Rust version is built with cargo, and does not need .NET:
-
-```
 cd rust
 cargo test
 cargo build --release
 ```
 
 The program is `rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe`. Without a
-command it starts the launcher; `glide-rs --help` lists the rest.
+command it starts the launcher; `glide-rs --help` lists the rest. Building needs Rust and the
+MSVC build tools.
 
-Either program can be the index service, and `--service-install` of one takes over
-from the other. Copy `glide-rs.exe` out of `rust\target` first: a running service
-locks its file, and the next build could not replace it.
+The tests of `glide-core` replay the answers in `rust/parity`; see the README there.
 
-A release has both programs. Set the new number in `Directory.Build.props` and
-`rust\Cargo.toml`, then push a tag such as `v0.8.0`: `.github/workflows/release.yml`
-tests and builds both versions and puts them, with their checksums, in a draft release
-on GitHub. Nothing is public until that draft is published by hand.
+```
+powershell -File scripts\ui-smoke.ps1 -AppArgs "--snapshot artifacts\bench-100k.txt --hotkey Ctrl+Shift+Alt+F9 --theme dark" -Hotkey "Ctrl+Shift+Alt+F9"
+```
 
-The C# version requires the .NET 10 SDK. NativeAOT publishing needs the MSVC build tools on the
-machine that publishes. With Visual Studio 18, its `vcvarsall.bat` calls
-`vswhere.exe` from `PATH`; if the link step fails with "vswhere.exe is not
-recognized", add `%ProgramFiles(x86)%\Microsoft Visual Studio\Installer` to `PATH`.
-The NativeAOT compiler comes with the SDK. `global.json` asks for 10.0.403 or
-newer, the first SDK whose compiler has the fix for GHSA-p3jp-9v83-76w9.
+`scripts\generate-snapshot.ps1` makes the list of paths for it. `ui-smoke.ps1` ends every Glide
+that runs. It presses the shortcut in `-Hotkey`, so it must
+match whatever the app was started with. Pick a combination that is free on the machine; the
+script waits 800 ms after the window appears so the first press does not race `RegisterHotKey`.
+
+For a release, set the new number in `rust\Cargo.toml`, then push a tag such as `v0.8.0`:
+`.github/workflows/release.yml` tests and builds Glide and puts it, with its checksum, in a
+draft release on GitHub. Nothing is public until that draft is published by hand.
 
 ## Design
 

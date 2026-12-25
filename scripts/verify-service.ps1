@@ -1,24 +1,19 @@
-# Proves the Rust index service on this machine's real volumes:
+# Proves the index service on this machine's real volumes:
 #
-#   1. The records of each volume are saved once, and the C# and the Rust
-#      builder must make the same file of them, byte for byte.
-#   2. The Rust program then reads the volume itself, and may differ only by
-#      the files that changed in the meantime.
-#   3. The service loop runs on the volume that holds this repository.
+#   1. The program reads every volume and writes its index, which must open.
+#   2. The service loop runs on the volume that holds this repository.
 #
 # Reading a volume needs administrator rights, so Windows asks for them once.
 # The installed service, its index and its settings are not touched. The
 # results name the user's files, so they stay in a temporary folder that is
 # removed at the end.
 param(
-    [string[]]$Volumes = @((Get-Volume | Where-Object { $_.DriveType -eq "Fixed" -and $_.FileSystemType -eq "NTFS" -and $_.DriveLetter }).DriveLetter),
     [string]$Work,
     [string]$LiveTests
 )
 
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path "$PSScriptRoot\..").Path
-$parity = "$root\tests\Glide.Parity\bin\Release\net10.0\Glide.Parity.exe"
 $release = "$root\rust\target\x86_64-pc-windows-msvc\release"
 
 function Test-Elevated {
@@ -47,27 +42,12 @@ function Invoke-Measured([string]$Name, [string]$Program, [string[]]$Arguments) 
     if ($process.ExitCode -ne 0) { throw "$Name failed: $($errors.Result.Trim())" }
 }
 
-function Test-Volume([string]$Letter) {
-    $records = "$Work\$Letter.records"
-    $quiet = "$env:ProgramData\Glide"
-
-    Write-Output "${Letter}:"
-    Invoke-Measured "records" $parity @("capture", $Letter, $records)
-    Invoke-Measured "C#" $parity @("build", $records, "${Letter}:\", $quiet, "$Work\csharp.gidx")
-    Invoke-Measured "Rust" "$release\examples\build.exe" @($records, "${Letter}:\", $quiet, "$Work\rust.gidx")
-
-    if ((Get-FileHash "$Work\csharp.gidx").Hash -ne (Get-FileHash "$Work\rust.gidx").Hash) {
-        throw "The two indexes of ${Letter}: differ."
-    }
-
-    Write-Output "  the two files are the same, byte for byte"
-    Remove-Item $records
-    Invoke-Measured "live" $parity @("diff", "$Work\rust.gidx", "$Work\live\index-$($Letter.ToLowerInvariant()).gidx")
-}
-
 function Invoke-Checks {
-    Invoke-Measured "Rust, reading the volumes itself" "$release\glide-rs.exe" @("--service-build", "$Work\live")
-    foreach ($letter in $Volumes) { Test-Volume $letter }
+    Invoke-Measured "build" "$release\glide-rs.exe" @("--service-build", "$Work\live")
+
+    $indexes = @(Get-ChildItem "$Work\live\index-*.gidx")
+    if (-not $indexes) { throw "No index was written." }
+    foreach ($index in $indexes) { Invoke-Measured $index.BaseName "$release\glide-rs.exe" @("--index-info", $index.FullName) }
 
     Write-Output "Live tests:"
     $ErrorActionPreference = "Continue" # what a program says on stderr is no error yet
@@ -86,15 +66,10 @@ if ($Work) {
     }
 }
 
-dotnet build "$root\tests\Glide.Parity\Glide.Parity.csproj" -c Release -v quiet --nologo
-if ($LASTEXITCODE -ne 0) { throw "The C# side did not build." }
-
 Push-Location "$root\rust"
 try {
     cargo build --quiet --release --bin glide-rs
-    if ($LASTEXITCODE -ne 0) { throw "The Rust side did not build." }
-    cargo build --quiet --release -p glide-core --example build
-    if ($LASTEXITCODE -ne 0) { throw "The Rust side did not build." }
+    if ($LASTEXITCODE -ne 0) { throw "Glide did not build." }
     $built = cargo test --quiet -p glide-service --test live --no-run --message-format json | ForEach-Object { ConvertFrom-Json $_ }
     if ($LASTEXITCODE -ne 0) { throw "The live tests did not build." }
     $LiveTests = ($built | Where-Object { $_.executable -and $_.target.name -eq "live" }).executable
@@ -104,7 +79,7 @@ $Work = Join-Path ([IO.Path]::GetTempPath()) ("glide-verify-" + [guid]::NewGuid(
 New-Item -ItemType Directory $Work | Out-Null
 
 try {
-    $arguments = "-NoProfile -ExecutionPolicy Bypass -Command `"& '$PSCommandPath' -Volumes $($Volumes -join ',') -Work '$Work' -LiveTests '$LiveTests'; exit `$LASTEXITCODE`""
+    $arguments = "-NoProfile -ExecutionPolicy Bypass -Command `"& '$PSCommandPath' -Work '$Work' -LiveTests '$LiveTests'; exit `$LASTEXITCODE`""
     $options = @{ FilePath = "powershell.exe"; ArgumentList = $arguments; Wait = $true; PassThru = $true; WindowStyle = "Hidden" }
     if (-not (Test-Elevated)) { $options.Verb = "RunAs" }
     $process = Start-Process @options

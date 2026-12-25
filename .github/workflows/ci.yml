@@ -6,29 +6,6 @@ on:
   pull_request:
 
 jobs:
-  build:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - run: dotnet build Glide.sln -c Release
-      - run: dotnet test Glide.sln -c Release --no-build
-      # The cases the Rust engine is tested with must be what this engine answers.
-      - run: dotnet run --project tests\Glide.Parity -c Release --no-build -- generate .
-      - run: git diff --exit-code -- rust
-
-  memory:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - run: dotnet publish src\Glide.App\Glide.App.csproj -c Release -r win-x64 -o artifacts\publish
-      - run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\measure-memory.ps1 -Exe artifacts\publish\glide.exe -Seconds 3 -BudgetMB 50
-
   rust:
     runs-on: windows-latest
     defaults:
@@ -50,9 +27,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
       - run: rustup update stable --no-self-update
       - run: rustup default stable-x86_64-pc-windows-msvc
       # Every volume of a PC has a change journal; those of a runner may not.
@@ -64,12 +38,12 @@ jobs:
             if ($LASTEXITCODE -ne 0) { fsutil usn createjournal m=33554432 a=8388608 "$($volume.DriveLetter):" }
           }
           exit 0
-      - name: Both builders over the same volumes, and the loop on one of them
+      - name: An index of every volume, and the loop on one of them
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-service.ps1
-      - run: dotnet publish src\Glide.App\Glide.App.csproj -c Release -r win-x64 -o artifacts\publish
-      - name: The Rust service, taking over from the C# one
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\service-smoke.ps1 -Exe rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe -From artifacts\publish\glide.exe
-      - name: The C# service, taking over from the Rust one
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\service-smoke.ps1 -Exe artifacts\publish\glide.exe -From rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe
-      - name: Both programs side by side, as a release has them
+      - name: The service, taking over from one that is installed elsewhere
+        run: |
+          New-Item -ItemType Directory artifacts\old | Out-Null
+          Copy-Item rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe artifacts\old\glide.exe
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\service-smoke.ps1 -Exe rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe -From artifacts\old\glide.exe
+      - name: The program as a release has it
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package-release.ps1

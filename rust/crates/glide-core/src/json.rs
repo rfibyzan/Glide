@@ -1,5 +1,5 @@
-//! JSON files as the C# launcher writes them, byte for byte: either one can
-//! save a file without the other's version of it looking changed.
+//! JSON files as the C# launcher wrote them, byte for byte, so that a file from
+//! that time does not look changed when it is saved again.
 
 use std::io::{self, Write};
 use std::path::Path;

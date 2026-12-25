@@ -19,8 +19,8 @@ macro_rules! pictures {
     ($($size:literal),*) => {
         [$((
             $size,
-            include_bytes!(concat!("../../../../src/Glide.App/Ui/Tray/tray-on-light-", $size, ".png")),
-            include_bytes!(concat!("../../../../src/Glide.App/Ui/Tray/tray-on-dark-", $size, ".png")),
+            include_bytes!(concat!("../tray/tray-on-light-", $size, ".png")),
+            include_bytes!(concat!("../tray/tray-on-dark-", $size, ".png")),
         )),*]
     };
 }
