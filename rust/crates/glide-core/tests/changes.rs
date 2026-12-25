@@ -1,5 +1,5 @@
-//! Recording changes and saving them: what the replay of the C# service in
-//! `service_parity.rs` does not reach.
+//! Recording changes and saving them: what the replay in `service_parity.rs`
+//! does not reach.
 
 use std::fs::OpenOptions;
 use std::os::windows::fs::OpenOptionsExt;
@@ -66,7 +66,7 @@ fn no_changes_mean_no_file() {
     assert!(!file.0.exists());
 }
 
-// The C# launcher opens the file so that nobody may replace it meanwhile.
+// A program may open the file so that nobody can replace it meanwhile.
 #[test]
 fn a_file_that_cannot_be_replaced_now_is_saved_later() {
     let file = File::new("held");

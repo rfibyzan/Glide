@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::{env, fs, io};
 
-const ICON: &str = "../../../src/Glide.App/glide.ico";
+const ICON: &str = "glide.ico";
 
 const RT_ICON: u16 = 3;
 const RT_GROUP_ICON: u16 = 14;

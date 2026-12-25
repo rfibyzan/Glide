@@ -1,7 +1,6 @@
 //! Everything Glide works out without a window or a service: the index files,
-//! the search over them, and the launcher's logic and settings. A port of
-//! `Glide.Core` that must give the same answers; `tests/Glide.Parity` holds it
-//! to that.
+//! the search over them, and the launcher's logic and settings. It began as a
+//! port of a version in C#, whose recorded answers it is still tested with.
 
 pub mod access;
 pub mod browse;

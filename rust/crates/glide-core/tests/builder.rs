@@ -1,5 +1,5 @@
 //! What an index build does when something goes wrong, and with names no test
-//! volume has. `service_parity.rs` holds what it writes to the C# service.
+//! volume has. `service_parity.rs` compares what it writes with recorded files.
 
 use std::io::{self, Read};
 use std::path::PathBuf;

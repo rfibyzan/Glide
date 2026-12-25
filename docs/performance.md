@@ -1,5 +1,8 @@
 # Performance
 
+The C# version was removed on 2026-12-25, after the measurements below. Its last state is commit
+`c865c3a`; scripts named here that are gone, such as `compare-engines.ps1`, are there too.
+
 ## The Rust search engine against the C# one
 
 Both engines over the same copy of the real C: and D: indexes (1.9 million paths,

@@ -72,9 +72,8 @@ pub(crate) struct Start {
     pub(crate) show_settings: bool,
 }
 
-/// Runs until the user exits. Returns at once when a launcher already runs, of
-/// this version or the one in C#: they share a mutex, a window class and the
-/// messages.
+/// Runs until the user exits. Returns at once when a launcher already runs, an
+/// old one in C# too: they share a mutex, a window class and the messages.
 pub fn run(args: &[String]) -> Result<()> {
     let has = |name: &str| args.iter().any(|arg| arg == name);
     let value = |name: &str| {

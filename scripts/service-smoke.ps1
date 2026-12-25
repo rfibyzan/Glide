@@ -25,7 +25,7 @@ function Wait-For([string]$What, [int]$Seconds, [scriptblock]$Condition) {
 }
 
 function Test-Found([string]$Name) {
-    # Redirected through a pipe, because glide.exe has no console of its own.
+    # Redirected through a pipe, because Glide has no console of its own.
     return [bool]((& $Exe --search $Name | Out-String) -match [regex]::Escape($Name))
 }
 

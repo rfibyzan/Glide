@@ -1,5 +1,5 @@
-//! Replays the journal records `tests/Glide.Parity` recorded from the C# index
-//! service: the same records must make the same index and the same delta.
+//! Replays the journal records in `rust/parity`: the same records must make the
+//! same index and the same delta. See the README there.
 
 use std::collections::HashSet;
 use std::io;

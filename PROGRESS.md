@@ -16,10 +16,26 @@ WPF UI process.
 
 ---
 
+## One version, in Rust
+
+Design: `docs/superpowers/specs/2026-12-25-rust-only-design.md`. Since 2026-12-25 there is no C#
+version any more: the Rust one is faster or as fast and needs less memory, and nothing was in C#
+only. The last commit with both is `c865c3a`.
+
+- What the C# version answered stays in `rust/parity` as test data, and the Rust tests replay it.
+  A change of a rule changes its cases by hand.
+- `scripts\verify-service.ps1` has the service read the real volumes and runs its live tests;
+  `scripts\service-smoke.ps1` installs it, crashes it and removes it again, on CI only.
+- The program did not change with this: same size, and the same 211 tests pass.
+
+The notes below were written while there were two versions, and the numbered sections at the end
+describe the C# version up to v0.5.0. File names in them that begin with `src/` or `tests/` are
+those of that time.
+
 ## Moving to Rust
 
-Design: `docs/superpowers/specs/2026-12-23-rust-port-design.md`. The C# version stays,
-and both share the index and the settings.
+Design: `docs/superpowers/specs/2026-12-23-rust-port-design.md`. The plan then was to keep both
+versions, sharing the index and the settings.
 
 | Stage | State |
 |---|---|

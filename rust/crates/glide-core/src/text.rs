@@ -1,4 +1,4 @@
-//! Text the way the C# engine sees it: UTF-16 units, and .NET's letter classes
+//! Text the way file names are matched: UTF-16 units, and .NET's letter classes
 //! and case mappings.
 
 use std::cmp::Ordering;

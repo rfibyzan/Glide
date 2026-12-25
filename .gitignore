@@ -1,14 +1,6 @@
 ## Build output
-bin/
-obj/
 artifacts/
-publish/
-
-## Test and coverage
-TestResults/
-*.trx
-coverage.*
-*.coverage
+rust/target/
 
 ## Visual Studio and Rider
 .vs/
@@ -19,6 +11,3 @@ coverage.*
 ## Local scratch
 *.log
 scratch/
-
-## Rust
-rust/target/

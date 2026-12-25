@@ -1,8 +1,7 @@
 param(
-    [string]$Exe = "artifacts\publish\glide.exe",
-    [string]$AppArgs = "",
+    [string]$Exe = "rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe",
+    [Parameter(Mandatory)][string]$AppArgs,
     [int]$BudgetMB = 50,
-    [int]$Seconds = 5,
     [int]$SampleMs = 200,
     [int]$Duration = 0,
     # Wait for a window of this class before measuring, and fail without one: a
@@ -13,11 +12,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 if (-not (Test-Path $Exe)) {
-    Write-Error "Executable not found: $Exe. Publish first: dotnet publish src\Glide.App -c Release -r win-x64 -o artifacts\publish"
-}
-
-if ([string]::IsNullOrWhiteSpace($AppArgs)) {
-    $AppArgs = "--idle $Seconds"
+    Write-Error "Executable not found: $Exe. Build it first: cargo build --release, in rust"
 }
 
 $process = Start-Process -FilePath $Exe -ArgumentList $AppArgs -PassThru
