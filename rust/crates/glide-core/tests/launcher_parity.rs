@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 
 use glide_core::editor::LineEditor;
 use glide_core::motion::{self, Refusal, Swap};
+use glide_core::palette::{Palette, Touch, mix};
 use glide_core::path_list::PathList;
 use glide_core::placement::{self, Rect};
 use glide_core::priority::Priorities;
@@ -22,6 +23,7 @@ struct Cases {
     commands: Vec<CommandCase>,
     shortcuts: Vec<ShortcutCase>,
     accents: Vec<AccentCase>,
+    palettes: Vec<PaletteCase>,
     mixes: Vec<MixCase>,
     placements: Vec<PlacementCase>,
     editor: Vec<Vec<Edit>>,
@@ -71,6 +73,14 @@ struct AccentCase {
     label: String,
     dark: u32,
     light: u32,
+}
+
+#[derive(Deserialize)]
+struct PaletteCase {
+    dark: bool,
+    colors: Vec<u32>,
+    /// Each of them under the pointer and pressed.
+    touched: Vec<[u32; 2]>,
 }
 
 #[derive(Deserialize)]
@@ -252,7 +262,7 @@ fn shortcuts_are_read_and_named_the_same() {
 }
 
 #[test]
-fn accents_and_their_mixes_are_the_same() {
+fn accents_are_the_same() {
     let names = ["teal", "BLUE", "violet", "rose", "orange", "green", "amber", "graphite", "pink", ""];
     assert_eq!(names.len(), CASES.accents.len());
 
@@ -261,9 +271,33 @@ fn accents_and_their_mixes_are_the_same() {
         assert_eq!((found.name, found.label), (&*case.name, &*case.label));
         assert_eq!((found.dark, found.light), (case.dark, case.light));
     }
+}
+
+#[test]
+fn the_colors_are_the_same() {
+    assert_eq!(CASES.palettes.len(), 2);
+
+    for case in &CASES.palettes {
+        let colors = Palette::new(case.dark);
+        let Palette { background, foot, page, side, card, card_line, button, field, key, tab, track, .. } =
+            colors;
+        let Palette {
+            line, selection, side_selection, lit, border, edge, ink, on_ink, dim, placeholder, ..
+        } = colors;
+        let first = [background, foot, page, side, card, card_line, button, field, key, tab, track];
+        let last = [line, selection, side_selection, lit, border, edge, ink, on_ink, dim, placeholder];
+        assert_eq!([&first[..], &last[..]].concat(), case.colors);
+
+        for (&color, &[hovered, pressed]) in case.colors.iter().zip(&case.touched) {
+            assert_eq!(color, color % 0x100 * 0x010101);
+            assert_eq!(colors.shaded(color, Touch::None), color);
+            assert_eq!(colors.shaded(color, Touch::Hovered), hovered);
+            assert_eq!(colors.shaded(color, Touch::Pressed), pressed);
+        }
+    }
 
     for case in &CASES.mixes {
-        assert_eq!(accent::mix(case.over, case.under, case.amount), case.mixed);
+        assert_eq!(mix(case.over, case.under, case.amount), case.mixed);
     }
 }
 

@@ -95,6 +95,7 @@ internal static class LauncherCases
             Section(text, "commands", CommandQueries, query => new { query, titles = CommandCatalog.Match(query, Commands()).Select(command => command.Title) });
             Section(text, "shortcuts", Specs, Shortcut);
             Section(text, "accents", new[] { "teal", "BLUE", "violet", "rose", "orange", "green", "amber", "graphite", "pink", "" }, name => AccentPresets.Find(name));
+            Section(text, "palettes", new[] { false, true }, dark => new { dark, colors = Palette.Of(dark).All, touched = Palette.Of(dark).All.Select(color => new[] { Palette.Of(dark).Shaded(color, Touch.Hovered), Palette.Of(dark).Shaded(color, Touch.Pressed) }) });
             Section(text, "mixes", Enumerable.Range(0, 60), _ => Mix(random));
             Section(text, "placements", Enumerable.Range(0, 150), i => Placement(random, i));
             Section(text, "editor", Enumerable.Range(0, 60), _ => Edits(random));
@@ -157,7 +158,7 @@ internal static class LauncherCases
         int over = random.Next(0x1000000);
         int under = random.Next(0x1000000);
         double amount = random.Next(0, 21) / 20.0;
-        return new { over, under, amount, mixed = AccentPresets.Mix(over, under, amount) };
+        return new { over, under, amount, mixed = Palette.Mix(over, under, amount) };
     }
 
     private static object Placement(Random random, int i)

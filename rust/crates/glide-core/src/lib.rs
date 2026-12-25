@@ -18,6 +18,7 @@ mod json;
 pub mod list;
 pub mod matcher;
 pub mod motion;
+pub mod palette;
 pub mod path_list;
 pub mod placement;
 pub mod priority;
