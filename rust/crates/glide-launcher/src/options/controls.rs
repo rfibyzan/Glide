@@ -1,5 +1,6 @@
 //! What a page is made of. Each control draws itself and answers a click.
 
+use glide_core::motion::Tick;
 use glide_core::palette::{Touch, mix};
 use glide_core::placement::Rect;
 use glide_core::settings::Theme as Choice;
@@ -95,6 +96,13 @@ pub(super) struct Table {
 }
 
 impl Control {
+    /// Whether any of it is drawn in this part of the window. The label of a
+    /// text box is beside its area.
+    pub(super) fn is_drawn_in(&self, part: Rect) -> bool {
+        let is_label = matches!(self.kind, Kind::TextBox { label_area, .. } if label_area.overlaps(part));
+        is_label || self.area.overlaps(part)
+    }
+
     /// Whether the pointer does anything here.
     pub(super) fn is_live(&self) -> bool {
         match self.kind {
@@ -149,18 +157,25 @@ impl Painter<'_> {
                 }
             }
             Kind::Check(text, switch) => {
-                let is_on = *switch(self.draft);
-                let mark = self.mark(area, it.scale(4), is_on, touch);
+                let tick = it.tick(number, *switch(self.draft));
+                let mark = self.mark(area, it.scale(4), tick.fill, touch);
 
-                if is_on {
-                    canvas.sign(&fonts.check, glyph::CHECK, mark, colors.on_ink);
+                // A check mark goes from left to right, so it looks as if it were
+                // drawn when more and more of it is let through.
+                if tick.mark > 0.0 {
+                    let place = mark.inset(it.scale(3));
+                    let drawn = (f64::from(place.width()) * tick.mark).round_ties_even() as i32;
+                    let right = if tick.mark < 1.0 { place.left + drawn } else { mark.right };
+                    canvas.clipped(Rect { right, ..mark }, || {
+                        canvas.sign(&fonts.check, glyph::CHECK, mark, colors.on_ink);
+                    });
                 }
 
                 self.mark_text(text, area, mark);
             }
             Kind::Theme(text, choice) => {
                 let is_on = self.draft.settings.theme == *choice;
-                let mark = self.mark(area, it.scale(18) / 2, is_on, touch);
+                let mark = self.mark(area, it.scale(18) / 2, Tick::at_rest(is_on).fill, touch);
 
                 if is_on {
                     let dot = it.scale(6);
@@ -230,8 +245,9 @@ impl Painter<'_> {
                 self.text(&fonts.body, label, *label_area, Fit::Left, colors.ink);
 
                 // The caret alone is easy to miss, so the frame says which box
-                // has the keyboard.
-                if it.focused_box.get() == *window {
+                // has the keyboard. The line that comes from another control turns
+                // into it.
+                if it.focused_box.get() == *window && !it.line_is_on_its_way() {
                     self.framed(area, it.scale(6), it.scale(2), colors.ink, colors.field);
                 } else {
                     self.boxed(area, Touch::None);
@@ -287,18 +303,21 @@ impl Painter<'_> {
         self.framed(area, it.scale(5), it.scale(1), line, colors.shaded(ground, touch));
     }
 
-    /// Draws the box or the circle at the start of a row, and returns where it
-    /// is.
-    fn mark(&self, area: Rect, radius: i32, is_on: bool, touch: Touch) -> Rect {
+    /// Draws the box or the circle at the start of a row, filled as far as it
+    /// is, and returns where it is.
+    fn mark(&self, area: Rect, radius: i32, fill: f64, touch: Touch) -> Rect {
         let colors = &self.theme.palette;
         let size = self.it.scale(18);
         let mark = Rect::at(area.left, area.top + (area.height() - size) / 2, size, size);
 
-        if is_on {
-            self.canvas.rounded(mark, radius, &Brush::new(colors.shaded(colors.ink, touch)));
-        } else {
+        let full = colors.shaded(colors.ink, touch);
+
+        if fill < 1.0 {
             let outline = if touch == Touch::None { colors.placeholder } else { colors.ink };
-            self.framed(mark, radius, self.it.scale(1), outline, colors.shaded(colors.field, touch));
+            let inside = colors.shaded(colors.field, touch);
+            self.framed(mark, radius, self.it.scale(1), mix(full, outline, fill), mix(full, inside, fill));
+        } else {
+            self.canvas.rounded(mark, radius, &Brush::new(full));
         }
 
         mark
@@ -477,6 +496,7 @@ impl Options {
                 let mut draft = self.draft.borrow_mut();
                 let is_on = switch(&mut draft);
                 *is_on = !*is_on;
+                self.slide_tick(number, *is_on);
             }
             Kind::Theme(_, theme) => {
                 self.draft.borrow_mut().settings.theme = *theme;

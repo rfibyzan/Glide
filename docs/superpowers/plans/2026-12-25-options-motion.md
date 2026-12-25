@@ -39,8 +39,8 @@
 
 **Files:** `rust/crates/glide-launcher/src/options/{moves,controls,keyboard,mod}.rs`
 
-- [ ] Tests in `moves.rs`: the line slides with Tab and turns from where it is; it is simply there on the first key, after a click and on another page; a text box gets its frame when the line arrives; a box fills and turns back; only what moves is painted; nothing moves without animation effects.
-- [ ] Run them: they fail. Write it. Run again: they pass. Commit.
+- [x] Tests in `moves.rs`: the line slides with Tab and turns from where it is; it is simply there on the first key, after a click and on another page; a text box gets its frame when the line arrives; a box fills and turns back; only what moves is painted; nothing moves without animation effects.
+- [x] Run them: they fail. Write it. Run again: they pass. Commit.
 
 ### Task 3: The C# window
 
