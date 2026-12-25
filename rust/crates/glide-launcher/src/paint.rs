@@ -1,5 +1,7 @@
 //! Draws the window: the search line, the rows, and the strip with the keys.
 
+use std::cell::RefCell;
+
 use glide_core::motion::Swap;
 use glide_core::palette::mix;
 use glide_core::placement::Rect;
@@ -8,6 +10,7 @@ use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, HDC, PAINTSTRUCT};
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 
 use crate::gdi::{Canvas, Fit, Font, from_win, units};
+use crate::glass::Placed;
 use crate::launcher::Launcher;
 use crate::rows::{Kind, Row};
 use crate::theme::{Fonts, Theme, glyph};
@@ -82,6 +85,8 @@ struct Painter<'a> {
     part: Rect,
     /// Which row says that it was copied, and how.
     copied: Option<(usize, Swap)>,
+    /// Where the icons go that glass draws itself.
+    placed: Option<&'a RefCell<Vec<Placed>>>,
 }
 
 impl Launcher {
@@ -115,10 +120,22 @@ impl Launcher {
     fn draw_part(&self, target: HDC, part: Rect, icons: &[HICON]) {
         let (theme, fonts, copied) = (self.theme(), self.fonts(), self.copied());
         let (width, height) = self.size();
-        self.picture.borrow_mut().paint(target, (width, height), part, |canvas, part| {
-            Painter { it: self, theme: &theme, fonts: &fonts, canvas, width, height, part, copied }
-                .draw(icons);
-        });
+        let mut picture = self.picture.borrow_mut();
+        let mut draw = |placed: Option<&RefCell<Vec<Placed>>>| {
+            picture.draw(target, (width, height), part, |canvas, part| {
+                let (it, theme, fonts) = (self, &*theme, &*fonts);
+                Painter { it, theme, fonts, canvas, width, height, part, copied, placed }.draw(icons);
+            })
+        };
+
+        if let Some(glass) = &mut *self.glass.borrow_mut() {
+            let placed = RefCell::default();
+            let part = draw(Some(&placed));
+            glass.show(target, &picture, part, &placed.into_inner());
+        } else {
+            draw(None);
+            picture.copy(target, (0, 0), Rect::at(0, 0, width, height));
+        }
     }
 }
 
@@ -461,8 +478,13 @@ impl Painter<'_> {
     fn icon(&self, icon: HICON, top: i32) {
         let place = self.tile(top);
 
-        if !icon.is_invalid() {
-            self.canvas.icon(icon, place.left, place.top, place.width());
+        if icon.is_invalid() {
+            return;
+        }
+
+        match self.placed {
+            Some(placed) => placed.borrow_mut().push(Placed(icon, place)),
+            None => self.canvas.icon(icon, place.left, place.top, place.width()),
         }
     }
 
@@ -608,7 +630,8 @@ mod tests {
 
     use super::*;
     use crate::copied::tests::wait;
-    use crate::gdi::tests::{IS_GREY, is_grey, pixels, texts};
+    use crate::gdi::tests::{IS_GREY, clear_pixels, is_grey, pixels, texts};
+    use crate::glass::Glass;
     use crate::launcher::tests::{asked, launcher, window};
     use crate::layout::Mode;
     use crate::theme::MAY_MOVE;
@@ -710,6 +733,67 @@ mod tests {
         }
     }
 
+    /// While the shell gets ready in another test, it has no icons.
+    fn wait_for_icons(it: &Launcher) {
+        let has_icons = || it.icons_on_screen().iter().all(|icon| !icon.is_invalid());
+        assert!((0..100).any(|_| has_icons() || {
+            it.icons.clear();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            false
+        }));
+    }
+
+    /// Whatever is painted anew, a sheet of glass with its own color behind it
+    /// is the solid window.
+    #[test]
+    fn glass_over_its_own_color_is_the_solid_window() {
+        MAY_MOVE.set(Some(false));
+        let steps: [&dyn Fn(&Launcher); 6] = [
+            &|it| it.select_by(1),
+            &|it| it.say_copied(),
+            &|it| it.on_mouse_move(0, (it.size().0 - it.scale(20), 5)),
+            &|it| it.select_by(3),
+            &|it| it.scroll_by(2),
+            &|it| it.select_by(-1),
+        ];
+
+        for (theme, is_bar, dpi) in [
+            (Choice::Dark, false, 96),
+            (Choice::Light, false, 144),
+            (Choice::Dark, true, 144),
+            (Choice::Light, true, 96),
+        ] {
+            let it = placed(Settings { theme, ..Settings::default() }, is_bar, dpi);
+            let (width, height) = it.size();
+            wait_for_icons(&it);
+            it.glass.replace(Some(Glass::new(&it.theme().palette)));
+            let glass = clear_pixels(width, height, |dc| {
+                let all = Rect::at(0, 0, width, height);
+                it.draw_part(dc, all, &it.icons_on_screen());
+
+                for step in steps {
+                    for part in asked(|| step(&it)) {
+                        it.draw_part(dc, part.unwrap_or(all), &it.icons_on_screen());
+                    }
+                }
+            });
+
+            it.glass.take();
+            let surface = it.theme().palette.background & 0xFF;
+            let behind = |pixel: u32| (surface * (255 - (pixel >> 24)) + 127) / 255;
+            let far = |pixel: u32, solid: u32| {
+                let part = |color: u32, shift: u32| color >> shift & 0xFF;
+                let far = |shift| (part(pixel, shift) + behind(pixel)).abs_diff(part(solid, shift));
+                far(0).max(far(8)).max(far(16))
+            };
+            let solid = picture_of_all(&it);
+            let farthest = glass.iter().zip(&solid).map(|(&pixel, &solid)| far(pixel, solid)).max();
+            assert!(farthest <= Some(2), "{theme:?}, in a bar: {is_bar}, at {dpi}: {farthest:?}");
+            let clear = glass.iter().filter(|&&pixel| pixel >> 24 < 200).count();
+            assert!(clear > glass.len() / 2, "{clear} of {}", glass.len());
+        }
+    }
+
     /// Bold letters are wider, so a name may only fit without them.
     #[test]
     fn a_name_stays_in_its_place() {
@@ -748,13 +832,7 @@ mod tests {
                 assert!(pixels.iter().max() > Some(&0x808080) && pixels.iter().min() < Some(&0x808080));
             };
 
-            // While the shell gets ready in another test, it has no icons.
-            let has_icons = || it.icons_on_screen().iter().all(|icon| !icon.is_invalid());
-            assert!((0..100).any(|_| has_icons() || {
-                it.icons.clear();
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                false
-            }));
+            wait_for_icons(&it);
             check("folders", true);
             it.rows.replace([].into());
             check("nothing", false);

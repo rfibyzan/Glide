@@ -175,6 +175,24 @@ and 177 and 179 ms in the other: it depends on how many changes wait for the nex
 Measured once more after the signs were smoothed in grey: a step took 1.14 ms in C# and 1.10 ms in
 Rust, and the rest did not change either.
 
+### Solid and glass
+
+2026-12-25, index of two volumes, dark. Two runs in opposite order for
+all but the last two rows, which are two each on the real screen; the processor time was measured
+again after the last change.
+
+| | before | solid | glass |
+|---|---:|---:|---:|
+| Private memory, hidden after start | 4.0 MB | 4.0 MB | 4.0–4.2 MB |
+| Shortcut to window | 2.0–2.4 ms | 2.5–2.9 ms | 2.4–3.2 ms |
+| First letter to the list | 49.9–50.9 ms | 50.6–51.4 ms | 52.3–52.7 ms |
+| One step in the list, processor time | 1.01–1.02 ms | 1.03–1.06 ms | 1.20–1.22 ms |
+| Graphics card, all of DWM, still picture behind | | 0.5 % | 0.8 % |
+| The same, moving picture behind | | 1.8–1.9 % | 3.2–3.4 % |
+
+The last two are for a window that is open; a hidden one costs nothing there. The program grew from
+1,418,752 to 1,429,504 bytes.
+
 ### Before and after the movement in Options
 
 Both versions, commit `75a5fe0` against `c8cd792`, 2026-12-25, same machine, renamed copies on a

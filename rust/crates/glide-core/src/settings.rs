@@ -24,6 +24,8 @@ pub const MAX_WIDTH: i32 = 1600;
 pub struct Settings {
     pub hotkey: Hotkey,
     pub theme: Theme,
+    /// What is behind the search window and the bars shows through, blurred.
+    pub glass: bool,
     pub show_tray_icon: bool,
     pub hide_when_losing_focus: bool,
     pub max_results: i32,
@@ -319,6 +321,7 @@ impl Default for Settings {
         Self {
             hotkey: Hotkey::default(),
             theme: Theme::default(),
+            glass: true,
             show_tray_icon: true,
             hide_when_losing_focus: true,
             max_results: MOST_ROWS,
@@ -468,6 +471,13 @@ mod tests {
         assert!(settings.file_search.do_not_index_paths.is_empty());
         assert_eq!(settings.file_search.normal_priority_paths.len(), 3);
         assert_eq!(settings.file_search.rarely_used_paths, ["a"]);
+    }
+
+    #[test]
+    fn it_is_glass_unless_that_was_turned_off() {
+        let is_glass = |file: &str| Settings::parse(file).unwrap().glass;
+        assert!(is_glass("{}") && is_glass(r#"{ "glass": null }"#));
+        assert!(!is_glass(r#"{ "glass": false }"#));
     }
 
     /// Before the theme was black, white and grey, there was an accent color to

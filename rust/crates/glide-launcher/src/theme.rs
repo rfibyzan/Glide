@@ -68,7 +68,7 @@ pub(crate) fn may_move() -> bool {
     asked.is_ok() && is_on != 0
 }
 
-fn personal(name: PCWSTR) -> Option<u32> {
+pub(crate) fn personal(name: PCWSTR) -> Option<u32> {
     let mut value = 0u32;
     let mut size = 4;
 
@@ -213,7 +213,7 @@ impl Faces {
 
 /// The real build number; `GetVersionEx` tells programs without a manifest an
 /// older one.
-fn windows_build() -> u32 {
+pub(crate) fn windows_build() -> u32 {
     let mut version =
         OSVERSIONINFOW { dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32, ..Default::default() };
     // SAFETY: the structure says how big it is.

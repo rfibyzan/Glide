@@ -45,6 +45,7 @@ use crate::copied::Copied;
 use crate::dialog::{self, FileDialog, NameToRestore};
 use crate::explorer::{self, Selection};
 use crate::gdi::{self, Picture, to_win};
+use crate::glass::{self, Glass};
 use crate::hooks::{self, Watch};
 use crate::icons::Icons;
 use crate::input::Pointer;
@@ -90,6 +91,8 @@ pub(crate) struct Launcher {
 
     fonts: RefCell<Rc<Fonts>>,
     theme: RefCell<Rc<Theme>>,
+    /// Nothing while the window is solid.
+    pub(crate) glass: RefCell<Option<Glass>>,
     pub(crate) picture: RefCell<Picture>,
     pub(crate) icons: Icons,
 
@@ -160,6 +163,7 @@ pub(crate) fn run(start: Start) -> crate::Result<()> {
     LAUNCHER.with(|cell| {
         let launcher = cell.get_or_init(|| launcher);
         theme::style(window, &launcher.theme().palette);
+        launcher.apply_theme();
         launcher.register_hotkey(hotkey);
         launcher.apply_integration();
         launcher.icons.warm_up(launcher.history.borrow().items());
@@ -244,6 +248,7 @@ impl Launcher {
             taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
             fonts: RefCell::new(Rc::new(Fonts::new(dpi))),
             theme: RefCell::new(Rc::new(Theme::new(theme::palette(&settings)))),
+            glass: RefCell::default(),
             picture: RefCell::default(),
             icons: Icons::default(),
             settings_saved: Cell::new(saved_at(&settings_file)),
@@ -353,9 +358,15 @@ impl Launcher {
     }
 
     /// Nothing means that Windows is to do what it usually does.
-    fn handle(&self, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+    pub(crate) fn handle(&self, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         let key = wparam.0 as u16;
         let low = (wparam.0 & 0xFFFF) as u32;
+
+        if self.glass.borrow().is_some()
+            && let Some(answer) = glass::answer(self.window, message, lparam)
+        {
+            return Some(answer);
+        }
 
         match message {
             WM_PAINT => self.paint(),
@@ -560,14 +571,26 @@ impl Launcher {
 
     /// Makes new brushes, but only when a color changed: Windows also sends
     /// word of settings that have nothing to do with colors.
-    fn apply_theme(&self) {
-        let palette = theme::palette(&self.settings());
+    pub(crate) fn apply_theme(&self) {
+        let settings = self.settings();
+        let is_glass = settings.glass && glass::is_possible();
+        let palette = theme::palette(&settings);
+        let palette = if is_glass { palette.on_glass() } else { palette };
+        let was_glass = self.glass.borrow().is_some();
 
-        if palette != self.theme().palette {
-            theme::style(self.window, &palette);
-            self.theme.replace(Rc::new(Theme::new(palette)));
-            self.redraw();
+        if palette == self.theme().palette && is_glass == was_glass {
+            return;
         }
+
+        self.glass.replace(is_glass.then(|| Glass::new(&palette)));
+
+        if is_glass != was_glass {
+            glass::dress(self.window, is_glass);
+        }
+
+        theme::style(self.window, &palette);
+        self.theme.replace(Rc::new(Theme::new(palette)));
+        self.redraw();
     }
 
     /// Brings the tray icon, the hooks and Quick Switch in line with the

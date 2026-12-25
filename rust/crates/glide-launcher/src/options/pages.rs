@@ -10,7 +10,7 @@ use super::form::Form;
 use super::preview::{self, Preview, Side};
 use super::{Options, auto_start};
 use crate::layout::{Mode, work_area};
-use crate::{gdi, launcher, shell};
+use crate::{gdi, glass, launcher, shell};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Page {
@@ -326,12 +326,25 @@ fn general(form: &mut Form) {
     form.text("Arguments", Slot::AsTyped(|draft| Some(&mut draft.settings.open_folder_with.arguments)));
 }
 
+/// The switch for what Windows calls transparency.
+pub(super) const GLASS: &str = "Show a blur of what is behind the search window and the bars";
+
 fn appearance(form: &mut Form) {
     form.title("Appearance");
     form.section("Theme");
     form.theme("Use the Windows setting", Theme::System);
     form.theme("Light", Theme::Light);
     form.theme("Dark", Theme::Dark);
+    form.section("Glass");
+    form.check(GLASS, |draft| &mut draft.settings.glass);
+
+    if !glass::is_possible() {
+        form.note(
+            "Windows shows no glass now, so they stay solid. It takes Windows 11 22H2 or later, with \
+             Transparency effects on and no contrast theme.",
+        );
+    }
+
     form.note("The size and place of the search window and the bars are on the Window page.");
 }
 

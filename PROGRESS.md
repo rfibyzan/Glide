@@ -16,6 +16,24 @@ WPF UI process.
 
 ---
 
+## Glass
+
+Design: `docs/superpowers/specs/2026-12-25-glass-design.md`. Since 2026-12-25 what is behind the
+search window and the bars shows through them, blurred. It is on from the start; the switch is in
+Options, Appearance. Options itself stays solid.
+
+- `glass.rs` in `glide-launcher` has all of it. Windows only blurs behind an active window with a
+  frame, so the window has a hidden one and always says that it is active, also a bar that leaves
+  the keyboard to a dialog. Without that it is plain grey.
+- Icons go on after the rest was made clear, with their own alpha. Drawn like text, what is white in
+  them was as clear as the white window.
+- Tried on the screen in both themes over white, black, text and a photo: the window, a bar with
+  results and one at rest; hiding and showing it again; turning it off and on in `settings.json`
+  while Glide runs. Size, clicks and what a screen reader finds are the same as without glass, and
+  with the switch off no pixel of the search window differs from the version before.
+- Not tried: moving the window with the mouse, a bar under a real file dialog, a contrast theme, and
+  Windows 10, where the code never turns it on.
+
 ## One version, in Rust
 
 Design: `docs/superpowers/specs/2026-12-25-rust-only-design.md`. Since 2026-12-25 there is no C#
