@@ -31,6 +31,7 @@ less memory; the comparison is in [performance.md](performance.md).
 | v0.7.0 | Redesign (icon tiles, key footer, grouped Options); size and position of the launcher and both bars set on a picture in Options; drag or Alt+arrows to move the open window; shell icons warmed up at start | done, 9.7 MB p95 idle, 274 tests, GDI handles flat over a 150-cycle soak |
 | v0.8.0 | Rust in place of C#; a theme in black, white and grey; glass for the search window and the bars; Options without a mouse; names and roles for screen readers | done, 4.2 MB of private memory at rest, 218 tests |
 | v0.9.0 | The name Findr in place of Glide, and a new logo | done, as fast and as small as v0.8.0, 220 tests |
+| v0.9.1 | The window keeps responding while Windows takes its time over an icon | done, as fast and as small as v0.9.0, 223 tests |
 
 v0.6.0 was planned from a metadata-only analysis of the installed Listary 6
 (settings classes, enums, PE imports); see `docs/listary-analysis.md`.

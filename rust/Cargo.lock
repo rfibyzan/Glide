@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "findr"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "findr-core",
  "findr-launcher",
@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "findr-core"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "memchr",
  "serde",
@@ -24,7 +24,7 @@ dependencies = [
 
 [[package]]
 name = "findr-launcher"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "findr-core",
  "windows",
@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "findr-service"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "findr-core",
  "windows",

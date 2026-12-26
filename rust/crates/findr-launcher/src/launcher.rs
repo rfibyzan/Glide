@@ -66,6 +66,8 @@ pub(crate) const WM_ANSWER: u32 = WM_APP + 5;
 /// A letter was typed in the file list of the window in `lparam`.
 pub(crate) const WM_TYPED: u32 = WM_APP + 6;
 pub(crate) const WM_TRAY: u32 = WM_APP + 7;
+/// Icons that were not there for the last painting are.
+pub(crate) const WM_ICONS: u32 = WM_APP + 10;
 
 const MAIN_HOTKEY: i32 = 1;
 const QUICK_SWITCH_HOTKEY: i32 = 3;
@@ -250,7 +252,7 @@ impl Launcher {
             theme: RefCell::new(Rc::new(Theme::new(theme::palette(&settings)))),
             glass: RefCell::default(),
             picture: RefCell::default(),
-            icons: Icons::default(),
+            icons: Icons::new(window),
             settings_saved: Cell::new(saved_at(&settings_file)),
             settings_file,
             priorities: RefCell::new(Arc::new(Priorities::new(&settings.file_search))),
@@ -408,6 +410,8 @@ impl Launcher {
                 _ => {}
             },
             WM_ANSWER => self.on_answer(),
+            WM_ICONS if self.icons.take_in() => self.redraw(),
+            WM_ICONS => {}
             WM_SHOW => self.show(None, &[]),
             WM_SHOW_SETTINGS => self.show_settings(),
 
