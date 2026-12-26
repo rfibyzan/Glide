@@ -6,7 +6,7 @@ members = ["crates/findr-core", "crates/findr-launcher", "crates/findr", "crates
 version = "0.9.0"
 edition = "2024"
 rust-version = "1.99"
-repository = "https://github.com/rfibyzan/Glide"
+repository = "https://github.com/rfibyzan/Findr"
 publish = false
 
 [workspace.dependencies]

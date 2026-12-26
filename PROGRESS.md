@@ -5,7 +5,7 @@ Snapshot taken 2026-10-30, after v0.5.0.
 | | |
 |---|---|
 | Repository | `D:\Kodingan\GitHub\Glide` (moved here from `D:\Glide`) |
-| Remote | `https://github.com/rfibyzan/Glide.git`, branch `main` |
+| Remote | `https://github.com/rfibyzan/Findr.git`, branch `main` |
 | HEAD | `b95a321` plus the v0.5.0 working tree |
 | Tests | 122/122 passing (`dotnet test Glide.sln -c Release`) |
 | Build | .NET 10, NativeAOT, single 64-bit process, no WPF/WebView2 |
