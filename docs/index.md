@@ -1,6 +1,6 @@
 # The index
 
-One file per volume, written by the index service (`glide-rs.exe --service`), streamed by the launcher.
+One file per volume, written by the index service (`findr.exe --service`), streamed by the launcher.
 
 ## Why not scan folders
 
@@ -123,7 +123,7 @@ Now:
 2. `ChangeFilter` drops records whose parent is a quiet directory: the index
    folder itself, `%TEMP%` folders, browser profiles, `Windows\Prefetch`,
    `Windows\Logs` and similar caches (the list is in
-   `rust/crates/glide-core/src/index/quiet.rs`). Directories skipped by the build,
+   `rust/crates/findr-core/src/index/quiet.rs`). Directories skipped by the build,
    such as `$Recycle.Bin`, are quiet too, and a folder created inside a quiet
    folder inherits it. Quiet folders are still indexed; they are refreshed by
    the next rebuild something else triggers.

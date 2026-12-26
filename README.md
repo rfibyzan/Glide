@@ -1,221 +1,159 @@
-# Findr
+<p align="center"><img src="docs/images/logo.png" width="88" height="88" alt=""></p>
+<h1 align="center">Findr</h1>
+<p align="center">Find any file on your PC while you type. One shortcut, one small program for Windows.</p>
+<p align="center">
+  <a href="https://github.com/rfibyzan/Findr/releases/latest"><b>Download</b></a> ·
+  <a href="#getting-it">Install</a> ·
+  <a href="#keys">Keys</a> ·
+  <a href="#what-it-costs">What it costs</a> ·
+  <a href="#known-limits">Known limits</a>
+</p>
 
-A Windows launcher: instant file search, a whole-drive index, actions on results,
-calculator and bookmarks, and quick switch inside file dialogs.
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/themes.png">
+    <img src="docs/images/demo.webp" width="100%" alt="Findr over a desktop: “report” finds files while it is typed, “pic: lisbon” finds only pictures, “248*12” gives 2976, and “gh rust” offers a search on GitHub">
+  </picture>
+</p>
 
-Findr is a clean reimplementation focused on one measurable goal: stay far below
-the memory footprint of the launcher it replaces. On this machine Listary 6.3.5.94
-idles at 426 MB working set, 389 MB of it in the WPF UI process. Findr targets
-under 50 MB idle as a single native process, and needs about 4.
+Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>/</kbd>, type a few letters, press <kbd>Enter</kbd>. Findr
+looks through the names of all files on your drives, 1.9 million of them in about 45 ms on the laptop it was written on.
+It is one native program of 1.4 MB, written in Rust. It needs about 4 MB of memory while it waits, and it never goes
+online.
 
-Findr is written in Rust, and its program is `findr.exe` (1.4 MB). Up to v0.7.0 it was
-written in C#. The Rust version took over because it searches faster and needs less memory; the
-comparison is in `docs/performance.md`.
+> **State: 0.9, young.** It is in daily use, but on one PC with Windows 11, so expect rough edges on others.
 
-Up to v0.8.0 its name was Glide. Findr has folders and a service of its own and leaves those of
-Glide alone. To go on with the settings, history and bookmarks from then, copy the files in
-`%APPDATA%\Glide` to `%APPDATA%\Findr` before the first start. An index service of Glide goes away
-with `sc.exe stop GlideIndex` and `sc.exe delete GlideIndex`, both elevated.
+## What it does
 
-## Status
+**Search** does not need the whole name. `anrep 26` finds *Annual report 2026.docx*. Files whose name fits come before
+files where only the folder does, and a match at the start of a word counts more than one in the middle. `pic:`, `doc:`,
+`folder:` and others narrow it down to one kind.
 
-| Version | Scope | State |
-|---|---|---|
-| v0.1.0 | Search core: query parsing, fuzzy matching, ranking | done, 30 tests |
-| v0.1.1 | Native-AOT shell and memory gate | done, 8.3 MB p95 idle |
-| v0.2.0 | Snapshot store, latency and memory gates | done, 5.2 ms p95, 32.9 MB with 100k entries |
-| v0.3.0 | Window, global hotkey, folder scan | done, 38.5 MB with 100k entries shown, UI smoke green |
-| v0.4.0 | NTFS USN index for whole drives | done, 18.4 MB with a 100k index, 19 ms p50 at 1M |
-| v0.5.0 | Dark mode, configurable hotkey, actions, calculator, bookmarks, history | done, 19.5 MB with a 100k index, UI smoke 6/6 in both themes |
-| v0.6.0 | Listary parity: Options window, tray icon, Explorer and dialog bars, Quick Switch, filters, folder scope and browsing, web searches, commands; quiet service | done, 13.3 MB idle with a 100k index, 181 tests |
-| v0.7.0 | Redesign (icon tiles, key footer, grouped Options); size and position of the launcher and both bars set on a picture in Options; drag or Alt+arrows to move the open window; shell icons warmed up at start | done, 9.7 MB p95 idle, 274 tests, GDI handles flat over a 150-cycle soak |
-| v0.8.0 | Rust in place of C#; a theme in black, white and grey; glass for the search window and the bars; Options without a mouse; names and roles for screen readers | done, 4.2 MB of private memory at rest, 218 tests |
-| v0.9.0 | The name Findr in place of Glide, and a new logo | done, as fast and as small as v0.8.0, 220 tests |
+**What you find** can be opened, shown in its folder, opened in a terminal, bookmarked, or have its path copied.
+<kbd>F2</kbd> or a right click shows all of it. Bookmarks come first in later searches, and an empty search line offers
+what you opened last.
 
-v0.6.0 was planned from a metadata-only analysis of the installed Listary 6
-(settings classes, enums, PE imports); see `docs/listary-analysis.md`.
+**In Explorer**, type a letter in a file list and a small search bar opens in the corner of that window. A folder you pick
+there opens in the same window.
 
-One window, one hotkey, real search. Typing filters the loaded entries, arrow
-keys move the selection, Enter opens the result, Escape hides the window, and
-losing focus hides it too. `--scan` walks a folder in the background so the
-window is usable while indexing.
+**In Open and Save dialogs**, a search bar waits below the dialog. Pick a file and the dialog has it, pick a folder and
+the dialog goes there. <kbd>Ctrl</kbd>+<kbd>G</kbd> jumps to the folder that is open in Explorer, and a file name you had
+already typed is put back.
 
-The v0.3 folder scan is a stopgap: every entry is a path string on the managed
-heap, which costs about 390 bytes per entry on real profile paths. The default
-cap is 75,000 entries (43.8 MB measured), and a 200,000 entry profile scan reaches
-88 MB, over the budget.
+**More than files.** `248*12` is worked out as you type, and <kbd>Enter</kbd> copies the result. `yt lo-fi`, `wiki tram`
+and `gh rust` search the web in your browser. `recycle`, `downloads` and `control panel` open those places. You can add web
+searches and commands of your own.
 
-v0.4.0 replaces that with an index file per volume. A small service reads each
-volume's USN journal without a UAC prompt, writes a compact index, and rebuilds
-it a few seconds after the journal moves. The launcher streams the file during a
-query: it decodes only the 50 rows that survive, so memory no longer grows with
-the number of indexed files. See `docs/index.md`.
+**Folders** open inside the search line: <kbd>Tab</kbd> on a folder, or a path such as `D:\Projects\`, lists what is in it.
+That is read from the disk itself, so it also works on USB sticks and network drives.
 
-### Keys
+![The same search in the dark and in the light theme, on glass that lets the colors behind it through](docs/images/themes.png)
 
-| Key | Action |
+**Black, white and grey** are the only colors of the two themes, so the icons of your files stand out. The search window is
+made of glass: what is behind it shows through, blurred by Windows itself. If you like it solid, that is one switch.
+
+**Options** hold everything, from the shortcut to the folders that should come first. Place and size of each window are set
+on a small picture of the screen. All of it works without a mouse, and screen readers get names, roles and states.
+
+![The Window page of Options, where the search window is placed by dragging it on a picture of the screen](docs/images/options.png)
+
+## Getting it
+
+Findr is for Windows 11 on x64.
+
+1. Download `findr.exe` from the [latest release](https://github.com/rfibyzan/Findr/releases/latest) and put it in a
+   folder where it can stay. It is one file; there is no installer.
+2. Start it and press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>/</kbd>. Another shortcut can be set in Options,
+   which you find in the menu of the tray icon or by typing `settings`.
+3. To search whole drives, run this once in that folder, in a terminal opened as administrator:
+
+   ```
+   .\findr.exe --service-install
+   ```
+
+   It installs a small service that keeps the list of files up to date. Without it, Findr searches your user folder only.
+
+The file is not signed, so Windows may warn about it the first time. `SHA256SUMS.txt` beside it has the checksum to compare
+with `Get-FileHash findr.exe`.
+
+To remove Findr, turn off *Start Findr when Windows starts* in Options and exit it from the tray icon. Then run
+`.\findr.exe --service-uninstall` as administrator, and delete the program and the folders `%APPDATA%\Findr`,
+`%LOCALAPPDATA%\Findr` and `%ProgramData%\Findr`.
+
+## What you can type
+
+| | |
 |---|---|
-| `Ctrl+G` inside an Open/Save dialog | Quick Switch: jump the dialog to the folder open in Explorer |
-| `Enter` | open the selected result; over a file dialog, send it to the dialog |
-| `Tab` | on a folder row, type that folder into the query to browse inside it |
-| `Ctrl+1` … `Ctrl+9` | open one of the first nine results; the numbers stay with those results when the list scrolls |
-| a letter or digit in an Explorer file list | open a compact search bar inside that Explorer window, bottom right; Enter on a folder opens it in the same window |
-| an Open/Save dialog opens | a search bar appears under it and stays while the dialog is open; click it for the folders open in Explorer and recent places, or type in the dialog's file list to search. Enter on a folder moves the dialog there, on a file picks it; Esc goes back to the dialog |
-| `Ctrl+Enter` | open its containing folder |
-| `Shift+Enter` or `Ctrl+C` | copy its full path; the end of the row says "Copied" for a moment |
-| `F2`, the context-menu key, or right click | actions menu: open, open folder, copy path, open in terminal, bookmark, properties |
-| `Up` / `Down` | move the selection |
-| `Escape` | hide the window |
-| `Ctrl+V` | paste a path into the query |
+| `report 2026` | every word fits the name or the path |
+| `doc: budget` | only one kind: `folder:`, `file:`, `doc:`, `pic:`, `audio:`, `video:`, `zip:`, `app:`, `code:` |
+| `invoice ext:pdf,docx` | only these endings |
+| `D:\Projects\ readme` | only below this folder |
+| `C:\Us` | what is in `C:\` and fits `Us` |
+| `(12+30)/4` | a sum |
+| `gg weather` | a web search: `gg`, `ddg`, `bing`, `yt`, `wiki`, `gh`, `maps` |
+| `settings`, `recycle`, `exit` | a command |
 
-All of the Options window works without a mouse:
+## Keys
 
-| Key in Options | Action |
+| | |
 |---|---|
-| `Tab` / `Shift+Tab` | next or previous control; a line around it shows where you are |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | next or previous page |
-| `Up` / `Down` on the pages | another page; `Enter`, `Space` or `Right` goes into it |
-| `Space` | press a button, switch a check box, open a choice, record a shortcut |
-| arrow keys | another theme, tab, choice or row; on the picture they move the window, with `Shift` they size it |
-| `Enter` | OK, except on a button, a choice or a shortcut, which it presses, and in a box of several lines, where it starts a new line |
-| `Escape` | stop recording a shortcut, otherwise Cancel |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>/</kbd> | open Findr |
+| <kbd>Enter</kbd> | open the chosen result, or hand it to the Open or Save dialog |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | open that result |
+| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | open the folder it is in |
+| <kbd>Shift</kbd>+<kbd>Enter</kbd> | copy its path |
+| <kbd>Tab</kbd> | look into the chosen folder |
+| <kbd>F2</kbd> | everything you can do with it |
+| <kbd>Alt</kbd>+arrows | move the window; with <kbd>Shift</kbd> in small steps |
+| <kbd>Ctrl</kbd>+<kbd>G</kbd> in an Open or Save dialog | go to the folder open in Explorer |
+| <kbd>Esc</kbd> | close |
 
-Screen readers such as Narrator and NVDA find the search line, the results and
-everything in Options with its name, role and state, and are told the first result
-while you type. There is nothing to turn on.
+The keys of the Options window are in [docs/settings.md](docs/settings.md#keys-in-options).
 
-### Query syntax
+## What it costs
 
-| Query | Result |
+Release build, Ryzen 7 4800H, Windows 11, 1.9 million files on two drives, December 2026:
+
+| | |
 |---|---|
-| `report 2024` | every term matches the name or the path (fuzzy) |
-| `doc: budget`, `pic:`, `folder: src` | filters: `folder`, `file`, `doc`, `pic`, `audio`, `video`, `zip`, `app`, `code` |
-| `invoice ext:pdf,docx` | only those extensions |
-| `C:\Us` | browse: the children of `C:\` that match `Us`, read from disk (works on USB and network drives too) |
-| `D:\Projects\ readme` | search the index under that folder only; other volumes' index files are skipped |
-| `gg weather`, `yt`, `wiki`, `gh`, `ddg`, `bing`, `maps` | open a web search |
-| `settings`, `exit`, `recycle` | built-in commands |
+| Program file | 1.4 MB, nothing beside it |
+| From the shortcut to the window | 2–3 ms |
+| From the first letter to the list | about 50 ms |
+| Private memory while it waits | 4 MB after the start, 11 to 13 MB after some use |
+| Index service | under 4 MB, for a moment 33 MB when it reads a drive anew |
+| Index on the disk | 212 MB |
+| First index of both drives | 8 s |
 
-A query that matches nothing on disk offers the first web search instead.
+How this was measured, and everything measured before, is in [docs/performance.md](docs/performance.md).
 
-### Quick Switch
+## Privacy
 
-When an Open or Save dialog is in front, `Ctrl+G` jumps it to the folder of the
-most recent Explorer window. Opening Findr over a dialog lists the folders open
-in Explorer first, then history; Enter sends the chosen folder or file to the
-dialog. A file name already typed in a Save dialog is put back after the jump.
-`Ctrl+G` is registered only while a file dialog is in front, so it keeps its
-meaning in every other program. No DLL is injected anywhere: Explorer's folders
-come from `IShellWindows`, and the dialog is driven with window messages.
+Findr has no code that talks to the network, so there is no telemetry and no account. A web search is an address
+that it hands to your browser when you press <kbd>Enter</kbd>.
 
-### Calculator
+It knows the names and places of your files, never what is in them. That list is in `%ProgramData%\Findr`, and your settings,
+history and bookmarks are in `%APPDATA%\Findr`. On a PC with several accounts, the list has the file names of all of them,
+and each of them can read it.
 
-A query that starts with a digit, `-`, `(` or `=` is evaluated as arithmetic:
-`2+3*4` shows `14` as the first row, and Enter copies it. The parser is a small
-recursive-descent routine in `rust/crates/findr-core/src/calculator.rs`; no scripting
-engine.
+## Known limits
 
-### Bookmarks and history
+- Whole drives means built-in drives with NTFS. Other drives can be searched by typing a folder on them.
+- It searches names, not the text inside files.
+- There is no check for updates. *Watch → Custom → Releases* on GitHub tells you about new versions.
+- The interface is in English.
+- Not tried at all: Windows 10, ARM64, touch screens, glass in a contrast theme, and a full session with Narrator or NVDA.
+  Please [open an issue](https://github.com/rfibyzan/Findr/issues) if something looks or sounds wrong.
 
-Bookmarked paths are matched ahead of file results and labelled `Bookmark`. Add
-or remove one from the actions menu. Opened paths land in history (50 entries,
-most recent first) and are offered when the query is empty. Both files live next
-to the settings, in `%APPDATA%\Findr`.
+## The code
 
-## Settings
+| | |
+|---|---|
+| [`findr-core`](rust/crates/findr-core) | everything decided without asking Windows: matching, order, index, settings |
+| [`findr-launcher`](rust/crates/findr-launcher) | the window, the bars, Options and the tray icon, drawn with GDI |
+| [`findr-service`](rust/crates/findr-service) | reads the file table and the change journal of NTFS |
+| [`findr`](rust/crates/findr) | the program that holds the three |
 
-`%APPDATA%\Findr\settings.json` is written with the defaults on first run:
-
-```json
-{
-  "hotkey": { "modifiers": ["Ctrl", "Shift", "Alt"], "key": "/" },
-  "theme": "system",
-  "glass": true,
-  "maxResults": 8
-}
-```
-
-- `theme` is `system`, `dark` or `light`; `system` follows `AppsUseLightTheme`
-  and re-reads it on `WM_SETTINGCHANGE`.
-- `glass` lets what is behind the search window and the bars show through,
-  blurred. Windows has that since 11 22H2; before it, with "Transparency
-  effects" off or in a contrast theme they are solid.
-- `maxResults` is the number of rows drawn, clamped to 1–9. It no longer doubles
-  as the scan cap; that is `--max-entries`.
-- `layout` holds `launcher`, `explorerBar` and `dialogBar`, each
-  `{ "custom", "x", "y", "width", "rows", "inside" }`. With `custom` false the
-  window sits where Findr puts it. Otherwise `x` and `y` are shares of the room
-  from 0 to 1 (0 = left or top, 0.5 = centred, 1 = right or bottom): the screen's
-  work area for the launcher, the Explorer window or dialog for the bars, so the
-  spot survives a change of resolution or window size. `width` is in pixels at
-  100% scaling and `rows` caps the bar's list; 0 means automatic. `inside` puts
-  the dialog bar over the dialog's file list instead of under the dialog. The
-  Window page in Options sets all of this by dragging the window on a picture.
-- Dragging the search line outside its text, or Alt+arrows (Alt+Shift+arrows for
-  small steps), moves the open window; it opens in its usual spot again next
-  time. Until Findr exits, the Window page can make the last spot the one the
-  window opens at.
-- `hotkey` is modifiers plus a key character, so `/` resolves to the right
-  virtual-key code for the layout.
-- If the shortcut is already claimed by another application, Findr keeps running
-  on `Ctrl+Alt+Space` and paints a one-line notice in the window instead of
-  failing silently.
-- A missing or malformed file is logged to stderr and replaced by the defaults;
-  it never blocks startup.
-- Everything below can also be changed in the Options window (tray icon → Options, or type `settings`). OK and Apply take effect at once: the shortcut is re-registered, and if another program owns it the window says so and keeps the old one.
-- `hotkey.pressAgainHides`, `hotkey.disableInFullScreen`, `hideWhenLosingFocus`, `openFolderWith` (`path`, `arguments` with `%1`) and `customCommands` (`title`, `target`, `arguments`) follow Listary's options of the same purpose. "Start Findr when Windows starts" is the `Findr` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
-- `showTrayIcon` (default `true`): click the icon to search, right-click for Options and Exit.
-- `integration.explorerTypeToSearch` (default `true`): type in Explorer or a file dialog to search.
-- `integration.quickSwitchHotkey` (default `Ctrl+G`) and
-  `integration.enableQuickSwitch` control Quick Switch.
-- `searchFilters` is a list of `{ "keyword", "name", "extensions", "foldersOnly",
-  "filesOnly" }`; `webSearches` is a list of `{ "keyword", "name", "url" }` where
-  the URL contains `{query}`. A file written before v0.6.0 gets the defaults; an
-  empty list turns the feature off.
-
-Nothing in this repository runs as a Windows shell extension yet. The core is a
-plain library and can be exercised from tests.
-
-## Usage
-
-```
-findr                         run the launcher (Ctrl+Shift+Alt+/ by default)
-findr --show                  open the window, starting the app if needed
-findr --hotkey <spec>         override the shortcut, e.g. Ctrl+Shift+Alt+/
-findr --theme <system|dark|light> override the theme for this run
-findr --index <path>          search index files from the service (file or folder)
-findr --no-index              ignore index files and scan the profile instead
-findr --scan <folder>         index a folder instead of the user profile
-findr --max-entries <n>       cap the scanned entries (default 75000)
-findr --snapshot <file>       load a path-per-line snapshot instead of scanning
-findr --index-bench <path>    measure query latency on an index file, or on a folder of them
-```
-
-Without arguments the launcher picks up `index-*.gidx` files from
-`%ProgramData%\Findr`, so a machine with the service installed needs no flags.
-
-## Service
-
-Reading a volume's USN journal needs administrator rights. Installing the service
-once means the index stays current without an elevation prompt at every start.
-The service is part of `findr.exe`: the SCM starts `findr.exe --service`, a
-second process that only indexes, while the launcher itself stays unelevated.
-
-```
-findr.exe --service-install     (elevated)
-```
-
-Copy `findr.exe` out of `rust\target` first: a running service locks its file, and the next
-build could not replace it.
-
-`--service-install` also moves an existing `FindrIndex` service, such as that of an older Findr,
-to this executable.
-`--service-build` writes the indexes once and exits, and `--service-console`
-runs the same loop in the foreground for debugging. `--service-uninstall`
-removes the service and leaves the index files in `%ProgramData%\Findr`. All
-of them need an elevated prompt.
-
-## Build
+To build it, get [Rust](https://rustup.rs) and the Visual Studio C++ build tools, then:
 
 ```
 cd rust
@@ -223,53 +161,11 @@ cargo test
 cargo build --release
 ```
 
-The program is `rust\target\x86_64-pc-windows-msvc\release\findr.exe`. Without a
-command it starts the launcher; `findr --help` lists the rest. Building needs Rust and the
-MSVC build tools.
+[docs/building.md](docs/building.md) explains tests, releases and the design,
+[docs/index.md](docs/index.md) the index, [docs/ranking.md](docs/ranking.md) the order of the results, and
+[docs/settings.md](docs/settings.md) every setting and option of the command line.
 
-The tests of `findr-core` replay the answers in `rust/parity`; see the README there.
+Up to 0.8.0 the program was called Glide. What came with each version is in [docs/history.md](docs/history.md), and with it
+how to bring your settings along.
 
-```
-powershell -File scripts\ui-smoke.ps1 -AppArgs "--snapshot artifacts\bench-100k.txt --hotkey Ctrl+Shift+Alt+F9 --theme dark" -Hotkey "Ctrl+Shift+Alt+F9"
-```
-
-`scripts\generate-snapshot.ps1` makes the list of paths for it. `ui-smoke.ps1` ends every Findr
-that runs. It presses the shortcut in `-Hotkey`, so it must
-match whatever the app was started with. Pick a combination that is free on the machine; the
-script waits 800 ms after the window appears so the first press does not race `RegisterHotKey`.
-
-For a release, set the new number in `rust\Cargo.toml`, then push a tag such as `v0.9.0`:
-`.github/workflows/release.yml` tests and builds Findr and puts it, with its checksum, in a
-draft release on GitHub. Nothing is public until that draft is published by hand.
-
-## Design
-
-- Single 64-bit process. No WPF, no WebView2, no gRPC, no telemetry.
-- One popup window custom-drawn with Win32 and GDI, one UI thread, no child controls.
-  Dark and light are two sets of greys over the same paint code; no control restyle. Only the
-  icons of files, folders and programs, which come from Windows, have colors, and what shows
-  through the glass. The blur is Windows' own; Findr says how clear each pixel is.
-- One global hotkey, `Ctrl+Shift+Alt+/` by default, registered with
-  `RegisterHotKey`. It is read from `settings.json` and can be overridden per run
-  with `--hotkey`. Typing in Explorer and file dialogs is noticed by a low-level keyboard hook on its own
-  thread inside Findr, so a slow query can never delay typing elsewhere. No hook
-  DLL is injected into other processes.
-- The index is a file that is streamed per query, not a heap graph; a million
-  entries occupy 50 MB on disk and none of the launcher's heap.
-- Ranking is a pure function, documented in `docs/ranking.md`.
-- The memory baseline and the gate are documented in `docs/memory.md`.
-- Latency and memory measurements are recorded in `docs/performance.md`.
-
-## Ranking in one paragraph
-
-A query is split into terms. Every term must match either the file name or the
-full path. A name match outranks a path-only match, consecutive characters beat
-scattered ones, word starts beat mid-word, and shorter names win ties before
-path order does. The exact point values are in `docs/ranking.md` and are covered
-by tests.
-
-## Non-goals
-
-- Loading or redistributing code, icons, or localization files from Listary.
-- Bypassing licensing or integrity checks of any installed application.
-- Plugin compatibility with Listary plugins. Findr will define its own surface.
+Findr is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.
