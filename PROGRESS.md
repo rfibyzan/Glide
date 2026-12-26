@@ -16,6 +16,21 @@ WPF UI process.
 
 ---
 
+## Icons, off the window
+
+On 2026-12-26 Findr stopped responding while a text was typed. Windows can take seconds to hand
+out one icon: a virus scanner reads the file first, or code that other programs added to the
+shell waits for something. The window asked for icons while it painted, so it stood still.
+
+- `icons.rs` in `findr-launcher` now asks on two threads, one for icons that files share by their
+  extension and one for those a file carries, so that a slow file holds up only its own kind. They
+  end after 5 seconds without work.
+- A painting waits 30 ms for new icons, and then leaves their places empty. `WM_ICONS` has the
+  window painted again when one is there.
+- The two threads answer messages while they wait: other programs have windows on them.
+- A window on a desktop that is not shown hides itself, because it never gets the keyboard. Tests
+  there need `hideWhenLosingFocus` turned off, or nothing is painted and no icon is asked for.
+
 ## Findr, and no longer Glide
 
 Design: `docs/superpowers/specs/2026-12-26-findr-design.md`. From v0.9.0 on the program is called

@@ -91,8 +91,6 @@ struct Painter<'a> {
 
 impl Launcher {
     pub(crate) fn paint(&self) {
-        // The shell may take its time over an icon and let other messages in.
-        // From here on, nothing does.
         let icons = self.icons_on_screen();
         let mut paint = PAINTSTRUCT::default();
 
@@ -733,11 +731,9 @@ mod tests {
         }
     }
 
-    /// While the shell gets ready in another test, it has no icons.
     fn wait_for_icons(it: &Launcher) {
         let has_icons = || it.icons_on_screen().iter().all(|icon| !icon.is_invalid());
-        assert!((0..100).any(|_| has_icons() || {
-            it.icons.clear();
+        assert!((0..500).any(|_| has_icons() || {
             std::thread::sleep(std::time::Duration::from_millis(20));
             false
         }));

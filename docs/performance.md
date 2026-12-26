@@ -100,6 +100,11 @@ Nearly all of that is one call to Windows for the icon: it loads the icon extens
 installed on the PC, here one from Adobe among them. A shortcut in the history avoids
 the wait, because the icons of recent files are loaded at the start.
 
+Up to v0.9.0 the window stood still for that call, and some take far longer: with a program
+file that opens only after 7 seconds in the list, it did not answer for 7,021 ms while a text
+was typed. Since then other threads ask for icons, and the window waits 30 ms at most. The
+same test now gives 35 ms, and the icon shows once it is there.
+
 ### Before and after the first stage of the UI improvements
 
 Both versions, commit `7623504` against `825683b`, 2026-12-24, same machine, a copy of the
