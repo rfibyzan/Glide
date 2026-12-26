@@ -1,7 +1,7 @@
 # Ranking
 
 The scoring below is implemented in `query.rs`, `matcher.rs`, `scorer.rs` and `priority.rs` of
-`rust/crates/glide-core/src`, and locked by the cases in `rust/parity`. Change a constant only together with the tests that
+`rust/crates/findr-core/src`, and locked by the cases in `rust/parity`. Change a constant only together with the tests that
 describe the resulting order.
 
 ## Query terms

@@ -1,7 +1,7 @@
 # Glide — File Dialog & Explorer Integration (v0.6.0 design)
 
 **Status:** implemented in v0.6.0, now in `dialog.rs`, `explorer.rs` and `hooks.rs` of
-`rust/crates/glide-launcher/src`: path injection,
+`rust/crates/findr-launcher/src`: path injection,
 Quick Switch (`Ctrl+G` while a file dialog is in front) and the opened-folders
 list. Dialog detection requires a shell view inside the `#32770`, so message
 boxes are never mistaken for file dialogs.
