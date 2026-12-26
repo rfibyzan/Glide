@@ -1,6 +1,6 @@
 name: release
 
-# A tag such as v0.8.0 builds Glide and puts it in a draft release, to be looked
+# A tag such as v0.9.0 builds Findr and puts it in a draft release, to be looked
 # at and published by hand. Started by hand it only builds.
 on:
   push:
@@ -28,7 +28,7 @@ jobs:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
       - uses: actions/upload-artifact@v7
         with:
-          name: glide
+          name: findr
           path: artifacts/release/
           if-no-files-found: error
 
@@ -41,11 +41,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: glide
+          name: findr
           path: release
       - run: sha256sum -c SHA256SUMS.txt
         working-directory: release
-      - run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Glide ${TAG#v}" --generate-notes release/*
+      - run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Findr ${TAG#v}" --generate-notes release/*
         env:
           TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}

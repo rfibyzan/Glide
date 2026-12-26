@@ -20,7 +20,7 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --locked --release
       - name: The launcher's memory while hidden
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File ..\scripts\measure-memory.ps1 -Exe target\x86_64-pc-windows-msvc\release\glide-rs.exe -AppArgs "--scan crates" -WindowClass Glide.SearchWindow -Duration 5 -BudgetMB 50
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File ..\scripts\measure-memory.ps1 -Exe target\x86_64-pc-windows-msvc\release\findr.exe -AppArgs "--scan crates" -WindowClass Findr.SearchWindow -Duration 5 -BudgetMB 50
 
   # The runner is elevated, so it can read volumes and install services.
   service:
@@ -43,7 +43,7 @@ jobs:
       - name: The service, taking over from one that is installed elsewhere
         run: |
           New-Item -ItemType Directory artifacts\old | Out-Null
-          Copy-Item rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe artifacts\old\glide.exe
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\service-smoke.ps1 -Exe rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe -From artifacts\old\glide.exe
+          Copy-Item rust\target\x86_64-pc-windows-msvc\release\findr.exe artifacts\old\findr.exe
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\service-smoke.ps1 -Exe rust\target\x86_64-pc-windows-msvc\release\findr.exe -From artifacts\old\findr.exe
       - name: The program as a release has it
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package-release.ps1

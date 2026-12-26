@@ -2,18 +2,18 @@
 # comes back after a crash and stops cleanly, and removes it again. With -From,
 # another build is the service first, and has to hand over to this one.
 #
-# For machines without Glide, such as the ones CI runs on: it refuses to run
+# For machines without Findr, such as the ones CI runs on: it refuses to run
 # where the service exists. Needs an elevated prompt.
 param([Parameter(Mandatory)][string]$Exe, [string]$From)
 
 $ErrorActionPreference = "Stop"
 $Exe = (Resolve-Path $Exe).Path
 if ($From) { $From = (Resolve-Path $From).Path }
-$index = "$env:ProgramData\Glide\index-$($env:SystemDrive[0])".ToLowerInvariant() + ".gidx"
-$log = "$env:ProgramData\Glide\service.log"
+$index = "$env:ProgramData\Findr\index-$($env:SystemDrive[0])".ToLowerInvariant() + ".gidx"
+$log = "$env:ProgramData\Findr\service.log"
 
-if (Get-Service GlideIndex -ErrorAction SilentlyContinue) { throw "GlideIndex is installed on this machine." }
-if (Test-Path "$env:ProgramData\Glide") { throw "$env:ProgramData\Glide exists already." }
+if (Get-Service FindrIndex -ErrorAction SilentlyContinue) { throw "FindrIndex is installed on this machine." }
+if (Test-Path "$env:ProgramData\Findr") { throw "$env:ProgramData\Findr exists already." }
 
 function Wait-For([string]$What, [int]$Seconds, [scriptblock]$Condition) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -25,11 +25,11 @@ function Wait-For([string]$What, [int]$Seconds, [scriptblock]$Condition) {
 }
 
 function Test-Found([string]$Name) {
-    # Redirected through a pipe, because Glide has no console of its own.
+    # Redirected through a pipe, because Findr has no console of its own.
     return [bool]((& $Exe --search $Name | Out-String) -match [regex]::Escape($Name))
 }
 
-function Get-Host { Get-CimInstance Win32_Service -Filter "Name='GlideIndex'" }
+function Get-Host { Get-CimInstance Win32_Service -Filter "Name='FindrIndex'" }
 
 function Install-Service([string]$Program) {
     & $Program --service-install | Out-Host
@@ -40,8 +40,8 @@ function Install-Service([string]$Program) {
     if ($service.State -notin "Running", "Start Pending") { throw "The service is $($service.State)." }
 }
 
-$folder = "$env:SystemDrive\glide-smoke-$PID"
-$rootFile = "$env:SystemDrive\glide-smoke-root-$PID.txt"
+$folder = "$env:SystemDrive\findr-smoke-$PID"
+$rootFile = "$env:SystemDrive\findr-smoke-root-$PID.txt"
 
 try {
     New-Item -ItemType Directory $folder | Out-Null
@@ -77,21 +77,21 @@ try {
     Wait-For "the crash is in the log" 60 { (Get-Content $log -Raw) -match "ended without stopping cleanly" }
 
     # In the middle of the rebuild that follows.
-    sc.exe stop GlideIndex | Out-Null
-    Wait-For "it stops" 40 { (Get-Service GlideIndex).Status -eq "Stopped" }
+    sc.exe stop FindrIndex | Out-Null
+    Wait-For "it stops" 40 { (Get-Service FindrIndex).Status -eq "Stopped" }
     if ((Get-Content $log)[-1] -notmatch " stopped$") { throw "The log does not end with a clean stop." }
-    if (Get-ChildItem "$env:ProgramData\Glide\*.tmp") { throw "An unfinished file was left behind." }
+    if (Get-ChildItem "$env:ProgramData\Findr\*.tmp") { throw "An unfinished file was left behind." }
 
     & $Exe --service-uninstall | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "The service was not removed." }
-    if (Get-Service GlideIndex -ErrorAction SilentlyContinue) { throw "The service is still there." }
+    if (Get-Service FindrIndex -ErrorAction SilentlyContinue) { throw "The service is still there." }
     Write-Output "PASSED"
 }
 finally {
     if (Test-Path $log) { Get-Content $log | ForEach-Object { "log: $_" } | Out-Host }
-    if (Get-Service GlideIndex -ErrorAction SilentlyContinue) {
-        sc.exe stop GlideIndex | Out-Null
-        sc.exe delete GlideIndex | Out-Null
+    if (Get-Service FindrIndex -ErrorAction SilentlyContinue) {
+        sc.exe stop FindrIndex | Out-Null
+        sc.exe delete FindrIndex | Out-Null
     }
-    Remove-Item $folder, $rootFile, "$env:ProgramData\Glide" -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item $folder, $rootFile, "$env:ProgramData\Findr" -Recurse -Force -ErrorAction SilentlyContinue
 }

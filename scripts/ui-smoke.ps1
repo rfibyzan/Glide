@@ -1,5 +1,5 @@
 param(
-    [string]$Exe = "rust\target\x86_64-pc-windows-msvc\release\glide-rs.exe",
+    [string]$Exe = "rust\target\x86_64-pc-windows-msvc\release\findr.exe",
     [string]$AppArgs = "--snapshot artifacts\bench-100k.txt",
     [string]$Text = "report",
     [string]$Screenshot = "artifacts\ui-smoke.png",
@@ -55,7 +55,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 
-public static class GlideProbe
+public static class FindrProbe
 {
     public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
 
@@ -139,7 +139,7 @@ if (-not (Test-Path $Exe)) {
 }
 
 # The index service has the same name, and runs in session 0.
-Get-Process glide, glide-rs -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0 | Stop-Process -Force
+Get-Process findr -ErrorAction SilentlyContinue | Where-Object SessionId -ne 0 | Stop-Process -Force
 Start-Sleep -Milliseconds 1200
 
 $errorLog = Join-Path (Get-Location) "artifacts\ui-smoke.err"
@@ -148,7 +148,7 @@ $deadline = (Get-Date).AddSeconds($ReadySeconds)
 $hwnd = [IntPtr]::Zero
 
 while ((Get-Date) -lt $deadline -and $hwnd -eq [IntPtr]::Zero) {
-    $hwnd = [GlideProbe]::FindByProcess([uint32]$process.Id)
+    $hwnd = [FindrProbe]::FindByProcess([uint32]$process.Id)
     if ($hwnd -eq [IntPtr]::Zero) {
         Start-Sleep -Milliseconds 250
     }
@@ -166,23 +166,23 @@ Write-Output "window: $($hwnd.ToInt64())"
 Start-Sleep -Milliseconds 600
 
 for ($attempt = 1; $attempt -le 10; $attempt++) {
-    [GlideProbe]::Hotkey($mods, $keyVk)
+    [FindrProbe]::Hotkey($mods, $keyVk)
     Start-Sleep -Milliseconds 500
 
-    if ([GlideProbe]::IsWindowVisible($hwnd)) {
+    if ([FindrProbe]::IsWindowVisible($hwnd)) {
         break
     }
 }
 
 Start-Sleep -Milliseconds 300
-Check "hotkey shows the window" ([GlideProbe]::IsWindowVisible($hwnd))
-Check "hotkey takes focus" ([GlideProbe]::GetForegroundWindow() -eq $hwnd)
+Check "hotkey shows the window" ([FindrProbe]::IsWindowVisible($hwnd))
+Check "hotkey takes focus" ([FindrProbe]::GetForegroundWindow() -eq $hwnd)
 
-[GlideProbe]::Type($hwnd, $Text)
+[FindrProbe]::Type($hwnd, $Text)
 Start-Sleep -Milliseconds 600
-Check "typing keeps the window open" ([GlideProbe]::IsWindowVisible($hwnd))
+Check "typing keeps the window open" ([FindrProbe]::IsWindowVisible($hwnd))
 
-[GlideProbe]::Key($hwnd, 0x28)
+[FindrProbe]::Key($hwnd, 0x28)
 Start-Sleep -Milliseconds 200
 
 $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -194,24 +194,24 @@ $graphics.Dispose()
 $bitmap.Dispose()
 
 Start-Sleep -Milliseconds 300
-[GlideProbe]::Deactivate($hwnd)
+[FindrProbe]::Deactivate($hwnd)
 Start-Sleep -Milliseconds 500
-Check "losing focus hides the window" (-not [GlideProbe]::IsWindowVisible($hwnd))
+Check "losing focus hides the window" (-not [FindrProbe]::IsWindowVisible($hwnd))
 
 for ($attempt = 1; $attempt -le 5; $attempt++) {
-    [GlideProbe]::Hotkey($mods, $keyVk)
+    [FindrProbe]::Hotkey($mods, $keyVk)
     Start-Sleep -Milliseconds 500
 
-    if ([GlideProbe]::IsWindowVisible($hwnd)) {
+    if ([FindrProbe]::IsWindowVisible($hwnd)) {
         break
     }
 }
 
-Check "hotkey reopens the window" ([GlideProbe]::IsWindowVisible($hwnd))
+Check "hotkey reopens the window" ([FindrProbe]::IsWindowVisible($hwnd))
 
-[GlideProbe]::Key($hwnd, 0x1B)
+[FindrProbe]::Key($hwnd, 0x1B)
 Start-Sleep -Milliseconds 400
-Check "Escape hides the window" (-not [GlideProbe]::IsWindowVisible($hwnd))
+Check "Escape hides the window" (-not [FindrProbe]::IsWindowVisible($hwnd))
 
 $process.Refresh()
 $workingSet = [math]::Round($process.WorkingSet64 / 1MB, 1)

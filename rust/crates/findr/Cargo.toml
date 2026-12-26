@@ -1,0 +1,13 @@
+[package]
+name = "findr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+findr-core = { path = "../findr-core" }
+findr-launcher = { path = "../findr-launcher" }
+findr-service = { path = "../findr-service" }
+windows = { workspace = true, features = ["Win32_System_Console"] }

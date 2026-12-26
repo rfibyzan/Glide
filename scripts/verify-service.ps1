@@ -43,11 +43,11 @@ function Invoke-Measured([string]$Name, [string]$Program, [string[]]$Arguments) 
 }
 
 function Invoke-Checks {
-    Invoke-Measured "build" "$release\glide-rs.exe" @("--service-build", "$Work\live")
+    Invoke-Measured "build" "$release\findr.exe" @("--service-build", "$Work\live")
 
     $indexes = @(Get-ChildItem "$Work\live\index-*.gidx")
     if (-not $indexes) { throw "No index was written." }
-    foreach ($index in $indexes) { Invoke-Measured $index.BaseName "$release\glide-rs.exe" @("--index-info", $index.FullName) }
+    foreach ($index in $indexes) { Invoke-Measured $index.BaseName "$release\findr.exe" @("--index-info", $index.FullName) }
 
     Write-Output "Live tests:"
     $ErrorActionPreference = "Continue" # what a program says on stderr is no error yet
@@ -68,14 +68,14 @@ if ($Work) {
 
 Push-Location "$root\rust"
 try {
-    cargo build --quiet --release --bin glide-rs
-    if ($LASTEXITCODE -ne 0) { throw "Glide did not build." }
-    $built = cargo test --quiet -p glide-service --test live --no-run --message-format json | ForEach-Object { ConvertFrom-Json $_ }
+    cargo build --quiet --release --bin findr
+    if ($LASTEXITCODE -ne 0) { throw "Findr did not build." }
+    $built = cargo test --quiet -p findr-service --test live --no-run --message-format json | ForEach-Object { ConvertFrom-Json $_ }
     if ($LASTEXITCODE -ne 0) { throw "The live tests did not build." }
     $LiveTests = ($built | Where-Object { $_.executable -and $_.target.name -eq "live" }).executable
 } finally { Pop-Location }
 
-$Work = Join-Path ([IO.Path]::GetTempPath()) ("glide-verify-" + [guid]::NewGuid().ToString("N"))
+$Work = Join-Path ([IO.Path]::GetTempPath()) ("findr-verify-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory $Work | Out-Null
 
 try {

@@ -3,8 +3,18 @@
 version = 4
 
 [[package]]
-name = "glide-core"
-version = "0.8.0"
+name = "findr"
+version = "0.9.0"
+dependencies = [
+ "findr-core",
+ "findr-launcher",
+ "findr-service",
+ "windows",
+]
+
+[[package]]
+name = "findr-core"
+version = "0.9.0"
 dependencies = [
  "memchr",
  "serde",
@@ -13,29 +23,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "glide-launcher"
-version = "0.8.0"
+name = "findr-launcher"
+version = "0.9.0"
 dependencies = [
- "glide-core",
+ "findr-core",
  "windows",
  "windows-core",
 ]
 
 [[package]]
-name = "glide-rs"
-version = "0.8.0"
+name = "findr-service"
+version = "0.9.0"
 dependencies = [
- "glide-core",
- "glide-launcher",
- "glide-service",
- "windows",
-]
-
-[[package]]
-name = "glide-service"
-version = "0.8.0"
-dependencies = [
- "glide-core",
+ "findr-core",
  "windows",
 ]
 
